@@ -212,9 +212,8 @@ credentials is a boundary they don't cross:
 | Your own apps | [Data API](hub.md#data-api-read-only-keys-for-your-own-apps) keys: read-only, one SQL query across the projects a key reads, JSON or Arrow |
 | Any Parquet reader | `GET /api/artifacts/{node}/{artifact_id}.parquet`: the stored file, immutable and cacheable, with `Range` requests for readers that fetch only the footer and the columns they need. A partitioned output's files are listed by `GET /api/nodes/{name}/partitions` (see [Binary data](http-api.md#binary-data-arrow-and-parquet)) |
 
-**Storage**, in the workbench's **Settings** tab, sums up what the
-project keeps on disk; **Open storage** (`#storage`) shows it all in the
-main area: `.exuvia/` by what is in it (outputs, the records database,
+**Storage**, on the workbench's **Settings** page (`#settings`), sums up what the
+project keeps on disk; **Open storage** (`#storage`) shows it all: `.exuvia/` by what is in it (outputs, the records database,
 packages, caches) beside the project's own files; every node's outputs,
 the current one and those kept from earlier runs, with rows and Parquet
 compression; the Parquet files' rows, row groups and codecs from their

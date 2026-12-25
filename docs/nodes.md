@@ -314,9 +314,10 @@ Besides `nodes/`,
 `lib/**/*.py` and view folders (see "Views") are the only places the API and
 the agent can write.
 
-The workbench's side panel has four tabs: **Agent**, **Files**,
-**History** and **Settings** (the project's packages, data sources,
-environment, schedule and storage: see below). **Files** shows those files as one tree: `nodes/`, `lib/` and
+The workbench's side panel has three tabs: **Agent**, **Files**
+and **History**. (The project's packages, data sources, environment,
+schedule and storage are on its **Settings** page, `#settings`: the gear in
+the top bar.) **Files** shows those files as one tree: `nodes/`, `lib/` and
 each view's folder under `views/`, with each node's and view's state. It only
 finds files; picking one opens it where it is edited. A node file selects the
 node on the graph and opens the inspector's Code tab, a view file opens that

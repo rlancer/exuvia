@@ -312,7 +312,7 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "data",
       after: "Download then saves the rows shown",
-      alt: "rolling_vol's Data tab after a prompt filter: the words AAPL, MSFT and NVDA since July 2026 in the box, the SQL condition the model wrote under it, the chart drawing those three tickers since July, and 345 of 3,880 rows.",
+      alt: "rolling_vol's Data tab after a prompt filter: the words AAPL, MSFT and NVDA since July 2026 in the box, the SQL condition the model wrote under it, the chart drawing those three tickers since July, and 384 of 3,984 rows.",
       caption: "A filter in words. The model writes the SQL condition, shown under the box, and the chart and the rows follow it.",
     },
     {
@@ -329,7 +329,7 @@ const FIGURES: Record<string, Figure[]> = {
     },
     {
       shot: "files",
-      after: "The workbench's side panel has four tabs",
+      after: "The workbench's side panel has three tabs",
       alt: "The Files tab of the side panel: nodes/, lib/ and views/vol_board/ as one tree. lib/stats.py is open in place of the graph, used by rolling_vol.",
       caption: "The Files tab, with a helper picked. It opens in place of the graph, with the nodes that import it.",
     },
@@ -362,7 +362,7 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "timeline",
       after: "- **The Timeline mode**",
-      alt: "The Timeline tab of the example project: vol_alerts posted that a ticker crossed 40% annualized volatility, with the Volatility board view embedded underneath, pinned to the exact outputs and view code from that run.",
+      alt: "The Timeline tab of the example project: vol_alerts posted that a ticker is above its volatility threshold, with the Volatility board view embedded underneath, pinned to the exact outputs and view code from that run.",
       caption: "The Timeline tab. A node's Markdown finding beside the Volatility board pinned to the exact outputs of that run.",
     },
   ],
@@ -379,7 +379,7 @@ const FIGURES: Record<string, Figure[]> = {
       shot: "packages",
       after: "**Adding a package in the workbench.**",
       alt: "The Packages dialog over the workbench: a field to add packages, scipy installed, and buttons to edit pyproject.toml and show the install log.",
-      caption: "Packages, from the side panel's Settings tab: scipy added and installed for this project alone.",
+      caption: "Packages, from the project's Settings page: scipy added and installed for this project alone.",
     },
   ],
   views: [

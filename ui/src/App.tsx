@@ -31,7 +31,6 @@ import { FileTree } from "./Files";
 import { useDocs, type DocLinkHandlers } from "./Doc";
 import { projectOpener, ViewOpenContext, ViewPageContext, type ViewPage } from "./views/frame";
 import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
-import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
 import { HostActions, HostHome } from "./HostLinks";
@@ -45,7 +44,7 @@ import { openEvents, SNAPSHOT } from "./snapshot";
 import type { ProjectAction } from "./projectMenuItems";
 import { useColorMode } from "./theme/colorMode";
 import { Brand } from "./Brand";
-import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconPencil, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
+import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconDownload, IconFolder, IconGear, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconPencil, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
 import type { Command } from "./commands";
 import { hubCommands, LazyCommandMenu, RECENT_PROJECTS, useCommandMenuOpen } from "./hubCommands";
 import { useMe } from "./useMe";
@@ -75,7 +74,7 @@ function envOf(hash: string): { name?: string } | null {
 }
 
 // What is not on the first screen is fetched when it is opened: the Views
-// mode, the Settings tab and its pages, and the dialogs.
+// mode, the Settings page and those under it, and the dialogs.
 const Views = lazy(() => import("./Views").then((m) => ({ default: m.Views })));
 const DataPage = lazy(() => import("./DataPage"));
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
@@ -153,7 +152,7 @@ function useWidth<T extends HTMLElement>(whole = false): [(el: T | null) => void
 /** A narrow window, where the side panel is a sheet over the main area. */
 const narrow = () => window.matchMedia("(max-width: 1100px)").matches;
 
-const sideTabs = oneOf<SideTab>("agent", "files", "history", "settings");
+const sideTabs = oneOf<SideTab>("agent", "files", "history");
 const openClosed = oneOf("open", "closed");
 const layouts = oneOf<Layout>("canvas", "notebook");
 
@@ -227,6 +226,8 @@ export function Workbench() {
   // Counts the stream's hellos: each (re)connect says again what this tab is on.
   const [hello, setHello] = useState(0);
   const [mode, setModeState] = useState<Mode>(start.mode);
+  // What was shown when the settings were opened: closing them goes back to it.
+  const beforeSettings = useRef<Mode>("graph");
   // Posts this browser has not seen, for the Timeline tab.
   const newPosts = useNewPosts(project, mode === "timeline");
   // The graph's layout: as the address says, else as this browser left it for the project, else the canvas.
@@ -321,7 +322,7 @@ export function Workbench() {
   const [pkgOpen, setPkgOpen] = useState(false);
   // The Environment dialog: closed (null), or open, on a variable when a link named one.
   const [envOpen, setEnvOpen] = useState<{ name?: string } | null>(() => envOf(location.hash));
-  // The project's variables and the requests to set one (the agent's request_secret), for the Settings tab.
+  // The project's variables and the requests to set one (the agent's request_secret), for the Settings page.
   const [env, setEnv] = useState<EnvState | null>(null);
   const refreshEnv = useCallback(() => api.env().then(setEnv).catch(() => {}), []);
   useEffect(() => {
@@ -533,7 +534,7 @@ export function Workbench() {
     return c;
   }, [nodes]);
   const staleCount = (counts.stale ?? 0) + (counts.new ?? 0) + (counts.failed ?? 0);
-  // What waits for an editor in the Settings tab: the agent's requests for packages and secrets, a failed install.
+  // What waits for an editor on the Settings page: the agent's requests for packages and secrets, a failed install.
   const asked = canEdit ? (pkgs?.requests.length ?? 0) + (env?.requests.length ?? 0) + (env?.changes?.length ?? 0) : 0;
   const pkgsFailed = canEdit && pkgs?.status === "failed";
   const settingsWaiting = asked ? `${asked} ${asked === 1 ? "request waits" : "requests wait"} for you` : pkgsFailed ? "packages failed to install" : undefined;
@@ -581,8 +582,9 @@ export function Workbench() {
     setMode("history");
     if (narrow()) setAgentOpen(false);
   };
-  /** A page the Settings tab opens in the main area: the schedule, or storage. */
-  const openPage = (m: "schedule" | "storage") => {
+  /** The Settings page, or one of those under it: the schedule, or storage. */
+  const openPage = (m: "settings" | "schedule" | "storage") => {
+    if (mode !== "settings" && mode !== "schedule" && mode !== "storage") beforeSettings.current = mode;
     setMode(m);
     if (narrow()) setAgentOpen(false);
   };
@@ -591,6 +593,20 @@ export function Workbench() {
     setAgentOpen(true);
   };
   const toGraph = () => setMode("graph");
+  /** The project's settings: a gear in the app bar (in the project's bar when embedded), with what waits there beside it. */
+  const waitingThere = asked ? <Badge variant="info" label={asked} /> : pkgsFailed ? <StatusDot variant="error" label="Packages failed to install" /> : null;
+  const settingsButton = (
+    <Button
+      variant={mode === "settings" ? "secondary" : "ghost"}
+      label={settingsWaiting ? `Settings: ${settingsWaiting}` : "Settings"}
+      icon={<IconGear />}
+      isIconOnly={!waitingThere}
+      tooltip={settingsWaiting ? `The project's settings: ${settingsWaiting}` : "The project's settings: packages, environment, schedule, storage"}
+      onClick={() => openPage("settings")}
+    >
+      {waitingThere}
+    </Button>
+  );
   const treeCurrent =
     mode === "graph" ? (sel?.path ?? null) : mode === "helper" ? helper : mode === "doc" ? docPath : mode === "history" ? (tag ? null : (rev?.path ?? null)) : treePath?.startsWith("views/") ? treePath : null;
 
@@ -625,10 +641,11 @@ export function Workbench() {
     params: mode === "graph" && !!project?.params.length,
     tabs: tabsPx,
     reconnecting: !conn,
+    settings: embed,
     compact,
   });
   const sheet = useMediaQuery("(max-width: 1100px)");
-  /** Run stale, and Run all in its menu: in the app bar beside Download, or the project's bar when embedded. */
+  /** Run stale, and Run all in its menu: in the app bar beside the settings, or the project's bar when embedded. */
   const runControls = (isIconOnly: boolean) => (
     <ButtonGroup label="Run">
       <Button
@@ -764,7 +781,8 @@ export function Workbench() {
     else if (a === "share") setSharing(true);
     else if (a === "group") setGrouping(true);
     else if (a === "download") saveUrl(codeArchiveUrl());
-    else if (a === "settings" || a === "history") openSide(a);
+    else if (a === "settings") openPage("settings");
+    else if (a === "history") openSide(a);
     else if (a === "delete") setDeleting(true);
   };
   /** What the command menu lists: what can be done here, then every node, view, document and helper, and on a hub its other projects. */
@@ -815,6 +833,7 @@ export function Workbench() {
     }
     add(canShare && { id: "share", label: "Share", group: "Actions", icon: <IconShare />, keywords: ["access", "invite"], run: () => setSharing(true) });
     add(canFork && { id: "fork", label: "Make a copy", group: "Actions", icon: <IconCopy />, keywords: ["fork", "duplicate", "clone"], run: () => setForking(true) });
+    add({ id: "download", label: "Download code", group: "Actions", icon: <IconDownload />, keywords: ["zip", "export"], run: () => saveUrl(codeArchiveUrl()) });
     add({ id: "theme", label: dark ? "Light theme" : "Dark theme", group: "Actions", icon: dark ? <IconSun /> : <IconMoon />, keywords: ["theme", "dark", "light", "mode"], run: toggleTheme });
     add(
       agentOpen
@@ -831,12 +850,12 @@ export function Workbench() {
     add(mode !== "doc" && { id: "go:docs", label: "Docs", group: "Go to", icon: <IconDoc />, keywords: ["documents", "readme"], run: () => setMode("doc") });
     add(mode !== "timeline" && { id: "go:timeline", label: "Timeline", group: "Go to", icon: <IconPost />, keywords: ["posts", "feed", "news", "exuvia.post"], run: () => openTimeline() });
     add(mode !== "history" && { id: "go:history", label: "Code history", group: "Go to", icon: <IconClock />, keywords: ["versions", "revisions", "restore"], run: () => { setTag(null); setRev(null); setMode("history"); } });
+    add(mode !== "settings" && { id: "go:settings", label: "Settings", group: "Go to", icon: <IconGear />, keywords: ["packages", "environment", "preferences"], run: () => openPage("settings") });
     add(mode !== "schedule" && { id: "go:schedule", label: "Schedule", group: "Go to", icon: <IconClock />, keywords: ["cron"], run: () => openPage("schedule") });
     add(mode !== "storage" && { id: "go:storage", label: "Storage", group: "Go to", icon: <IconDisk />, keywords: ["disk", "outputs"], run: () => openPage("storage") });
     add(canEdit && aiOn && !sideIs("agent") && { id: "side:agent", label: "Agent", group: "Go to", icon: <IconSpark />, keywords: ["chat", "ai", "side panel"], run: () => openSide("agent") });
     add(!sideIs("files") && { id: "side:files", label: "Files", group: "Go to", icon: <IconFolder />, keywords: ["side panel"], run: () => openSide("files") });
     add(!sideIs("history") && { id: "side:history", label: "History and tags", group: "Go to", icon: <IconTag />, keywords: ["side panel"], run: () => openSide("history") });
-    add(!sideIs("settings") && { id: "side:settings", label: "Settings", group: "Go to", icon: <IconSliders />, keywords: ["side panel", "packages", "environment"], run: () => openSide("settings") });
     for (const n of nodes) {
       add({
         id: `node:${n.name}`,
@@ -869,7 +888,7 @@ export function Workbench() {
       {/* The app bar: where you are, what you do with the project as a whole, and the app's own menus. */}
       {!embed && (
         <header {...stylex.props(styles.bar, styles.appBar)}>
-          {/* The project: its name and its menu (ProjectMenu.tsx), then what is done with it as a whole (Share, download, Run stale). */}
+          {/* The project: its name and its menu (ProjectMenu.tsx), then what is done with it as a whole (Share, its settings, Run stale). */}
           <Brand
             home={HUB_PROJECT ? "/" : undefined}
             menu={
@@ -903,7 +922,7 @@ export function Workbench() {
               />
             )}
             {project && <HostActions project={HUB_PROJECT ?? project.id} params={graphOverrides} isIconOnly={compact} />}
-            <DownloadMenu title="Download the project's code" groups={[codeGroup({ title: "Project" })]} />
+            {project && settingsButton}
             {canRun && project && runControls(compact)}
           </HStack>
           <span {...stylex.props(styles.grow)} />
@@ -963,7 +982,7 @@ export function Workbench() {
                   ))}
                 <span {...stylex.props(styles.grow)} />
                 {!conn && <Badge variant="error" label="Reconnecting…" xstyle={styles.counts} />}
-                {/* The graph's own state and actions: with the graph, not with the views. The project's settings are the side panel's. */}
+                {/* The graph's own state and actions: with the graph, not with the views. */}
                 {mode === "graph" && (<>
                 {fit.counts && !phone && (
                 <HStack gap={3} vAlign="center" xstyle={styles.counts}>
@@ -998,6 +1017,7 @@ export function Workbench() {
                   </HStack>
                 )}
                 </>)}
+                {embed && project && settingsButton}
               </div>
 
               {mode === "timeline" && project ? (
@@ -1077,13 +1097,30 @@ export function Workbench() {
                   )}
                   </Suspense>
                 </section>
+              ) : mode === "settings" ? (
+                <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
+                  <ProjectSettings
+                    canEdit={canEdit}
+                    pkgs={pkgs}
+                    onPkgs={setPkgs}
+                    env={env}
+                    onEnv={setEnv}
+                    nodes={nodes}
+                    onPackages={() => setPkgOpen(true)}
+                    onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
+                    onSources={(id) => openSource(id ?? "")}
+                    onSchedule={() => openPage("schedule")}
+                    onStorage={() => openPage("storage")}
+                    onClose={() => setMode(beforeSettings.current)}
+                  />
+                </Suspense>
               ) : mode === "schedule" ? (
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
-                  <Schedule tick={project} onOpenNode={openNode} onClose={toGraph} />
+                  <Schedule tick={project} onOpenNode={openNode} onBack={() => openPage("settings")} />
                 </Suspense>
               ) : mode === "storage" ? (
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
-                  <Storage tick={project} onOpenNode={openNode} onClose={toGraph} />
+                  <Storage tick={project} onOpenNode={openNode} onBack={() => openPage("settings")} />
                 </Suspense>
               ) : mode === "views" ? (
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
@@ -1209,34 +1246,10 @@ export function Workbench() {
                   />
                   </Suspense>
                 }
-                settings={
-                  <Suspense fallback={null}>
-                    <ProjectSettings
-                      canEdit={canEdit}
-                      pkgs={pkgs}
-                      onPkgs={setPkgs}
-                      env={env}
-                      onEnv={setEnv}
-                      nodes={nodes}
-                      onPackages={() => setPkgOpen(true)}
-                      onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
-                      onSources={(id) => openSource(id ?? "")}
-                      onSchedule={() => openPage("schedule")}
-                      onStorage={() => openPage("storage")}
-                    />
-                  </Suspense>
-                }
-                settingsEnd={
-                  asked ? (
-                    <Badge variant="info" label={asked} />
-                  ) : pkgsFailed ? (
-                    <StatusDot variant="error" label="Packages failed to install" />
-                  ) : undefined
-                }
               />
               </div>
             ) : (
-              <SideRail agent={canEdit} bar={sheet} onOpen={openSide} settingsWaiting={settingsWaiting} />
+              <SideRail agent={canEdit} bar={sheet} onOpen={openSide} />
             )}
           </div>
         </div>
@@ -1340,10 +1353,10 @@ export function Workbench() {
 
 /**
  * The workbench's frame. Two bars, from the outside in: the app bar (the
- * project with Share and download on the left, the app on the right), then
+ * project with Share and its settings on the left, the app on the right), then
  * the project's bar (Graph and Views, and the graph's own state and actions).
- * Under them the main area, and the side panel beside it (Agent, Files,
- * History, and Settings: packages, environment, schedule, storage).
+ * Under them the main area, and the side panel beside it (Agent, Files and
+ * History).
  *
  *   > 1100px   main | side panel 340 (or its 40px rail), dragged by its
  *              edge from 280 to 35% of the width (at most 600)

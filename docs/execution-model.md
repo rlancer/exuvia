@@ -110,15 +110,15 @@
   cron. If it produces *different* output, downstream nodes with
   `cascade=True` refresh automatically; identical output stops the cascade.
   Schedules can be paused from the UI without editing code.
-- **Schedule**, in the side panel's **Settings** tab, lists the scheduled
+- **Schedule**, on the **Settings** page (the gear in the top bar), lists the scheduled
   nodes and when each runs next; **Open schedule** (`#schedule`) shows when
-  the graph runs by itself in the main area: every scheduled node, soonest first, with its cron,
+  the graph runs by itself: every scheduled node, soonest first, with its cron,
   its next run (its next few in a tooltip) on the project's clock, its last
   scheduled run, the nodes a new output from it re-runs, and Pause/Resume;
   the next dozen fires across the project; and the live nodes with the views
   that refresh them. `GET /api/schedule` is the same as JSON (times in Unix
   seconds).
-- **Storage**, in the same tab (**Open storage**, `#storage`), shows what
+- **Storage**, on the same page (**Open storage**, `#storage`), shows what
   the project keeps on disk, by node, with Parquet compression and compaction: see
   [Storage](storage.md).
 - **A scheduled run is for its cron slot.** A `date` run parameter whose

@@ -1,7 +1,7 @@
 # Environment variables and secrets
 
 API keys, tokens and settings your nodes read go in the project's
-**Environment** (in the side panel's **Settings** tab, where **Manage
+**Environment** (on the **Settings** page, the gear in the top bar, where **Manage
 variables** opens the dialog), not in the code. Every node gets them in `os.environ`:
 
 ```python
@@ -132,8 +132,8 @@ secret's value, and it has no tool to set one. When a node needs a key that
 isn't set, it calls `request_secret` with the name and why, and you enter
 the value yourself:
 
-- **In the workbench.** The request waits under **Environment** in the
-  side panel's **Settings** tab (a count on the tab, and a banner with
+- **In the workbench.** The request waits under **Environment** on the
+  **Settings** page (a count on the gear, and a banner with
   **Set it** and **Dismiss**), and the agent
   passes on a link that opens the dialog on it: `<project>/#env=FRED_API_KEY`.
 - **Through your MCP client.** Over `exuvia mcp --url`, a client that
@@ -157,8 +157,8 @@ publicly). The agent can read it with `list_env` but never sets it: it
 calls `request_env` with the name, the new value and why, and you approve
 or decline it:
 
-- **In the workbench.** The proposal waits under **Environment** in the
-  side panel's **Settings** tab, and in the Environment dialog, with the
+- **In the workbench.** The proposal waits under **Environment** on the
+  **Settings** page, and in the Environment dialog, with the
   value now, the value proposed and the reason, and **Approve** and
   **Decline**. Nothing changes until you approve. The agent passes on the
   link to it (`<project>/#env=AUTO_PUBLISH_ENABLED`), and over

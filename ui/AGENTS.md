@@ -81,20 +81,23 @@ const styles = stylex.create({
 ## Hierarchy
 
 - **Two bars, from the outside in.** The app bar is the project as a whole
-  on the left (its name and its menu, then Share, download and Run stale beside it) and the app
-  itself on the right (help, theme, account). The project's bar under it is
+  on the left (its name and its menu, then Share, the gear of its settings
+  and Run stale beside it) and the app itself on the right (help, theme, account). The project's bar under it is
   Graph, Views, Docs and Timeline, and what the graph is doing and what is added to
   it (state counts, New node). A control goes in the bar of the thing it
   acts on: Run stale runs the whole project, so it is in the app bar (in
   the project's bar only when embedded, where there is no app bar).
   What is done to the project itself and seldom (rename, make a copy, copy
-  its link, group, delete) is in its menu, the chevron beside its name
-  (`src/ProjectMenu.tsx`), not a button of its own.
-- **The side panel** is Agent, Files, History and Settings. Settings is how
-  the project runs and what it keeps (packages, environment, schedule,
-  storage): a section each, with what waits for a person (the agent's
-  requests) answered there, and the whole of it in a dialog or a page in
-  the main area.
+  its link, group, download its code, delete) is in its menu, the chevron
+  beside its name (`src/ProjectMenu.tsx`), not a button of its own.
+- **The side panel** is Agent, Files and History.
+- **Settings** is a page of its own (`#settings`, `src/ProjectSettings.tsx`),
+  opened from the gear in the app bar (in the project's bar when embedded),
+  with a count on it of what waits for a person (the agent's requests),
+  which is answered there. It is how the project runs and what it keeps
+  (packages, data sources, environment, schedule, external links, storage):
+  a section each, the whole of which is a dialog (Packages, Environment) or
+  a page of its own (Schedule and Storage, which lead back to Settings).
 - **A project with nothing in it** (no node, no view) shows
   `src/StartPanel.tsx` in place of the canvas and the inspector: one
   question, the agent's box, and the two ways to start by hand. What needs a

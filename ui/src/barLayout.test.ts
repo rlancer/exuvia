@@ -83,6 +83,11 @@ describe("barLayout", () => {
     expect(barLayout(600, { states: 2, buttons: true, run: true, toggle: true }).counts).toBe(false);
   });
 
+  it("counts the settings' gear, which embedded is in this bar", () => {
+    const l = barLayout(820, editor);
+    expect(barWidth(l, { ...editor, settings: true })).toBeGreaterThan(barWidth(l, editor));
+  });
+
   it("counts more states as wider", () => {
     expect(barWidth({ toggleLabels: true, buttonLabels: true, counts: true, toggleOne: false, tabsScroll: false }, { ...editor, states: 6 })).toBeGreaterThan(
       barWidth({ toggleLabels: true, buttonLabels: true, counts: true, toggleOne: false, tabsScroll: false }, editor),

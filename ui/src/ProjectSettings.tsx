@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -6,32 +6,33 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Code } from "@astryxdesign/core/Code";
-import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type EnvState, type ExternalLinksPolicy, type GraphNode, type PackagesState, type StorageState } from "./api";
-import { SettingsDataSourcesSection } from "./DataSources";
+import { useDataSources } from "./DataSources";
 import { asker, EnvChangeBanner, requestTitle } from "./EnvDialog";
 import { STATUS } from "./PackagesDialog";
 import { places } from "./Storage";
-import { IconClock, IconDisk, IconKey, IconLink, IconPackage } from "./icons";
+import { IconClock, IconClose, IconDisk, IconGear, IconKey, IconLayers, IconLink, IconPackage } from "./icons";
 import { StateDot } from "./ui/state";
 import { failed } from "./toast";
 import { fmtBytes, until } from "./util";
 
-/** How many rows of a section the panel lists before "Manage…" takes over. */
+/** How many rows of a section the page lists before "Manage…" takes over. */
 const SHOWN = 6;
 
 /**
- * The side panel's Settings tab: how the project runs and what it keeps. Its
- * packages, data sources summary, environment, schedule and storage, one section each. What the
- * agent asks for (a package, a secret) is answered here, beside the chat that
- * asked; the whole of a section is its dialog (Packages, Environment) or its
- * page in the main area (Data sources, Schedule, Storage). A viewer, who changes nothing,
- * sees Data sources, Schedule and Storage.
+ * The Settings page (`#settings`, the gear in the app bar): how the project
+ * runs and what it keeps. Its packages, data sources, environment, schedule,
+ * external links and storage, one section each. What the agent asks for (a
+ * package, a secret) is answered here; the whole of a section is its dialog
+ * (Packages, Environment) or its own page (Data sources, Schedule, Storage).
+ * A viewer, who changes nothing, has no Packages and no Environment.
  */
 export function ProjectSettings(props: {
   canEdit: boolean;
@@ -43,37 +44,66 @@ export function ProjectSettings(props: {
   onPackages: () => void;
   /** Open the Environment dialog, on a variable to set when one is named. */
   onEnvironment: (name?: string) => void;
-  /** Open Data -> Sources in the main area, optionally selecting one source. */
+  /** Open Data -> Sources, optionally selecting one source. */
   onSources: (sourceId?: string) => void;
   /** The graph's nodes, for the ones on a schedule. */
   nodes: GraphNode[];
-  /** Show the Schedule page in the main area. */
+  /** Show the Schedule page. */
   onSchedule: () => void;
-  /** Show the Storage page in the main area. */
+  /** Show the Storage page. */
   onStorage: () => void;
+  /** Back to what was shown before the page was opened. */
+  onClose: () => void;
 }) {
   const { canEdit } = props;
   return (
-    <div {...stylex.props(styles.scroll)}>
-      {canEdit && <PackagesSection pkgs={props.pkgs} onPkgs={props.onPkgs} onManage={props.onPackages} />}
-      <SettingsDataSourcesSection refreshKey={props.env} onOpenSources={props.onSources} />
-      {canEdit && <EnvSection env={props.env} onEnv={props.onEnv} onManage={props.onEnvironment} />}
-      <ScheduleSection nodes={props.nodes} onOpen={props.onSchedule} />
-      <ExternalCitationsSection />
-      <StorageSection onOpen={props.onStorage} />
-    </div>
+    <section {...stylex.props(styles.page)}>
+      <div {...stylex.props(styles.head)}>
+        <IconGear />
+        <Heading level={4} accessibilityLevel={2}>
+          Settings
+        </Heading>
+        <Text type="supporting" color="secondary" maxLines={1} xstyle={styles.hint}>
+          How the project runs and what it keeps.
+        </Text>
+        <span {...stylex.props(styles.grow)} />
+        <IconButton variant="ghost" size="sm" label="Close the settings" tooltip="Close and go back" icon={<IconClose />} onClick={props.onClose} />
+      </div>
+      <div {...stylex.props(styles.scroll)}>
+        <div {...stylex.props(styles.sections)}>
+          {canEdit && <PackagesSection pkgs={props.pkgs} onPkgs={props.onPkgs} onManage={props.onPackages} />}
+          <DataSourcesSection refreshKey={props.env} onOpen={props.onSources} />
+          {canEdit && <EnvSection env={props.env} onEnv={props.onEnv} onManage={props.onEnvironment} />}
+          <ScheduleSection nodes={props.nodes} onOpen={props.onSchedule} />
+          <ExternalCitationsSection />
+          <StorageSection onOpen={props.onStorage} />
+        </div>
+      </div>
+    </section>
   );
 }
 
-/** A section's trigger: its icon, its name, and what it has to say before it is opened. */
-function Trigger({ icon, label, end }: { icon: ReactNode; label: string; end?: ReactNode }) {
+/** A section: its name, what it is and how it stands on the left; what is in it on the right (under it where the page is narrow). */
+function Section({ icon, label, about, end, children }: { icon: ReactNode; label: string; about: string; end?: ReactNode; children: ReactNode }) {
+  const id = useId();
   return (
-    <HStack gap={2} vAlign="center" xstyle={styles.trigger}>
-      {icon}
-      <Text weight="medium">{label}</Text>
-      <span {...stylex.props(styles.grow)} />
-      {end}
-    </HStack>
+    <section {...stylex.props(styles.section)} aria-labelledby={id}>
+      <VStack gap={1}>
+        <HStack gap={2} vAlign="center">
+          {icon}
+          <Heading level={5} accessibilityLevel={3} id={id}>
+            {label}
+          </Heading>
+          {end}
+        </HStack>
+        <Text type="supporting" color="secondary">
+          {about}
+        </Text>
+      </VStack>
+      <VStack gap={3} xstyle={styles.body}>
+        {children}
+      </VStack>
+    </section>
   );
 }
 
@@ -89,75 +119,126 @@ function PackagesSection({ pkgs, onPkgs, onManage }: { pkgs: PackagesState | nul
   const own = (pkgs?.packages ?? []).filter((p) => p.source !== "exuvia");
   const waiting = pkgs?.requests.length ?? 0;
   return (
-    <Collapsible
-      xstyle={styles.section}
-      trigger={
-        <Trigger
-          icon={<IconPackage />}
-          label="Packages"
-          end={
-            waiting ? (
-              <Badge variant="info" label={waiting} />
-            ) : status === "failed" ? (
-              <Badge variant="error" label="Failed" />
-            ) : status === "installing" || status === "pending" ? (
-              <Badge variant="info" label="Installing" />
-            ) : undefined
-          }
-        />
+    <Section
+      icon={<IconPackage />}
+      label="Packages"
+      about="The Python packages this project's nodes import, installed for it alone."
+      end={
+        waiting ? (
+          <Badge variant="info" label={waiting} />
+        ) : status === "failed" ? (
+          <Badge variant="error" label="Failed" />
+        ) : status === "installing" || status === "pending" ? (
+          <Badge variant="info" label="Installing" />
+        ) : undefined
       }
     >
-      <VStack gap={3} xstyle={styles.body}>
-        <HStack gap={2} vAlign="center" role="status">
-          <StateDot state={status === "installing" ? "running" : status} label={STATUS[status]} />
+      <HStack gap={2} vAlign="center" role="status">
+        <StateDot state={status === "installing" ? "running" : status} label={STATUS[status]} />
+        <Text type="supporting" color="secondary">
+          {STATUS[status][0].toUpperCase() + STATUS[status].slice(1)}
+          {status === "ready" && pkgs?.installed ? `: ${pkgs.installed} on top of exuvia's own` : ""}
+        </Text>
+      </HStack>
+      {pkgs?.requests.map((r) => (
+        <Banner
+          key={r.id}
+          status="info"
+          title={
+            <>
+              {asker(r.origin)} asks for <Code>{r.packages.join(", ")}</Code>
+            </>
+          }
+          description={r.reason || undefined}
+          endContent={
+            <HStack gap={1}>
+              <Button size="sm" label="Install" isDisabled={busy !== null} isLoading={busy === r.id} onClick={() => act(r.id, () => api.packagesApprove(r.id))} />
+              <Button size="sm" variant="ghost" label="Dismiss" isDisabled={busy !== null} onClick={() => act(r.id, () => api.packagesDismiss(r.id))} />
+            </HStack>
+          }
+        />
+      ))}
+      {own.length > 0 && (
+        <List density="compact" hasDividers>
+          {own.slice(0, SHOWN).map((p) => (
+            <ListItem
+              key={p.requirement}
+              label={<Text type="code">{p.name}</Text>}
+              endContent={
+                <Text type="supporting" color="secondary" hasTabularNumbers>
+                  {p.version ?? "not installed"}
+                </Text>
+              }
+            />
+          ))}
+        </List>
+      )}
+      <HStack gap={2} vAlign="center">
+        <Button size="sm" label="Manage packages" onClick={onManage} />
+        {own.length > SHOWN && (
           <Text type="supporting" color="secondary">
-            {STATUS[status][0].toUpperCase() + STATUS[status].slice(1)}
-            {status === "ready" && pkgs?.installed ? `: ${pkgs.installed} on top of exuvia's own` : ""}
+            {own.length - SHOWN} more
           </Text>
-        </HStack>
-        {pkgs?.requests.map((r) => (
-          <Banner
-            key={r.id}
-            status="info"
-            title={
-              <>
-                {asker(r.origin)} asks for <Code>{r.packages.join(", ")}</Code>
-              </>
-            }
-            description={r.reason || undefined}
-            endContent={
-              <HStack gap={1}>
-                <Button size="sm" label="Install" isDisabled={busy !== null} isLoading={busy === r.id} onClick={() => act(r.id, () => api.packagesApprove(r.id))} />
-                <Button size="sm" variant="ghost" label="Dismiss" isDisabled={busy !== null} onClick={() => act(r.id, () => api.packagesDismiss(r.id))} />
-              </HStack>
-            }
-          />
-        ))}
-        {own.length > 0 && (
-          <List density="compact" hasDividers>
-            {own.slice(0, SHOWN).map((p) => (
-              <ListItem
-                key={p.requirement}
-                label={<Text type="code">{p.name}</Text>}
-                endContent={
-                  <Text type="supporting" color="secondary" hasTabularNumbers>
-                    {p.version ?? "not installed"}
-                  </Text>
-                }
-              />
-            ))}
-          </List>
         )}
-        <HStack gap={2} vAlign="center">
-          <Button size="sm" label="Manage packages" onClick={onManage} />
-          {own.length > SHOWN && (
-            <Text type="supporting" color="secondary">
-              {own.length - SHOWN} more
-            </Text>
-          )}
-        </HStack>
-      </VStack>
-    </Collapsible>
+      </HStack>
+    </Section>
+  );
+}
+
+function DataSourcesSection({ refreshKey, onOpen }: { refreshKey: unknown; onOpen: (sourceId?: string) => void }) {
+  const { sources } = useDataSources(refreshKey);
+  const ready = sources.filter((s) => s.state === "ready").length;
+  const broken = sources.filter((s) => s.broken).length;
+  return (
+    <Section
+      icon={<IconLayers />}
+      label="Data sources"
+      about="Public catalogs and connected accounts the nodes can read."
+      end={
+        broken ? (
+          <Badge variant="error" label={broken} />
+        ) : sources.length ? (
+          <Text type="supporting" color="secondary" hasTabularNumbers>
+            {ready}/{sources.length} ready
+          </Text>
+        ) : undefined
+      }
+    >
+      {sources.length > 0 ? (
+        <List density="compact" hasDividers>
+          {sources.slice(0, SHOWN).map((s) => (
+            <ListItem
+              key={s.id}
+              onClick={() => onOpen(s.id)}
+              startContent={<StateDot state={s.state} label={s.statusLabel} />}
+              label={<Text maxLines={1}>{s.name}</Text>}
+              endContent={
+                <Text type="supporting" color="secondary" maxLines={1}>
+                  {s.broken ? "Reconnect" : s.state === "ready" ? "Ready" : "Setup"}
+                </Text>
+              }
+            />
+          ))}
+        </List>
+      ) : (
+        <Text type="supporting" color="secondary">
+          Public S3, Hugging Face, BigQuery, Iceberg, and OAuth accounts live under Data.
+        </Text>
+      )}
+      <HStack gap={2} vAlign="center">
+        <Button
+          size="sm"
+          label="Open Data sources"
+          tooltip="Browse public catalogs, connect OAuth accounts, and install custom catalogs in the Data tab"
+          onClick={() => onOpen()}
+        />
+        {sources.length > SHOWN && (
+          <Text type="supporting" color="secondary">
+            {sources.length - SHOWN} more
+          </Text>
+        )}
+      </HStack>
+    </Section>
   );
 }
 
@@ -182,68 +263,66 @@ function EnvSection({ env, onEnv, onManage }: { env: EnvState | null; onEnv: (s:
   ).length;
   const waiting = (env?.requests.length ?? 0) + (env?.changes?.length ?? 0);
   return (
-    <Collapsible
-      xstyle={styles.section}
-      trigger={<Trigger icon={<IconKey />} label="Environment" end={waiting ? <Badge variant="info" label={waiting} /> : undefined} />}
+    <Section
+      icon={<IconKey />} label="Environment"
+      about="API keys, tokens and settings, which nodes read from os.environ." end={waiting ? <Badge variant="info" label={waiting} /> : undefined}
     >
-      <VStack gap={3} xstyle={styles.body}>
-        {env?.requests.map((r) => (
-          <Banner
-            key={r.name}
-            status="info"
-            title={requestTitle(r)}
-            description={r.reason || undefined}
-            endContent={
-              <HStack gap={1}>
-                <Button size="sm" label="Set it" isDisabled={busy !== null} onClick={() => onManage(r.name)} />
-                <Button size="sm" variant="ghost" label="Dismiss" isDisabled={busy !== null} isLoading={busy === r.name} onClick={() => dismiss(r.name)} />
-              </HStack>
-            }
-          />
-        ))}
-        {env?.changes?.map((c) => (
-          <EnvChangeBanner
-            key={c.name}
-            change={c}
-            busy={busy}
-            onApprove={() => answer(`approve${c.name}`, () => api.approveEnvChange(c.name, c.value))}
-            onDecline={() => answer(`decline${c.name}`, () => api.declineEnvChange(c.name))}
-          />
-        ))}
-        {vars.length > 0 ? (
-          <List density="compact" hasDividers>
-            {vars.slice(0, SHOWN).map((v) => (
-              <ListItem
-                key={v.name}
-                label={<Text type="code">{v.name}</Text>}
-                endContent={
-                  <Text type="supporting" color="secondary">
-                    {v.secret ? "Secret" : "Plain"}
-                  </Text>
-                }
-              />
-            ))}
-          </List>
-        ) : (
+      {env?.requests.map((r) => (
+        <Banner
+          key={r.name}
+          status="info"
+          title={requestTitle(r)}
+          description={r.reason || undefined}
+          endContent={
+            <HStack gap={1}>
+              <Button size="sm" label="Set it" isDisabled={busy !== null} onClick={() => onManage(r.name)} />
+              <Button size="sm" variant="ghost" label="Dismiss" isDisabled={busy !== null} isLoading={busy === r.name} onClick={() => dismiss(r.name)} />
+            </HStack>
+          }
+        />
+      ))}
+      {env?.changes?.map((c) => (
+        <EnvChangeBanner
+          key={c.name}
+          change={c}
+          busy={busy}
+          onApprove={() => answer(`approve${c.name}`, () => api.approveEnvChange(c.name, c.value))}
+          onDecline={() => answer(`decline${c.name}`, () => api.declineEnvChange(c.name))}
+        />
+      ))}
+      {vars.length > 0 ? (
+        <List density="compact" hasDividers>
+          {vars.slice(0, SHOWN).map((v) => (
+            <ListItem
+              key={v.name}
+              label={<Text type="code">{v.name}</Text>}
+              endContent={
+                <Text type="supporting" color="secondary">
+                  {v.secret ? "Secret" : "Plain"}
+                </Text>
+              }
+            />
+          ))}
+        </List>
+      ) : (
+        <Text type="supporting" color="secondary">
+          No variables of the project's own yet.
+        </Text>
+      )}
+      {inherited > 0 && (
+        <Text type="supporting" color="secondary">
+          {inherited} more from {env?.group ? `the group ${env.group.name} and ` : ""}the hub
+        </Text>
+      )}
+      <HStack gap={2} vAlign="center">
+        <Button size="sm" label="Manage variables" onClick={() => onManage()} />
+        {vars.length > SHOWN && (
           <Text type="supporting" color="secondary">
-            No variables of the project's own yet: API keys, tokens and settings your nodes read from <Code>os.environ</Code>.
+            {vars.length - SHOWN} more
           </Text>
         )}
-        {inherited > 0 && (
-          <Text type="supporting" color="secondary">
-            {inherited} more from {env?.group ? `the group ${env.group.name} and ` : ""}the hub
-          </Text>
-        )}
-        <HStack gap={2} vAlign="center">
-          <Button size="sm" label="Manage variables" onClick={() => onManage()} />
-          {vars.length > SHOWN && (
-            <Text type="supporting" color="secondary">
-              {vars.length - SHOWN} more
-            </Text>
-          )}
-        </HStack>
-      </VStack>
-    </Collapsible>
+      </HStack>
+    </Section>
   );
 }
 
@@ -253,65 +332,59 @@ function ScheduleSection({ nodes, onOpen }: { nodes: GraphNode[]; onOpen: () => 
     .filter((n) => n.schedule)
     .sort((a, b) => Number(a.schedule!.paused) - Number(b.schedule!.paused) || (a.schedule!.next ?? Infinity) - (b.schedule!.next ?? Infinity));
   return (
-    <Collapsible
-      xstyle={styles.section}
-      trigger={
-        <Trigger
-          icon={<IconClock />}
-          label="Schedule"
-          end={
-            <Text type="supporting" color="secondary" hasTabularNumbers>
-              {scheduled.length ? `${scheduled.length} ${scheduled.length === 1 ? "node" : "nodes"}` : "none"}
-            </Text>
-          }
-        />
+    <Section
+      icon={<IconClock />}
+      label="Schedule"
+      about="The nodes that run by themselves, soonest first."
+      end={
+        <Text type="supporting" color="secondary" hasTabularNumbers>
+          {scheduled.length ? `${scheduled.length} ${scheduled.length === 1 ? "node" : "nodes"}` : "none"}
+        </Text>
       }
     >
-      <VStack gap={3} xstyle={styles.body}>
-        {scheduled.length > 0 ? (
-          <List density="compact" hasDividers>
-            {scheduled.slice(0, SHOWN).map((n) => (
-              <ListItem
-                key={n.name}
-                label={<Text type="code">{n.name}</Text>}
-                description={
-                  <Text type="code" color="secondary">
-                    {n.schedule!.cron}
-                  </Text>
-                }
-                endContent={
-                  <Text type="supporting" color="secondary">
-                    {n.schedule!.paused ? "paused" : n.schedule!.next ? until(n.schedule!.next) : ""}
-                  </Text>
-                }
-              />
-            ))}
-          </List>
-        ) : (
+      {scheduled.length > 0 ? (
+        <List density="compact" hasDividers>
+          {scheduled.slice(0, SHOWN).map((n) => (
+            <ListItem
+              key={n.name}
+              label={<Text type="code">{n.name}</Text>}
+              description={
+                <Text type="code" color="secondary">
+                  {n.schedule!.cron}
+                </Text>
+              }
+              endContent={
+                <Text type="supporting" color="secondary">
+                  {n.schedule!.paused ? "paused" : n.schedule!.next ? until(n.schedule!.next) : ""}
+                </Text>
+              }
+            />
+          ))}
+        </List>
+      ) : (
+        <Text type="supporting" color="secondary">
+          Nothing runs by itself yet. Give a node a cron: <Code>schedule="0 18 * * 1-5"</Code> in <Code>@exuvia.node</Code>.
+        </Text>
+      )}
+      <HStack gap={2} vAlign="center">
+        <Button size="sm" label="Open schedule" tooltip="Every schedule, the upcoming runs and the live nodes" onClick={onOpen} />
+        {scheduled.length > SHOWN && (
           <Text type="supporting" color="secondary">
-            Nothing runs by itself yet. Give a node a cron: <Code>schedule="0 18 * * 1-5"</Code> in <Code>@exuvia.node</Code>.
+            {scheduled.length - SHOWN} more
           </Text>
         )}
-        <HStack gap={2} vAlign="center">
-          <Button size="sm" label="Open schedule" tooltip="Every schedule, the upcoming runs and the live nodes, in the main area" onClick={onOpen} />
-          {scheduled.length > SHOWN && (
-            <Text type="supporting" color="secondary">
-              {scheduled.length - SHOWN} more
-            </Text>
-          )}
-        </HStack>
-      </VStack>
-    </Collapsible>
+      </HStack>
+    </Section>
   );
 }
 
-/** How many of the places on disk the panel lists, largest first. */
+/** How many of the places on disk the page lists, largest first. */
 const PLACES = 4;
 
 function StorageSection({ onOpen }: { onOpen: () => void }) {
   const [data, setData] = useState<StorageState | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  // Measured when the tab is shown; the Storage page measures again, and keeps up with runs.
+  // Measured when the page is shown; the Storage page measures again, and keeps up with runs.
   useEffect(() => {
     let live = true;
     api.storage().then(
@@ -323,51 +396,45 @@ function StorageSection({ onOpen }: { onOpen: () => void }) {
     };
   }, []);
   return (
-    <Collapsible
-      xstyle={styles.section}
-      trigger={
-        <Trigger
-          icon={<IconDisk />}
-          label="Storage"
-          end={
-            data ? (
-              <Text type="supporting" color="secondary" hasTabularNumbers>
-                {fmtBytes(data.total_bytes)}
-              </Text>
-            ) : undefined
-          }
-        />
+    <Section
+      icon={<IconDisk />}
+      label="Storage"
+      about="What the project keeps on disk, largest first."
+      end={
+        data ? (
+          <Text type="supporting" color="secondary" hasTabularNumbers>
+            {fmtBytes(data.total_bytes)}
+          </Text>
+        ) : undefined
       }
     >
-      <VStack gap={3} xstyle={styles.body}>
-        {err && (
-          <Text type="supporting" color="secondary">
-            Couldn't measure the project: {err}
-          </Text>
-        )}
-        {data && (
-          <List density="compact" hasDividers>
-            {places(data)
-              .filter((p) => p.bytes > 0)
-              .slice(0, PLACES)
-              .map((p) => (
-                <ListItem
-                  key={p.key}
-                  label={p.label}
-                  endContent={
-                    <Text type="supporting" color="secondary" hasTabularNumbers>
-                      {fmtBytes(p.bytes)}
-                    </Text>
-                  }
-                />
-              ))}
-          </List>
-        )}
-        <HStack>
-          <Button size="sm" label="Open storage" tooltip="Every node's outputs, the Parquet files and the records, in the main area" onClick={onOpen} />
-        </HStack>
-      </VStack>
-    </Collapsible>
+      {err && (
+        <Text type="supporting" color="secondary">
+          Couldn't measure the project: {err}
+        </Text>
+      )}
+      {data && (
+        <List density="compact" hasDividers>
+          {places(data)
+            .filter((p) => p.bytes > 0)
+            .slice(0, PLACES)
+            .map((p) => (
+              <ListItem
+                key={p.key}
+                label={p.label}
+                endContent={
+                  <Text type="supporting" color="secondary" hasTabularNumbers>
+                    {fmtBytes(p.bytes)}
+                  </Text>
+                }
+              />
+            ))}
+        </List>
+      )}
+      <HStack>
+        <Button size="sm" label="Open storage" tooltip="Every node's outputs, the Parquet files and the records" onClick={onOpen} />
+      </HStack>
+    </Section>
   );
 }
 
@@ -419,91 +486,108 @@ function ExternalCitationsSection() {
   const hubAllowsAny = pol?.hub_domains.length === 1 && pol.hub_domains[0] === "*";
 
   return (
-    <Collapsible
-      xstyle={styles.section}
-      trigger={
-        <Trigger
-          icon={<IconLink />}
-          label="External links"
-          end={
-            pol?.domains.length ? (
-              <Badge variant="info" label={pol.domains.length} />
-            ) : (
-              <Text type="supporting" color="secondary">
-                Off
-              </Text>
-            )
-          }
-        />
-      }
-    >
-      <VStack gap={3} xstyle={styles.body}>
-        <Text type="supporting" color="secondary">
-          Lets views open approved HTTPS websites in a new tab when a reader clicks a link (after confirmation). Does not give views background network access or change what Python nodes can reach.
-        </Text>
-        {pol && !pol.hub_enabled && (
-          <Banner
-            status="info"
-            title="Disabled on this server"
-            description="External links from views are off by default. Set EXUVIA_EXTERNAL_LINK_DOMAINS on the server to a comma-separated list of hosts (e.g. example.org, *.nih.gov), or * to let project owners approve specific public HTTPS domains."
-          />
-        )}
-        {pol?.hub_enabled && (
-          <Text type="supporting" color="secondary">
-            {hubAllowsAny ? (
-              <>
-                Server allows any public HTTPS domain (<Code>*</Code>). List the specific domains this project may link to below.
-              </>
-            ) : (
-              <>
-                Server allows: <Code>{pol.hub_domains.join(", ")}</Code>
-              </>
-            )}
-          </Text>
-        )}
-        {err && <Banner status="error" title={err} />}
-        {saved && <Banner status="success" title="External link policy saved" />}
-        {pol?.can_manage ? (
-          <VStack gap={2}>
-            <TextInput
-              size="sm"
-              label="Approved HTTPS domains"
-              description="Comma-separated hostnames or *.subdomain patterns. A bare * is only supported on the server variable, not per project."
-              placeholder="example.org, *.nih.gov"
-              value={domainsText}
-              isDisabled={busy || !pol.hub_enabled}
-              onChange={setDomainsText}
-            />
-            <CheckboxInput
-              size="sm"
-              label="Allow links not in a node output"
-              description="By default, a view can only open an exact URL found in a node output it reads. Turn this on to allow any HTTPS URL on the approved domains above."
-              value={allowDirect}
-              isDisabled={busy || !pol.hub_enabled}
-              onChange={setAllowDirect}
-            />
-            <HStack>
-              <Button size="sm" label="Save domains" isDisabled={busy || !pol.hub_enabled} isLoading={busy} onClick={() => void save()} />
-            </HStack>
-          </VStack>
+    <Section
+      icon={<IconLink />}
+      label="External links"
+      about="The websites a view may open."
+      end={
+        pol?.domains.length ? (
+          <Badge variant="info" label={pol.domains.length} />
         ) : (
           <Text type="supporting" color="secondary">
-            {pol?.domains.length ? `Approved: ${pol.domains.join(", ")}` : "No approved external domains. Only the project owner can change this."}
+            Off
           </Text>
-        )}
-      </VStack>
-    </Collapsible>
+        )
+      }
+    >
+      <Text type="supporting" color="secondary">
+        Lets views open approved HTTPS websites in a new tab when a reader clicks a link (after confirmation). Does not give views background network access or change what Python nodes can reach.
+      </Text>
+      {pol && !pol.hub_enabled && (
+        <Banner
+          status="info"
+          title="Disabled on this server"
+          description="External links from views are off by default. Set EXUVIA_EXTERNAL_LINK_DOMAINS on the server to a comma-separated list of hosts (e.g. example.org, *.nih.gov), or * to let project owners approve specific public HTTPS domains."
+        />
+      )}
+      {pol?.hub_enabled && (
+        <Text type="supporting" color="secondary">
+          {hubAllowsAny ? (
+            <>
+              Server allows any public HTTPS domain (<Code>*</Code>). List the specific domains this project may link to below.
+            </>
+          ) : (
+            <>
+              Server allows: <Code>{pol.hub_domains.join(", ")}</Code>
+            </>
+          )}
+        </Text>
+      )}
+      {err && <Banner status="error" title={err} />}
+      {saved && <Banner status="success" title="External link policy saved" />}
+      {pol?.can_manage ? (
+        <VStack gap={2}>
+          <TextInput
+            size="sm"
+            label="Approved HTTPS domains"
+            description="Comma-separated hostnames or *.subdomain patterns. A bare * is only supported on the server variable, not per project."
+            placeholder="example.org, *.nih.gov"
+            value={domainsText}
+            isDisabled={busy || !pol.hub_enabled}
+            onChange={setDomainsText}
+          />
+          <CheckboxInput
+            size="sm"
+            label="Allow links not in a node output"
+            description="By default, a view can only open an exact URL found in a node output it reads. Turn this on to allow any HTTPS URL on the approved domains above."
+            value={allowDirect}
+            isDisabled={busy || !pol.hub_enabled}
+            onChange={setAllowDirect}
+          />
+          <HStack>
+            <Button size="sm" label="Save domains" isDisabled={busy || !pol.hub_enabled} isLoading={busy} onClick={() => void save()} />
+          </HStack>
+        </VStack>
+      ) : (
+        <Text type="supporting" color="secondary">
+          {pol?.domains.length ? `Approved: ${pol.domains.join(", ")}` : "No approved external domains. Only the project owner can change this."}
+        </Text>
+      )}
+    </Section>
   );
 }
 
+const NARROW = "@media (max-width: 1100px)";
+/** The page's own width, which the side panel and the hub's nav take from: too narrow for a section's two columns. */
+const STACKED = "@container (max-width: 640px)";
+
 const styles = stylex.create({
-  scroll: { flexGrow: 1, minHeight: 0, overflowY: "auto" },
-  section: {
+  page: { display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, backgroundColor: colorVars["--color-background-surface"] },
+  head: {
+    display: "flex",
+    alignItems: "center",
+    gap: spacingVars["--spacing-2"],
+    paddingBlock: spacingVars["--spacing-2"],
+    paddingInline: spacingVars["--spacing-4"],
+    color: colorVars["--color-text-secondary"],
     borderBottomWidth: "1px",
     borderBottomStyle: "solid",
     borderBottomColor: colorVars["--color-border"],
   },
-  trigger: { flexGrow: 1, minWidth: 0, paddingInline: spacingVars["--spacing-2"] },
-  body: { paddingInline: spacingVars["--spacing-3"], paddingBottom: spacingVars["--spacing-3"] },
+  hint: { display: { default: "block", [NARROW]: "none" } },
   grow: { flexGrow: 1 },
+  scroll: { flexGrow: 1, minHeight: 0, overflowY: "auto", containerType: "inline-size", paddingInline: spacingVars["--spacing-4"] },
+  sections: { maxWidth: "960px", marginInline: "auto" },
+  section: {
+    display: "grid",
+    gridTemplateColumns: { default: "260px minmax(0, 1fr)", [STACKED]: "minmax(0, 1fr)" },
+    alignItems: "start",
+    columnGap: spacingVars["--spacing-8"],
+    rowGap: spacingVars["--spacing-3"],
+    paddingBlock: spacingVars["--spacing-6"],
+    borderBottomWidth: { default: "1px", ":last-child": 0 },
+    borderBottomStyle: "solid",
+    borderBottomColor: colorVars["--color-border"],
+  },
+  body: { minWidth: 0 },
 });

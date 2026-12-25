@@ -2148,7 +2148,7 @@ class Agent:
             res["message"] = f"{res['name']} is already set: nodes read it with os.environ[{res['name']!r}]."
         else:
             res["message"] = (
-                f"Asked the user to set {res['name']}. It waits for them in the workbench's Settings tab, under Environment, "
+                f"Asked the user to set {res['name']}. It waits for them on the workbench's Settings page, under Environment, "
                 f"where they enter the value (it is stored encrypted and never shown to you). From a terminal "
                 f"they can run `exuvia env set {res['name']}` instead. Tell them, without asking for the value; "
                 "call list_env to see when it is set, then run the node."
@@ -2188,7 +2188,7 @@ class Agent:
         else:
             res["message"] = (
                 f"Proposed changing {var} ({shown}) to {res['value']!r}. Nothing changes until the user approves "
-                "it in the workbench's Settings tab, under Environment. Tell them; call request_env again with "
+                "it on the workbench's Settings page, under Environment. Tell them; call request_env again with "
                 "the same value to see whether they approved it, then run the node."
             )
         return True, json.dumps(res), {}
@@ -2283,7 +2283,7 @@ class Agent:
             return False, str(e)[-3000:], {}
         if res["status"] == "requested":
             text = (
-                f"Requested {', '.join(res['packages'])}. A person approves it in the workbench's Settings tab, under Packages; "
+                f"Requested {', '.join(res['packages'])}. A person approves it on the workbench's Settings page, under Packages; "
                 "tell the user it is waiting for them, and re-run the node once list_packages shows it installed."
             )
         else:

@@ -5,7 +5,7 @@ const none: ProjectMenuAllows = { canEdit: false, onHub: false, canShare: false,
 const actions = (a: ProjectMenuAllows) => projectMenu(a).map((s) => s.map((e) => e.action));
 
 describe("projectMenu", () => {
-  test("a viewer of a local project downloads and opens the side panel, nothing more", () => {
+  test("a viewer of a local project downloads, and opens the settings and the history, nothing more", () => {
     expect(actions(none)).toEqual([["download"], ["settings", "history"]]);
   });
 

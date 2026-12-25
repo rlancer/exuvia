@@ -122,7 +122,7 @@ export default async function film(s, { stage }) {
 
   // ---- the secret --------------------------------------------------------------------------
   await s.beat("secret", async () => {
-    await s.click(ben.getByRole("group", { name: "Side panel" }).getByRole("button", { name: /^Settings/ }));
+    await s.click(ben.getByRole("button", { name: /^Settings/ }));
     const request = ben.getByText(`Set MARKET_DATA_KEY for this copy`).first();
     await request.waitFor();
     await s.hover(request, 1.4);
@@ -134,7 +134,7 @@ export default async function film(s, { stage }) {
     await env.getByText("Secret, hidden").waitFor();
     await s.wait(0.6);
     await s.click(env.getByRole("button", { name: "Done" }));
-    await s.click(button(ben, "Collapse the side panel"));
+    await s.click(button(ben, "Close the settings"));
   });
 
   // ---- a change, and a run --------------------------------------------------------------------

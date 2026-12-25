@@ -125,8 +125,8 @@ even while typing in an editor. Type part of a name and press Enter to go
 to a node, a view, a document or a shared helper, or to do what the bars
 and the side panel do: New node, Run stale, Run all, run the node picked,
 Packages, Environment variables, Share, the theme, the notebook or canvas,
-Views, Data, Docs, Timeline, Code history, Schedule, Storage, and each tab of the
-side panel. Nodes are found by their description and tags as well, with
+Views, Data, Docs, Timeline, Code history, Settings, Schedule, Storage, Download code, and each
+tab of the side panel. Nodes are found by their description and tags as well, with
 their state's dot beside them. With the agent on, the last line sends what
 was typed to the agent as a message. **Search** in the app bar, beside
 Help, opens it too and shows the shortcut (on a narrow window it is the

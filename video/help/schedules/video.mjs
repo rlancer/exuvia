@@ -117,14 +117,12 @@ async function take(s, { project, card }) {
     await s.hover(button("Pause"), 1, { on: "Pause" });
   });
   await s.beat("page", async () => {
-    await s.click(app.getByRole("group", { name: "Side panel" }).getByRole("button", { name: "Settings" }));
+    await s.click(app.getByRole("button", { name: "Settings", exact: true }));
     await s.click(app.getByRole("button", { name: /Open schedule/ }), { on: "a page" });
     await s.hover(app.getByText("Coming up", { exact: true }), 1, { dy: 3, on: "everything" });
   });
 
   // ---- a partitioned node -----------------------------------------------------------
-  await app.getByRole("button", { name: /^Close/ }).first().click();
-  await app.getByRole("button", { name: "Collapse the side panel" }).click();
   await s.beat("partitioned", async () => {
     await s.click(app.getByRole("tab", { name: /^Graph/ }));
     await s.click(node("fx"), { dx: 0.3 });

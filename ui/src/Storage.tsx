@@ -29,7 +29,7 @@ import {
   type StorageState,
   type StorageVerifyResult,
 } from "./api";
-import { IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDisk } from "./icons";
+import { IconChevronDown, IconChevronRight, IconChevronLeft, IconCopy, IconDisk } from "./icons";
 import { useCopy } from "./ui/useCopy";
 import { ago, fmtBytes, fmtNum } from "./util";
 
@@ -175,8 +175,8 @@ export function Storage(props: {
   /** Changes on every graph or run event: read the figures again, once they settle. */
   tick: unknown;
   onOpenNode: (name: string) => void;
-  /** Back to the graph: the page is opened from the side panel's Settings tab. */
-  onClose: () => void;
+  /** Back to the Settings page, which this one is part of. */
+  onBack: () => void;
 }) {
   const [data, setData] = useState<StorageState | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -774,6 +774,7 @@ export function Storage(props: {
   return (
     <section {...stylex.props(styles.page)}>
       <div {...stylex.props(styles.head)}>
+        <IconButton variant="ghost" size="sm" label="Back to the settings" tooltip="Back to the settings" icon={<IconChevronLeft />} onClick={props.onBack} />
         <IconDisk />
         <Heading level={4} accessibilityLevel={2}>
           Storage
@@ -795,7 +796,6 @@ export function Storage(props: {
           />
         )}
         <Button size="sm" variant="ghost" label="Refresh" tooltip="Measure again" isLoading={busy} onClick={() => void load()} />
-        <IconButton variant="ghost" size="sm" label="Close storage" tooltip="Close and go back to the graph" icon={<IconClose />} onClick={props.onClose} />
       </div>
       <div {...stylex.props(styles.body)}>
         {err && <Banner status="error" title={`Couldn't measure the project: ${err}`} />}

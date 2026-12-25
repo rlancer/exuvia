@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Code } from "@astryxdesign/core/Code";
@@ -32,7 +31,7 @@ import {
   type ProjectIntegration,
 } from "./api";
 import { datasetsOf, findDatasets, has, setUpUrl, topicsOf, type Dataset, type Find } from "./dataCatalog";
-import { IconChevronLeft, IconCopy, IconLayers, IconPlug, IconPlus } from "./icons";
+import { IconChevronLeft, IconCopy, IconPlug, IconPlus } from "./icons";
 import { runIntegrationConnect } from "./integrationRunner";
 import { DataTable } from "./NodeOutput";
 import { failed, useCopyToast } from "./toast";
@@ -1274,79 +1273,6 @@ export function SourceExplorerPane({
   );
 }
 
-const SHOWN_IN_SETTINGS = 6;
-
-/** Compact Settings summary section (matching Schedule and Storage) linking straight to Data → Sources. */
-export function SettingsDataSourcesSection({
-  refreshKey,
-  onOpenSources,
-}: {
-  refreshKey?: unknown;
-  onOpenSources: (sourceId?: string) => void;
-}) {
-  const { sources } = useDataSources(refreshKey);
-  const readyCount = sources.filter((s) => s.state === "ready").length;
-  const brokenCount = sources.filter((s) => s.broken).length;
-
-  return (
-    <Collapsible
-      xstyle={styles.section}
-      trigger={
-        <HStack gap={2} vAlign="center" hAlign="between" xstyle={styles.trigger}>
-          <HStack gap={2} vAlign="center">
-            <IconLayers />
-            <Text weight="medium">Data sources</Text>
-          </HStack>
-          {brokenCount > 0 ? (
-            <Badge variant="error" label={brokenCount} />
-          ) : sources.length > 0 ? (
-            <Text type="supporting" color="secondary" hasTabularNumbers>
-              {readyCount}/{sources.length} ready
-            </Text>
-          ) : undefined}
-        </HStack>
-      }
-    >
-      <VStack gap={3} xstyle={styles.body}>
-        {sources.length > 0 ? (
-          <List density="compact" hasDividers>
-            {sources.slice(0, SHOWN_IN_SETTINGS).map((s) => (
-              <ListItem
-                key={s.id}
-                onClick={() => onOpenSources(s.id)}
-                startContent={<StateDot state={s.state} label={s.statusLabel} />}
-                label={<Text maxLines={1}>{s.name}</Text>}
-                endContent={
-                  <Text type="supporting" color="secondary" maxLines={1}>
-                    {s.broken ? "Reconnect" : s.state === "ready" ? "Ready" : "Setup"}
-                  </Text>
-                }
-              />
-            ))}
-          </List>
-        ) : (
-          <Text type="supporting" color="secondary">
-            Public S3, Hugging Face, BigQuery, Iceberg, and OAuth accounts live under Data.
-          </Text>
-        )}
-        <HStack gap={2} vAlign="center">
-          <Button
-            size="sm"
-            label="Open Data sources"
-            tooltip="Browse public catalogs, connect OAuth accounts, and install custom catalogs in the Data tab"
-            onClick={() => onOpenSources()}
-          />
-          {sources.length > SHOWN_IN_SETTINGS && (
-            <Text type="supporting" color="secondary">
-              {sources.length - SHOWN_IN_SETTINGS} more
-            </Text>
-          )}
-        </HStack>
-      </VStack>
-    </Collapsible>
-  );
-}
-
 const rule = {
   borderBottomWidth: "1px",
   borderBottomStyle: "solid",
@@ -1394,7 +1320,6 @@ const styles = stylex.create({
     borderColor: colorVars["--color-border"],
     borderRadius: radiusVars["--radius-element"],
   },
-  section: { ...rule },
   configSection: {
     borderWidth: "1px",
     borderStyle: "solid",

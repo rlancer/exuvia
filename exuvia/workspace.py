@@ -798,7 +798,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if have is not None and have.get("locked"):
             raise envvars.EnvError(
                 f"{name} does not allow agent change requests: a person has to change it by hand "
-                "in the workbench's Settings tab, under Environment."
+                "on the workbench's Settings page, under Environment."
             )
         current = have["value"] if have is not None else None
         out: dict[str, Any] = {"name": name, "value": value, "current": current}
