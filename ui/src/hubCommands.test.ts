@@ -40,6 +40,31 @@ describe("hub commands", () => {
     expect(hubCommands(listing, { place: { page: "admin" }, isAdmin: true }).map((c) => c.id)).not.toContain("go:admin");
     expect(hubCommands(listing, { place: { page: "admin" }, isAdmin: false }).map((c) => c.id)).toContain("go:home");
   });
+
+  it("includes host nav items (respecting admin_only) and host admin links for admins", () => {
+    const host = {
+      home: null,
+      actions: [],
+      account_links: [],
+      project_ids: "chosen" as const,
+      nav: [
+        { id: "portfolio", label: "Portfolio", href: "/p/portfolio/?app=portfolio&frame=hub", icon: "graph", description: "Balances", admin_only: false, match_prefix: "/p/portfolio" },
+        { id: "ops", label: "Ops", href: "/p/ops/?app=ops&frame=hub", icon: "activity", description: null, admin_only: true, match_prefix: null },
+      ],
+      admin_links: [
+        { id: "etl", label: "Lake ETL", href: "/p/lake-etl/", icon: "disk", description: "Pipelines", group: "Data" },
+      ],
+    };
+    const userIds = hubCommands(listing, { place: { page: "home" }, isAdmin: false, host }).map((c) => c.id);
+    expect(userIds).toContain("host-nav:portfolio");
+    expect(userIds).not.toContain("host-nav:ops");
+    expect(userIds).not.toContain("host-admin:etl");
+
+    const adminIds = hubCommands(listing, { place: { page: "home" }, isAdmin: true, host }).map((c) => c.id);
+    expect(adminIds).toContain("host-nav:portfolio");
+    expect(adminIds).toContain("host-nav:ops");
+    expect(adminIds).toContain("host-admin:etl");
+  });
 });
 
 describe("keys typed while the menu loads (#396)", () => {

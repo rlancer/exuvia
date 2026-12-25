@@ -40,7 +40,7 @@ import type { Command } from "./commands";
 import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMenuOpen } from "./hubCommands";
 import { useMe } from "./useMe";
 import { useColorMode } from "./theme/colorMode";
-import { Brand, Mark } from "./Brand";
+import { Brand, Mark, useBrandName } from "./Brand";
 import { AppDialog } from "./ui/AppDialog";
 import { IconFolder, IconKey, IconMoon, IconPencil, IconPlus, IconShare, IconSpark, IconSun, IconTrash } from "./icons";
 import { HubNav } from "./HubNav";
@@ -211,7 +211,7 @@ export default function Hub() {
       out.push({ id: "data-keys", label: "Data API", group: "Actions", icon: <IconKey />, keywords: ["keys"], run: () => setDataKeys(true) });
     }
     out.push({ id: "theme", label: dark ? "Light theme" : "Dark theme", group: "Actions", icon: dark ? <IconSun /> : <IconMoon />, keywords: ["theme", "dark", "light", "mode"], run: toggleTheme });
-    if (listing) out.push(...hubCommands(listing, { place: { page: "home" }, isAdmin, onGroup: showGroup }));
+    if (listing) out.push(...hubCommands(listing, { place: { page: "home" }, isAdmin, host: who?.host, onGroup: showGroup }));
     return out;
   };
   const uid = who?.user?.uid ?? null;
@@ -246,8 +246,11 @@ export default function Hub() {
   /** Renaming is editing: the name is in the project's exuvia.json. */
   const canRename = (p: HubProject) => !listing?.sharing || p.access === "owner" || p.access === "editor";
   const someDeletable = all.some(canDelete);
+  const brandName = useBrandName();
   useEffect(() => {
-    document.title = "Projects · exuvia";
+    document.title = `Projects · ${brandName}`;
+  }, [brandName]);
+  useEffect(() => {
     // `?new` and `?newgroup` have done their work once the dialog is open: a reload doesn't open it again.
     const url = new URL(location.href);
     if (url.searchParams.has("new") || url.searchParams.has("newgroup")) {

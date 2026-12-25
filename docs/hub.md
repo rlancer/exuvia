@@ -183,7 +183,9 @@ a valid sign-in, token or link for that project.
 
 ## Apps at addresses of their own
 
-A view opens as an app at `/p/<project>/?app=<view>` on the hub's address.
+A view opens as an app at `/p/<project>/?app=<view>` on the hub's address
+(add `&frame=hub` to keep the hub's top bar and left navigation around the
+view — useful for views pinned via `EXUVIA_HOST_CONFIG`).
 With `EXUVIA_APPS_DOMAIN` set, the project's owner can also give a view a
 hostname of its own: `https://board.apps.example.com/` opens the view as an
 app, its parameters ride along as usual (`/?p.as_of=2026-11-06`) and

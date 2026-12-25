@@ -859,7 +859,7 @@ export function Workbench() {
     }
     if (HUB_PROJECT && hubListing) {
       const isAdmin = !!hubListing.hub_env?.can_edit || who?.user?.role === "admin";
-      out.push(...hubCommands(hubListing, { place: { page: "project", id: HUB_PROJECT }, isAdmin, recent: RECENT_PROJECTS }));
+      out.push(...hubCommands(hubListing, { place: { page: "project", id: HUB_PROJECT }, isAdmin, host: who?.host, recent: RECENT_PROJECTS }));
     }
     return out;
   };

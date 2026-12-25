@@ -41,6 +41,30 @@ _ON = {"", "1", "on", "true", "yes"}
 PLACEHOLDERS = ("{project}", "{params}")
 MAX_ACTIONS = 4
 MAX_LABEL = 40
+MAX_NAV = 12
+MAX_ADMIN_LINKS = 16
+MAX_NOTICE = 200
+HOST_CONFIG_ENV = "EXUVIA_HOST_CONFIG"
+HOST_CONFIG_SCHEMA_VERSION = 1
+_ITEM_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+NAV_ICONS = frozenset({
+    "home",
+    "graph",
+    "window",
+    "activity",
+    "disk",
+    "layers",
+    "sliders",
+    "plug",
+    "code",
+    "doc",
+    "folder",
+    "lock",
+    "spark",
+    "link",
+    "clock",
+    "key",
+})
 
 
 def _env(name: str) -> str:
@@ -81,6 +105,18 @@ def _web_url(name: str, url: str) -> str:
     return url
 
 
+def _nav_url(name: str, url: str) -> str:
+    """Allow an http(s) URL or a root-relative path (``/p/...``, never ``//...``)."""
+    clean = url.strip()
+    if not clean or any(ord(c) < 33 or ord(c) == 127 for c in clean):
+        raise SystemExit(f"{name}: {url!r} must be a non-empty http(s) URL or root-relative path")
+    if clean.startswith("/"):
+        if clean.startswith("//"):
+            raise SystemExit(f"{name}: {url!r} must not be protocol-relative")
+        return clean
+    return _web_url(name, clean)
+
+
 def _origin_of(url: str) -> str:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
@@ -110,14 +146,230 @@ class Link:
     handoff: HandoffConfig | None = None
 
 
-def home() -> Link | None:
-    """``EXUVIA_HOME_URL`` / ``EXUVIA_HOME_LABEL``: the link back to the host app."""
-    url = _env("EXUVIA_HOME_URL")
-    if not url:
+@dataclass(frozen=True)
+class Brand:
+    name: str | None = None
+    mark_url: str | None = None
+    footer_notice: str | None = None
+
+
+@dataclass(frozen=True)
+class NavItem:
+    id: str
+    label: str
+    href: str
+    icon: str | None = None
+    description: str | None = None
+    admin_only: bool = False
+    match_prefix: str | None = None
+
+
+@dataclass(frozen=True)
+class AdminLink:
+    id: str
+    label: str
+    href: str
+    icon: str | None = None
+    description: str | None = None
+    group: str | None = None
+
+
+def _load_host_config() -> dict[str, Any]:
+    """Read ``EXUVIA_HOST_CONFIG`` (inline JSON object or path to a JSON file)."""
+    raw = _env(HOST_CONFIG_ENV)
+    if not raw:
+        return {}
+    if raw.startswith("{"):
+        text = raw
+    else:
+        from pathlib import Path
+
+        path = Path(raw)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as e:
+            raise SystemExit(f"{HOST_CONFIG_ENV}: could not read {raw!r}: {e}") from e
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise SystemExit(f"{HOST_CONFIG_ENV} is not JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise SystemExit(f"{HOST_CONFIG_ENV} must be a JSON object")
+    ver = data.get("schema_version", HOST_CONFIG_SCHEMA_VERSION)
+    if isinstance(ver, bool) or ver != HOST_CONFIG_SCHEMA_VERSION:
+        raise SystemExit(
+            f"{HOST_CONFIG_ENV}: unsupported schema_version {ver!r} (expected {HOST_CONFIG_SCHEMA_VERSION})"
+        )
+    allowed_keys = {"schema_version", "brand", "nav", "admin_links", "home", "actions", "account_links"}
+    unknown = sorted(set(data) - allowed_keys)
+    if unknown:
+        raise SystemExit(f"{HOST_CONFIG_ENV}: unknown key(s): {', '.join(unknown)}")
+    return data
+
+
+def brand() -> Brand | None:
+    """Host branding from ``EXUVIA_HOST_CONFIG.brand``."""
+    cfg = _load_host_config()
+    raw = cfg.get("brand")
+    if raw is None:
         return None
-    _web_url("EXUVIA_HOME_URL", url)
-    label = _env("EXUVIA_HOME_LABEL") or (urlsplit(url).hostname or url)
-    return Link(label=label[:MAX_LABEL], url=url)
+    if not isinstance(raw, dict):
+        raise SystemExit(f"{HOST_CONFIG_ENV}.brand must be an object")
+    unknown = sorted(set(raw) - {"name", "mark_url", "footer_notice"})
+    if unknown:
+        raise SystemExit(f"{HOST_CONFIG_ENV}.brand: unknown key(s): {', '.join(unknown)}")
+    name: str | None = None
+    if raw.get("name") is not None:
+        if not isinstance(raw["name"], str) or not raw["name"].strip() or len(raw["name"].strip()) > MAX_LABEL:
+            raise SystemExit(f"{HOST_CONFIG_ENV}.brand.name must be 1 to {MAX_LABEL} characters")
+        name = raw["name"].strip()
+    mark_url: str | None = None
+    if raw.get("mark_url") is not None:
+        if not isinstance(raw["mark_url"], str):
+            raise SystemExit(f"{HOST_CONFIG_ENV}.brand.mark_url must be a string")
+        mark_url = _nav_url(f"{HOST_CONFIG_ENV}.brand.mark_url", raw["mark_url"])
+    footer_notice: str | None = None
+    if raw.get("footer_notice") is not None:
+        if (
+            not isinstance(raw["footer_notice"], str)
+            or not raw["footer_notice"].strip()
+            or len(raw["footer_notice"].strip()) > MAX_NOTICE
+        ):
+            raise SystemExit(f"{HOST_CONFIG_ENV}.brand.footer_notice must be 1 to {MAX_NOTICE} characters")
+        footer_notice = raw["footer_notice"].strip()
+    if name is None and mark_url is None and footer_notice is None:
+        return None
+    return Brand(name=name, mark_url=mark_url, footer_notice=footer_notice)
+
+
+def _check_icon(where: str, raw: Any) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or raw.strip() not in NAV_ICONS:
+        raise SystemExit(f"{where}: icon must be one of {', '.join(sorted(NAV_ICONS))}")
+    return raw.strip()
+
+
+def nav_items() -> list[NavItem]:
+    """Pinned left-nav items from ``EXUVIA_HOST_CONFIG.nav``."""
+    cfg = _load_host_config()
+    raw = cfg.get("nav")
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_NAV:
+        raise SystemExit(f"{HOST_CONFIG_ENV}.nav must be a list of at most {MAX_NAV} items")
+    out: list[NavItem] = []
+    seen: set[str] = set()
+    for i, item in enumerate(raw):
+        where = f"{HOST_CONFIG_ENV}.nav[{i}]"
+        if not isinstance(item, dict):
+            raise SystemExit(f"{where} must be an object")
+        iid = item.get("id")
+        if not isinstance(iid, str) or not _ITEM_ID.match(iid.strip()):
+            raise SystemExit(f"{where}.id must be a lowercase slug (1-48 chars)")
+        iid = iid.strip()
+        if iid in seen:
+            raise SystemExit(f"{where}: duplicate nav id {iid!r}")
+        seen.add(iid)
+        label = item.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label.strip()) > MAX_LABEL:
+            raise SystemExit(f"{where}.label must be 1 to {MAX_LABEL} characters")
+        href = item.get("href")
+        if not isinstance(href, str):
+            raise SystemExit(f"{where}.href must be a string")
+        clean_href = _nav_url(f"{where}.href", href)
+        icon = _check_icon(f"{where}.icon", item.get("icon"))
+        desc = item.get("description")
+        if desc is not None and (not isinstance(desc, str) or len(desc.strip()) > MAX_NOTICE):
+            raise SystemExit(f"{where}.description must be a string of at most {MAX_NOTICE} characters")
+        admin_only = item.get("admin_only", False)
+        if not isinstance(admin_only, bool):
+            raise SystemExit(f"{where}.admin_only must be a boolean")
+        match_prefix = item.get("match_prefix")
+        if match_prefix is not None:
+            if not isinstance(match_prefix, str) or not match_prefix.startswith("/") or match_prefix.startswith("//"):
+                raise SystemExit(f"{where}.match_prefix must be a root-relative path starting with '/'")
+            match_prefix = match_prefix.strip()
+        out.append(
+            NavItem(
+                id=iid,
+                label=label.strip(),
+                href=clean_href,
+                icon=icon,
+                description=(desc or "").strip() or None,
+                admin_only=admin_only,
+                match_prefix=match_prefix,
+            )
+        )
+    return out
+
+
+def admin_links() -> list[AdminLink]:
+    """Host-provided links shown in the hub Admin page from ``EXUVIA_HOST_CONFIG.admin_links``."""
+    cfg = _load_host_config()
+    raw = cfg.get("admin_links")
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_ADMIN_LINKS:
+        raise SystemExit(f"{HOST_CONFIG_ENV}.admin_links must be a list of at most {MAX_ADMIN_LINKS} items")
+    out: list[AdminLink] = []
+    seen: set[str] = set()
+    for i, item in enumerate(raw):
+        where = f"{HOST_CONFIG_ENV}.admin_links[{i}]"
+        if not isinstance(item, dict):
+            raise SystemExit(f"{where} must be an object")
+        iid = item.get("id")
+        if not isinstance(iid, str) or not _ITEM_ID.match(iid.strip()):
+            raise SystemExit(f"{where}.id must be a lowercase slug (1-48 chars)")
+        iid = iid.strip()
+        if iid in seen:
+            raise SystemExit(f"{where}: duplicate admin link id {iid!r}")
+        seen.add(iid)
+        label = item.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label.strip()) > MAX_LABEL:
+            raise SystemExit(f"{where}.label must be 1 to {MAX_LABEL} characters")
+        href = item.get("href")
+        if not isinstance(href, str):
+            raise SystemExit(f"{where}.href must be a string")
+        clean_href = _nav_url(f"{where}.href", href)
+        icon = _check_icon(f"{where}.icon", item.get("icon"))
+        desc = item.get("description")
+        if desc is not None and (not isinstance(desc, str) or len(desc.strip()) > MAX_NOTICE):
+            raise SystemExit(f"{where}.description must be a string of at most {MAX_NOTICE} characters")
+        group = item.get("group")
+        if group is not None and (not isinstance(group, str) or not group.strip() or len(group.strip()) > MAX_LABEL):
+            raise SystemExit(f"{where}.group must be 1 to {MAX_LABEL} characters")
+        out.append(
+            AdminLink(
+                id=iid,
+                label=label.strip(),
+                href=clean_href,
+                icon=icon,
+                description=(desc or "").strip() or None,
+                group=group.strip() if isinstance(group, str) else None,
+            )
+        )
+    return out
+
+
+def home() -> Link | None:
+    """``EXUVIA_HOME_URL`` / ``EXUVIA_HOME_LABEL`` (or ``EXUVIA_HOST_CONFIG.home``): the link back to the host app."""
+    url = _env("EXUVIA_HOME_URL")
+    if url:
+        _web_url("EXUVIA_HOME_URL", url)
+        label = _env("EXUVIA_HOME_LABEL") or (urlsplit(url).hostname or url)
+        return Link(label=label[:MAX_LABEL], url=url)
+    raw = _load_host_config().get("home")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("url"), str):
+        raise SystemExit(f"{HOST_CONFIG_ENV}.home must be an object with a url string")
+    clean_url = _web_url(f"{HOST_CONFIG_ENV}.home.url", raw["url"].strip())
+    raw_label = raw.get("label")
+    if raw_label is not None and not isinstance(raw_label, str):
+        raise SystemExit(f"{HOST_CONFIG_ENV}.home.label must be a string")
+    label = (raw_label or "").strip() or (urlsplit(clean_url).hostname or clean_url)
+    return Link(label=label[:MAX_LABEL], url=clean_url)
 
 
 def _parse_handoff(idx: int, action_url: str, raw: Any) -> HandoffConfig:
@@ -167,20 +419,7 @@ def _parse_handoff(idx: int, action_url: str, raw: Any) -> HandoffConfig:
     )
 
 
-def actions() -> list[Link]:
-    """``EXUVIA_ACTIONS``: a JSON list of ``{"label", "url", "description"?, "handoff"?}``.
-    ``url`` is an http(s) URL in which ``{project}`` stands for the project's
-    id and ``{params}`` for the run parameters in view (a JSON object), each
-    URL-encoded when the link is followed. An optional ``handoff`` object
-    (``{"callback", "audience", "action"?, "origin"?, "ttl"?}``) registers a
-    user-confirmed project identity handoff (#587) to that fixed origin."""
-    raw = _env("EXUVIA_ACTIONS")
-    if not raw:
-        return []
-    try:
-        items = json.loads(raw)
-    except ValueError as e:
-        raise SystemExit(f"EXUVIA_ACTIONS is not JSON: {e}") from e
+def _parse_actions_list(items: Any) -> list[Link]:
     if not isinstance(items, list) or len(items) > MAX_ACTIONS:
         raise SystemExit(f"EXUVIA_ACTIONS must be a list of at most {MAX_ACTIONS} actions")
     out: list[Link] = []
@@ -206,6 +445,26 @@ def actions() -> list[Link]:
     return out
 
 
+def actions() -> list[Link]:
+    """``EXUVIA_ACTIONS`` (or ``EXUVIA_HOST_CONFIG.actions``): a JSON list of ``{"label", "url", "description"?, "handoff"?}``.
+    ``url`` is an http(s) URL in which ``{project}`` stands for the project's
+    id and ``{params}`` for the run parameters in view (a JSON object), each
+    URL-encoded when the link is followed. An optional ``handoff`` object
+    (``{"callback", "audience", "action"?, "origin"?, "ttl"?}``) registers a
+    user-confirmed project identity handoff (#587) to that fixed origin."""
+    raw = _env("EXUVIA_ACTIONS")
+    if raw:
+        try:
+            items = json.loads(raw)
+        except ValueError as e:
+            raise SystemExit(f"EXUVIA_ACTIONS is not JSON: {e}") from e
+        return _parse_actions_list(items)
+    cfg_items = _load_host_config().get("actions")
+    if cfg_items is None:
+        return []
+    return _parse_actions_list(cfg_items)
+
+
 def handoff_action(label: str) -> Link | None:
     """Return the registered handoff action matching ``label``, or None."""
     for a in actions():
@@ -217,16 +476,7 @@ def handoff_action(label: str) -> Link | None:
 MAX_ACCOUNT_LINKS = 8
 
 
-def account_links() -> list[Link]:
-    """``EXUVIA_ACCOUNT_LINKS``: a JSON list of ``{"label", "url", "description"?}``
-    links the host adds to the signed-in person's profile menu."""
-    raw = _env("EXUVIA_ACCOUNT_LINKS")
-    if not raw:
-        return []
-    try:
-        items = json.loads(raw)
-    except ValueError as e:
-        raise SystemExit(f"EXUVIA_ACCOUNT_LINKS is not JSON: {e}") from e
+def _parse_account_links(items: Any) -> list[Link]:
     if not isinstance(items, list) or len(items) > MAX_ACCOUNT_LINKS:
         raise SystemExit(f"EXUVIA_ACCOUNT_LINKS must be a list of at most {MAX_ACCOUNT_LINKS} links")
     out: list[Link] = []
@@ -245,6 +495,22 @@ def account_links() -> list[Link]:
     return out
 
 
+def account_links() -> list[Link]:
+    """``EXUVIA_ACCOUNT_LINKS`` (or ``EXUVIA_HOST_CONFIG.account_links``): a JSON list of ``{"label", "url", "description"?}``
+    links the host adds to the signed-in person's profile menu."""
+    raw = _env("EXUVIA_ACCOUNT_LINKS")
+    if raw:
+        try:
+            items = json.loads(raw)
+        except ValueError as e:
+            raise SystemExit(f"EXUVIA_ACCOUNT_LINKS is not JSON: {e}") from e
+        return _parse_account_links(items)
+    cfg_items = _load_host_config().get("account_links")
+    if cfg_items is None:
+        return []
+    return _parse_account_links(cfg_items)
+
+
 def check() -> None:
     """Read every setting once, so a bad one stops the server as it starts."""
     from . import delegation, integrations
@@ -252,6 +518,9 @@ def check() -> None:
     sharing_enabled()
     tokens_enabled()
     generated_ids()
+    brand()
+    nav_items()
+    admin_links()
     home()
     actions()
     account_links()
@@ -274,14 +543,50 @@ def _link_dict(link: Link, *, hub_mode: bool = True) -> dict[str, Any]:
 
 def described(*, hub_mode: bool = True) -> dict[str, Any]:
     """What the UI needs, for ``GET /api/me``: ``home`` (or null), ``actions``,
-    ``account_links`` and ``project_ids`` (``chosen`` or ``generated``)."""
+    ``account_links``, ``project_ids`` (``chosen`` or ``generated``), and
+    optional ``brand``, ``nav``, and ``admin_links`` from ``EXUVIA_HOST_CONFIG``."""
     link = home()
-    return {
+    b = brand()
+    nav = nav_items()
+    adm = admin_links()
+    out: dict[str, Any] = {
         "home": _link_dict(link, hub_mode=hub_mode) if link else None,
         "actions": [_link_dict(a, hub_mode=hub_mode) for a in actions()],
         "account_links": [_link_dict(a, hub_mode=hub_mode) for a in account_links()],
         "project_ids": "generated" if generated_ids() else "chosen",
     }
+    if b is not None:
+        out["brand"] = {
+            "name": b.name,
+            "mark_url": b.mark_url,
+            "footer_notice": b.footer_notice,
+        }
+    if nav:
+        out["nav"] = [
+            {
+                "id": n.id,
+                "label": n.label,
+                "href": n.href,
+                "icon": n.icon,
+                "description": n.description,
+                "admin_only": n.admin_only,
+                "match_prefix": n.match_prefix,
+            }
+            for n in nav
+        ]
+    if adm:
+        out["admin_links"] = [
+            {
+                "id": a.id,
+                "label": a.label,
+                "href": a.href,
+                "icon": a.icon,
+                "description": a.description,
+                "group": a.group,
+            }
+            for a in adm
+        ]
+    return out
 
 
 _SLUG = re.compile(r"[^a-z0-9]+")

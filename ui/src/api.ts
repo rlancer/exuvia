@@ -1500,11 +1500,39 @@ export interface HostLink {
   };
 }
 
-/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS, EXUVIA_ACCOUNT_LINKS and EXUVIA_PROJECT_IDS. */
+export interface HostBrand {
+  name?: string | null;
+  mark_url?: string | null;
+  footer_notice?: string | null;
+}
+
+export interface HostNavItem {
+  id: string;
+  label: string;
+  href: string;
+  icon?: string | null;
+  description?: string | null;
+  admin_only?: boolean;
+  match_prefix?: string | null;
+}
+
+export interface HostAdminLink {
+  id: string;
+  label: string;
+  href: string;
+  icon?: string | null;
+  description?: string | null;
+  group?: string | null;
+}
+
+/** `GET /api/me`'s `host`: set by EXUVIA_HOST_CONFIG, EXUVIA_HOME_URL, EXUVIA_ACTIONS, EXUVIA_ACCOUNT_LINKS and EXUVIA_PROJECT_IDS. */
 export interface HostInfo {
   home: HostLink | null;
   actions: HostLink[];
   account_links?: HostLink[];
+  brand?: HostBrand | null;
+  nav?: HostNavItem[];
+  admin_links?: HostAdminLink[];
   /** `generated`: the server picks a new project's id, so the dialogs ask for a name only. */
   project_ids: "chosen" | "generated";
 }

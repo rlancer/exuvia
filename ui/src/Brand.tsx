@@ -4,9 +4,10 @@ import { durationVars, fontWeightVars, radiusVars, spacingVars, textSizeVars, ty
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { MARK } from "./mark";
+import { useMe } from "./useMe";
 
 const styles = stylex.create({
-  mark: { display: "block", flexShrink: 0 },
+  mark: { display: "block", flexShrink: 0, objectFit: "contain" },
   // The claw gives a nip when the name is pointed at, as it does on the website.
   nip: {
     transformOrigin: "25% 80%",
@@ -38,6 +39,11 @@ const styles = stylex.create({
   wide: { display: { default: "inline-flex", "@media (max-width: 560px)": "none" } },
 });
 
+/** The host's brand name (`EXUVIA_HOST_CONFIG.brand.name`), or `"exuvia"` by default. */
+export function useBrandName(): string {
+  return useMe()?.host?.brand?.name || "exuvia";
+}
+
 /** The exuvia mark. With `flat` it is one shape in the colour of the text around it. */
 export function Mark({ size = 20, flat = false, nips = false }: { size?: number; flat?: boolean; nips?: boolean }) {
   return (
@@ -62,16 +68,23 @@ export function Mark({ size = 20, flat = false, nips = false }: { size?: number;
  * room for the name.
  */
 export function Brand({ home, menu, children }: { home?: string; menu?: ReactNode; children?: ReactNode }) {
+  const hostBrand = useMe()?.host?.brand;
+  const label = hostBrand?.name || "exuvia";
+  const markUrl = hostBrand?.mark_url || null;
   const name = (
     <>
-      <Mark nips={!!home} />
-      <span {...stylex.props(styles.wordmark, styles.wide)}>exuvia</span>
+      {markUrl ? (
+        <img {...stylex.props(styles.mark)} src={markUrl} alt="" width={20} height={20} />
+      ) : (
+        <Mark nips={!!home} />
+      )}
+      <span {...stylex.props(styles.wordmark, styles.wide)}>{label}</span>
     </>
   );
   return (
     <div {...stylex.props(styles.brand)}>
       {home ? (
-        <a {...stylex.props(styles.name, stylex.defaultMarker())} href={home} title="All projects" aria-label="exuvia: all projects">
+        <a {...stylex.props(styles.name, stylex.defaultMarker())} href={home} title="All projects" aria-label={`${label}: all projects`}>
           {name}
         </a>
       ) : (
