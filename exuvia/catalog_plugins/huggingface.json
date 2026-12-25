@@ -19,14 +19,23 @@
   "sample_tables": [
     {
       "name": "parquet('stanfordnlp/imdb', 'plain_text/train-00000-of-00001.parquet')",
+      "schema": "stanfordnlp/imdb",
+      "table": "plain_text/train-00000-of-00001.parquet",
+      "topic": "Text",
       "description": "IMDB movie reviews sentiment dataset (25,000 rows, public Parquet)."
     },
     {
       "name": "parquet('wikimedia/wikipedia', '20231101.simple/*.parquet')",
+      "schema": "wikimedia/wikipedia",
+      "table": "20231101.simple/*.parquet",
+      "topic": "Text",
       "description": "Simple English Wikipedia snapshot."
     },
     {
       "name": "csv('fka/awesome-chatgpt-prompts', 'prompts.csv')",
+      "schema": "fka/awesome-chatgpt-prompts",
+      "table": "prompts.csv",
+      "topic": "Text",
       "description": "Curated prompt examples (CSV)."
     }
   ],

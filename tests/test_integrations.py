@@ -337,6 +337,8 @@ def test_oauth_db_flows_midflow_guards_fork_reseal_and_backup(tmp_path: Path, mo
         assert client.put("/api/projects/p1/sharing/people", headers=ALICE, json={"user": bob_uid, "role": "viewer"}).status_code == 200
         assert client.get("/api/projects/p1/integrations", headers=BOB).status_code == 403
 
+        assert client.get("/api/projects/p1/integrations/available", headers=BOB).status_code == 403
+
         # Promote Bob to editor, start flow, then demote Bob before callback -> callback rejected!
         assert client.put("/api/projects/p1/sharing/people", headers=ALICE, json={"user": bob_uid, "role": "editor"}).status_code == 200
         bob_start = client.post("/api/projects/p1/integrations/svc/start", headers=BOB).json()
@@ -1308,3 +1310,30 @@ def test_bundled_schwab_plugin() -> None:
 
 
 
+
+
+def test_editors_see_what_the_hub_could_install_and_nothing_of_its_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(integrations.PLUGINS_ENV, json.dumps([
+        {"id": "globex", "name": "Globex", "description": "Orders.", "env_var": "GLOBEX_TOKEN",
+         "config": {"authorize_url": "https://gateway.internal.test/a", "token_url": "https://gateway.internal.test/t", "client_id": "c"}},
+    ]))
+    _hub, client = _make_hub(tmp_path, monkeypatch)
+    with client:
+        assert client.get("/api/me", headers=ALICE).status_code == 200
+        bob_uid = client.get("/api/me", headers=BOB).json()["user"]["uid"]
+        assert client.post("/api/projects", headers=ALICE, json={"id": "p1", "name": "P1", "access": "private"}).status_code == 200
+        assert client.put("/api/projects/p1/sharing/people", headers=ALICE, json={"user": bob_uid, "role": "editor"}).status_code == 200
+
+        url = "/api/projects/p1/integrations/available"
+        assert client.get(url, headers=ALICE).json()["can_install"] is True
+        seen = client.get(url, headers=BOB)
+        assert seen.json()["can_install"] is False
+        assert {"id": "globex", "name": "Globex", "description": "Orders."} in seen.json()["plugins"]
+        assert {"alpaca", "bigquery", "moomoo", "schwab"} <= {p["id"] for p in seen.json()["plugins"]}
+        assert "gateway.internal" not in seen.text and "client_id" not in seen.text
+
+        # Installed: it is among the project's integrations instead.
+        done = client.post("/api/admin/integrations/install", headers=ALICE, json={"plugin": "globex"})
+        assert done.status_code == 200, done.text
+        assert "globex" not in {p["id"] for p in client.get(url, headers=BOB).json()["plugins"]}
+        assert "globex" in {i["id"] for i in client.get("/api/projects/p1/integrations", headers=BOB).json()}

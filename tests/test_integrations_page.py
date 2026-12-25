@@ -191,3 +191,30 @@ def test_why_a_load_failed_is_in_view_on_a_phone(page):
     assert "must be a JSON object" in shown["text"] and shown["scrolls"], shown
     assert shown["above"] < 1 and shown["below"] < 1, shown
     assert page.eval(f"document.activeElement === {area}")
+
+
+def test_a_projects_data_sources_lead_to_the_setup_of_what_the_hub_lacks(page, hub):
+    """A provider nobody had installed was on the admin page alone: nobody else knew the hub could have it."""
+    base = hub[0]
+    page.eval(f"fetch('{base}api/projects', {{method: 'POST', headers: {{'Content-Type': 'application/json'}}, "
+              "body: JSON.stringify({id: 'p1', name: 'P1'})}).then((r) => r.status)")
+    page.cmd("Page.navigate", {"url": f"{base}p/p1/#sources"})
+    text = "(document.querySelector('main, #root')?.innerText ?? '')"
+    wait_for(page, f"{text}.includes('Not set up yet') && {text}.includes('Charles Schwab')")
+
+    search = "document.querySelector('input[placeholder=\"Search sources and datasets\"]')"
+    page.eval(f"{search}.focus()")
+    page.cmd("Input.insertText", {"text": "stations"})
+    wait_for(page, f"{text}.includes('climate.noaa_stations') && !{text}.includes('Charles Schwab')")
+    press(page, "Preview climate.noaa_stations")  # its explorer, on the table itself; and Back is to the search
+    wait_for(page, f"location.hash === '#sources/public_s3' && !!{named('climate')}")
+    press(page, "All sources")
+    wait_for(page, f"{search}?.value === 'stations'")
+
+    page.eval(f"{search}.select()")
+    page.cmd("Input.insertText", {"text": "globex"})
+    link = "[...document.querySelectorAll('a')].find((a) => a.ariaLabel === 'Set up Globex')"
+    wait_for(page, f"!!{link}")
+    page.eval(f"{link}.click()")
+    wait_for(page, f"location.pathname === '/admin' && {DIALOG}.includes('/api/integrations/globex/callback')")
+    assert page.eval("location.search") == "?section=integrations"  # a reload does not open it again

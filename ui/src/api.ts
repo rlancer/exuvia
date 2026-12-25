@@ -1457,9 +1457,9 @@ export interface DataCatalog {
   setup_notes?: string;
   integration_id?: string;
   integration_connected?: boolean;
-  tables?: { schema: string; name: string; uri: string; format: string; description?: string }[];
-  templates?: { schema: string; name: string; uri_template: string; params: Record<string, string>; format: string; description?: string }[];
-  sample_tables?: { name: string; description?: string }[];
+  tables?: { schema: string; name: string; uri: string; format: string; description?: string; topic?: string }[];
+  templates?: { schema: string; name: string; uri_template: string; params: Record<string, string>; format: string; description?: string; topic?: string }[];
+  sample_tables?: { name: string; description?: string; topic?: string; schema?: string; table?: string }[];
   env_status?: { name: string; required: boolean; secret: boolean; default?: string; description?: string; is_set: boolean }[];
 }
 
@@ -2263,6 +2263,17 @@ export interface ProjectIntegration {
   connected_at: number | null;
   connected_by: string | null;
 }
+/** A provider the hub could install and has not. */
+export interface IntegrationOffer {
+  id: string;
+  name: string;
+  description: string;
+}
+/** `GET /api/projects/<id>/integrations/available`. */
+export interface IntegrationOffers {
+  can_install: boolean;
+  plugins: IntegrationOffer[];
+}
 interface IntegrationSaveBody {
   id?: string;
   name: string;
@@ -2309,6 +2320,7 @@ export const integrationApi = {
     json<AdminIntegration[]>(sendTo(id ? "PUT" : "POST", id ? `${adminIntegrations}/${encodeURIComponent(id)}` : adminIntegrations, body)),
   remove: (id: string) => json<AdminIntegration[]>(sendTo("DELETE", `${adminIntegrations}/${encodeURIComponent(id)}`)),
   project: () => json<ProjectIntegration[]>(sendTo("GET", projectIntegrations)),
+  available: () => json<IntegrationOffers>(sendTo("GET", `${projectIntegrations}/available`)),
   start: (id: string) => json<IntegrationStartResult>(sendTo("POST", `${projectIntegrations}/${encodeURIComponent(id)}/start`, {})),
   disconnect: (id: string) => json<ProjectIntegration[]>(sendTo("DELETE", `${projectIntegrations}/${encodeURIComponent(id)}`)),
 };

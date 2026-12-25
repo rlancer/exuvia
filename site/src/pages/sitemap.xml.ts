@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { datasets } from "../lib/datasets";
 import { getDocs } from "../lib/docs";
 import { products, examples } from "../lib/navigation";
 import { url } from "../lib/paths";
@@ -13,6 +14,8 @@ const STATIC_PAGES = [
   ...Object.keys(products).map(slug => `/product/${slug}/`),
   "/features/",
   "/connectors/",
+  "/datasets/",
+  ...datasets.map(d => `/datasets/${d.slug}/`),
   "/enterprise/",
   "/examples/",
   ...Object.keys(examples).map(slug => `/examples/${slug}/`),

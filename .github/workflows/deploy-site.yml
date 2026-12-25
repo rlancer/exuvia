@@ -31,6 +31,9 @@ on:
       - examples/world_soccer/**
       - examples/satellites/**
       - examples/nyc_taxi/**
+      - exuvia/plugins/**
+      - exuvia/catalog_plugins/**
+      - exuvia/mcp_plugins/**
       - exuvia/view_publish.py
       - exuvia/view_bundle.py
       - scripts/publish_demo.py

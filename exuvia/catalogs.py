@@ -103,6 +103,7 @@ _DECIMAL_RE = re.compile(r"(DECIMAL|NUMERIC) ?\( ?([0-9]{1,2}) ?(?:, ?([0-9]{1,2
 
 MAX_NAME = 80
 MAX_DESCRIPTION = 400
+MAX_TOPIC = 40
 MAX_SETUP_NOTES = 2000
 MAX_TABLES = 200
 MAX_TEMPLATES = 50
@@ -322,6 +323,16 @@ def _check_secrets(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _check_topic(item: dict[str, Any], where: str) -> str:
+    """What a dataset is about ("Climate"): the data sources page filters by it."""
+    raw = item.get("topic")
+    if raw is None:
+        return ""
+    if not isinstance(raw, str) or len(raw.strip()) > MAX_TOPIC or not raw.isprintable():
+        raise ValueError(f"{where}: topic must be a word or two, at most {MAX_TOPIC} characters on one line.")
+    return raw.strip()
+
+
 def _check_tables(raw: Any) -> list[dict[str, Any]]:
     if raw is None:
         return []
@@ -351,6 +362,8 @@ def _check_tables(raw: Any) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {"schema": schema, "name": name, "uri": uri, "format": fmt}
         if desc:
             entry["description"] = desc
+        if topic := _check_topic(item, f"Table {schema}.{name}"):
+            entry["topic"] = topic
         if opts:
             entry["options"] = opts
         out.append(entry)
@@ -406,6 +419,8 @@ def _check_templates(raw: Any) -> list[dict[str, Any]]:
         }
         if desc:
             entry["description"] = desc
+        if topic := _check_topic(item, f"Template {schema}.{name}"):
+            entry["topic"] = topic
         if opts:
             entry["options"] = opts
         out.append(entry)
@@ -457,6 +472,14 @@ def _check_sample_tables(raw: Any) -> list[dict[str, str]]:
         entry = {"name": name}
         if desc:
             entry["description"] = desc
+        if topic := _check_topic(item, f"Example table {name}"):
+            entry["topic"] = topic
+        # Where browsing finds it, when its name does not say (`parquet('org/repo', 'file.parquet')`).
+        at = [str(item.get(k) or "").strip() for k in ("schema", "table")]
+        if any(at):
+            if not all(at) or any(len(v) > 200 for v in at):
+                raise ValueError(f"Example table {name}: give both schema and table, each at most 200 characters, or neither.")
+            entry["schema"], entry["table"] = at
         out.append(entry)
     return out
 

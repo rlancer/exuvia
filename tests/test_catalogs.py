@@ -967,3 +967,29 @@ def test_python_view_input_cleans_up_default_duckdb_connection(tmp_path: Path) -
     finally:
         os.chdir(prev_cwd)
         srv.shutdown()
+
+
+def test_every_bundled_dataset_has_a_topic_and_says_what_it_is() -> None:
+    """The data sources page and the website list them by topic, with the description."""
+    shown = [
+        (m["id"], t)
+        for m in catalogs.discover_catalogs()
+        if m["source"] == "bundled"
+        for t in (*m.get("tables", ()), *m.get("templates", ()), *m.get("sample_tables", ()))
+    ]
+    assert len(shown) >= 19
+    assert [(cid, t["name"]) for cid, t in shown if not t.get("topic") or not t.get("description")] == []
+
+
+def test_a_datasets_topic_and_address_are_checked() -> None:
+    def table(**more: Any) -> dict[str, Any]:
+        return {"id": "acme", "name": "Acme", "tables": [{"name": "t", "uri": "https://example.com/t.csv", "format": "csv", **more}]}
+
+    assert catalogs.validate_catalog(table(topic=" Climate "))["tables"][0]["topic"] == "Climate"
+    assert "topic" not in catalogs.validate_catalog(table())["tables"][0]
+    for bad in (7, "x" * 41, "two\nlines"):
+        with pytest.raises(ValueError, match="topic must be"):
+            catalogs.validate_catalog(table(topic=bad))
+    for bad in ({"schema": "org/repo"}, {"table": "a.csv"}):
+        with pytest.raises(ValueError, match="both schema and table"):
+            catalogs.validate_catalog({**table(), "sample_tables": [{"name": "csv('org/repo', 'a.csv')", **bad}]})
