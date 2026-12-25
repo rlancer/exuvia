@@ -1313,10 +1313,28 @@ otherwise decides itself (`exuvia/hosting.py`):
   keeps ids of its own fills one in, and the dialogs open whatever id the
   answer names.
 
-`GET /api/me` carries the link, the actions and how ids are picked
-(`host`), which is how the UI knows; the admin page lists all five under
-**Hosting app**. A value that is not what it should be stops the server as it
-starts, with the reason.
+- `EXUVIA_HOST_CONFIG`: an inline JSON object (or path to a JSON file,
+  `schema_version: 1`) that lets the host brand the hub and pin its own views
+  and operations links into the hub shell without wrapping exuvia in another
+  frontend:
+  - `brand`: `{"name", "mark_url", "footer_notice"}` — sets the wordmark and
+    page title, an optional custom logo URL (http(s) or root-relative `/...`),
+    and a short muted notice at the bottom of the left nav.
+  - `nav`: up to 12 pinned left-nav entries (`{"id", "label", "href", "icon"?,
+    "description"?, "admin_only"?, "match_prefix"?}`) shown under **Home** and
+    indexed in `Ctrl+K` / `⌘K`. Point `href` at `/p/<project>/?app=<view>&frame=hub`
+    to open a project's view inside the hub's own chrome instead of full-bleed.
+  - `admin_links`: up to 16 links (`{"id", "label", "href", "icon"?,
+    "description"?, "group"?}`) shown in the **Admin** sidebar, on the Admin
+    overview page, and in `Ctrl+K` / `⌘K` for admins.
+  - `home`, `actions`, and `account_links`: optional fallbacks for
+    `EXUVIA_HOME_URL`/`EXUVIA_HOME_LABEL`, `EXUVIA_ACTIONS`, and
+    `EXUVIA_ACCOUNT_LINKS` (the dedicated environment variables take precedence
+    when set).
+
+`GET /api/me` carries the host settings (`host`), which is how the UI knows;
+the admin page lists them under **Hosting app**. A value that is not what it
+should be stops the server as it starts, with the reason.
 
 A tab nobody is using lets go of the server, so a host that stops a person's
 hub when it is idle can: once a tab has been hidden for a minute, or has had
@@ -1534,6 +1552,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_HOME_URL` / `EXUVIA_HOME_LABEL` | — | a link back to the app hosting exuvia, in every page's top bar |
 | `EXUVIA_ACCOUNT_LINKS` | — | JSON list of host-supplied links appended to the top-right user profile menu (`label`, `url`, optional `description`) |
 | `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`, optional `handoff` for user-confirmed project identity handoffs in hub mode) |
+| `EXUVIA_HOST_CONFIG` | — | inline JSON object or path to a JSON file (`schema_version: 1`) configuring hub `brand`, pinned left-`nav` items, `admin_links`, and optional fallbacks for `home`, `actions`, and `account_links` |
 | `EXUVIA_INTEGRATIONS` | — | JSON list of host-provided OAuth 2.0 integrations (`id`, `name`, `env_var`, `config`, optional `description`, `client_secret` with `${EXUVIA_*}` expansion) available in every project's **Data → Connections & OAuth** |
 | `EXUVIA_PLUGINS` | — | JSON list of host-supplied installable integration plugin manifests (`schema_version: 1`) shown under **Admin → Integrations → Available to install** (overrides bundled or entry-point plugins with the same `id`, e.g. to route endpoints through a host egress gateway) |
 | `EXUVIA_CATALOGS` | — | JSON list of host-wide data catalog plugin manifests (`schema_version: 1`, up to 50) shown in every project's **Data → Public data** or **Data → Connections & OAuth** (overrides bundled and `exuvia.catalogs` entry-point catalogs with the same `id`; see [Data sources](data-sources.md)) |

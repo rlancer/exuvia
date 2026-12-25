@@ -18,6 +18,7 @@ HOSTING = (
     "EXUVIA_HOME_LABEL",
     "EXUVIA_ACTIONS",
     "EXUVIA_ACCOUNT_LINKS",
+    "EXUVIA_HOST_CONFIG",
     "EXUVIA_PLUGINS",
     "EXUVIA_PROJECT_IDS",
 )
@@ -192,3 +193,145 @@ def test_wildcard_admins_and_host_plugin_override(tmp_path, monkeypatch):
         assert moomoo["source"] == "host"
         assert moomoo["config"]["token_url"] == "http://moomoo.internal/oauth2/token"
         assert moomoo["config"]["env"] == {"MOOMOO_API": "http://moomoo.internal"}
+
+
+def test_host_config_inline_and_env_precedence(tmp_path, monkeypatch):
+    import json
+
+    cfg = {
+        "schema_version": 1,
+        "brand": {
+            "name": "Acme Research",
+            "mark_url": "/assets/mark.svg",
+            "footer_notice": "Internal research workspace.",
+        },
+        "nav": [
+            {
+                "id": "portfolio",
+                "label": "Portfolio",
+                "href": "/p/portfolio/?app=portfolio&frame=hub",
+                "icon": "graph",
+                "description": "Positions and P&L",
+                "match_prefix": "/p/portfolio",
+            },
+            {
+                "id": "ops",
+                "label": "Operations",
+                "href": "/p/ops/?app=status&frame=hub",
+                "icon": "activity",
+                "admin_only": True,
+            },
+        ],
+        "admin_links": [
+            {
+                "id": "etl",
+                "label": "Lake ETL",
+                "href": "/p/lake-etl/",
+                "icon": "disk",
+                "description": "Pipeline runs",
+                "group": "Data",
+            },
+        ],
+        "home": {"label": "Config Home", "url": "https://cfg.example/"},
+        "actions": [{"label": "Config Action", "url": "https://cfg.example/{project}"}],
+        "account_links": [{"label": "Config Account", "url": "https://cfg.example/account"}],
+    }
+    monkeypatch.setenv("EXUVIA_HOST_CONFIG", json.dumps(cfg))
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        me = hub.get("/api/me", headers=ALICE).json()
+        assert me["host"]["brand"] == {
+            "name": "Acme Research",
+            "mark_url": "/assets/mark.svg",
+            "footer_notice": "Internal research workspace.",
+        }
+        assert me["host"]["nav"] == [
+            {
+                "id": "portfolio",
+                "label": "Portfolio",
+                "href": "/p/portfolio/?app=portfolio&frame=hub",
+                "icon": "graph",
+                "description": "Positions and P&L",
+                "admin_only": False,
+                "match_prefix": "/p/portfolio",
+            },
+            {
+                "id": "ops",
+                "label": "Operations",
+                "href": "/p/ops/?app=status&frame=hub",
+                "icon": "activity",
+                "description": None,
+                "admin_only": True,
+                "match_prefix": None,
+            },
+        ]
+        assert me["host"]["admin_links"] == [
+            {
+                "id": "etl",
+                "label": "Lake ETL",
+                "href": "/p/lake-etl/",
+                "icon": "disk",
+                "description": "Pipeline runs",
+                "group": "Data",
+            },
+        ]
+        assert me["host"]["home"] == {"label": "Config Home", "url": "https://cfg.example/", "description": None}
+        assert me["host"]["actions"] == [{"label": "Config Action", "url": "https://cfg.example/{project}", "description": None}]
+        assert me["host"]["account_links"] == [{"label": "Config Account", "url": "https://cfg.example/account", "description": None}]
+
+    # Explicit env vars still take precedence over EXUVIA_HOST_CONFIG fallbacks.
+    monkeypatch.setenv("EXUVIA_HOME_URL", "https://override.example/")
+    monkeypatch.setenv("EXUVIA_HOME_LABEL", "Override")
+    assert hosting.home() == hosting.Link(label="Override", url="https://override.example/")
+
+
+def test_host_config_from_file_and_admin_settings(tmp_path, monkeypatch):
+    import json
+    from exuvia import admin
+
+    cfg_path = tmp_path / "host.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "brand": {"name": "Desk"},
+                "nav": [{"id": "home-app", "label": "Overview", "href": "/p/main/?app=overview&frame=hub"}],
+                "admin_links": [{"id": "monitor", "label": "Monitor", "href": "/p/mon/?app=mon&frame=hub"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EXUVIA_HOST_CONFIG", str(cfg_path))
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        me = hub.get("/api/me", headers=ALICE).json()
+        assert me["host"]["brand"] == {"name": "Desk", "mark_url": None, "footer_notice": None}
+        assert [n["id"] for n in me["host"]["nav"]] == ["home-app"]
+        assert [a["id"] for a in me["host"]["admin_links"]] == ["monitor"]
+
+    section = next(s for s in admin.settings("headers") if s["title"] == "Hosting app")
+    values = {i["env"]: i["value"] for i in section["items"]}
+    assert "brand: Desk" in values["EXUVIA_HOST_CONFIG"]
+    assert "nav: Overview" in values["EXUVIA_HOST_CONFIG"]
+    assert "admin: Monitor" in values["EXUVIA_HOST_CONFIG"]
+
+
+@pytest.mark.parametrize(
+    ("value", "error"),
+    [
+        ("{bad", "EXUVIA_HOST_CONFIG is not JSON"),
+        ('{"schema_version": 2}', "unsupported schema_version"),
+        ('{"unknown_key": 1}', "unknown key"),
+        ('{"brand": {"mark_url": "javascript:alert(1)"}}', "not an http(s) URL"),
+        ('{"brand": {"mark_url": "//evil.example/a.svg"}}', "protocol-relative"),
+        ('{"nav": [{"id": "x", "label": "X", "href": "/p/x/", "icon": "bogus"}]}', "icon must be one of"),
+        ('{"nav": [{"id": "x", "label": "X", "href": "/p/x/"}, {"id": "x", "label": "Y", "href": "/p/y/"}]}', "duplicate nav id"),
+        ('{"nav": [{"id": "x", "label": "X", "href": "//evil.example/"}]}', "protocol-relative"),
+        ('{"nav": [{"id": "x", "label": "X", "href": "/p/x/", "match_prefix": "no-slash"}]}', "root-relative path"),
+        ('{"admin_links": [{"id": "a", "label": "A", "href": "/p/a/"}, {"id": "a", "label": "B", "href": "/p/b/"}]}', "duplicate admin link id"),
+        ("/nonexistent/host-config.json", "could not read"),
+    ],
+)
+def test_bad_host_config_stops_the_server(tmp_path, monkeypatch, value, error):
+    monkeypatch.setenv("EXUVIA_HOST_CONFIG", value)
+    with pytest.raises(SystemExit, match=re.escape(error)):
+        create_hub_app(tmp_path / "hub")
+

@@ -15,18 +15,28 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { api, apiUrl, HUB_PROJECT, type Project } from "./api";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
+import { api, apiUrl, hubApi, HUB_PROJECT, type HubListing, type Project } from "./api";
 import { useAccess } from "./Access";
-import { appSearch, appUrl, paramsOf, projectRoot } from "./appMode";
-import { Mark } from "./Brand";
+import { APP_HOST } from "./appHost";
+import { appSearch, appUrl, paramsOf, projectRoot, type AppFrame } from "./appMode";
+import { Brand, Mark } from "./Brand";
+import type { Command } from "./commands";
 import { codeGroup, DownloadMenu, viewOutputGroups } from "./Export";
+import { HelpMenu } from "./Help";
+import { HostHome } from "./HostLinks";
+import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMenuOpen } from "./hubCommands";
+import { HubNav } from "./HubNav";
 import { IconCopy, IconExpand, IconMoon, IconPlay, IconRerun, IconShare, IconSliders, IconSun } from "./icons";
+import { SignedInAs } from "./Me";
 import { appUpdateMode, pollIntervalMs } from "./appRefresh";
+import { SearchField } from "./SearchField";
 import { useColorMode } from "./theme/colorMode";
 import { openEvents } from "./snapshot";
 import { failed } from "./toast";
 import { StateDot, statusOf, statusText } from "./ui/state";
 import { useCopy } from "./ui/useCopy";
+import { useMe } from "./useMe";
 import type { FrameError, FrameStatus } from "./views/host";
 import type { Params } from "./views/protocol";
 import { busy, projectOpener, Refreshing, useLiveRefresh, ViewFrame, ViewOpenContext, ViewPageContext, workbenchLinks, type ViewPage } from "./views/frame";
@@ -37,15 +47,28 @@ import { useAwake } from "./awake";
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
 
 /**
- * App mode (`?app=<view>`): one view, full bleed, with none of the
- * workbench around it. What the workbench would have offered around the view
- * (its parameters, the other views, Run, Download, the theme, a link to
- * this page, the way back to the workbench) is in one floating Tools button.
- * The page follows the project the way the workbench does: a run that
- * replaces an output the view reads reloads it, a saved file rebuilds it.
+ * App mode (`?app=<view>`): one view without the workbench around it.
+ * With `frame="hub"` (`?app=<view>&frame=hub`), the hub's top bar and left
+ * navigation stay around the view so pinned apps live seamlessly inside the hub.
  */
-export default function AppView(props: { view: string }) {
+export default function AppView(props: { view: string; frame?: AppFrame }) {
   const { canRun, isAppReader, access: acc } = useAccess();
+  const framed = props.frame === "hub" && !isAppReader && Boolean(HUB_PROJECT) && !APP_HOST;
+  const who = useMe();
+  const [hubListing, setHubListing] = useState<HubListing | null>(null);
+  const [menuOpen, setMenuOpen] = useCommandMenuOpen();
+  const compact = useMediaQuery("(max-width: 900px)");
+  useEffect(() => {
+    if (!framed) return;
+    let alive = true;
+    hubApi
+      .projects()
+      .then((l) => alive && setHubListing(l))
+      .catch(() => alive && setHubListing(null));
+    return () => {
+      alive = false;
+    };
+  }, [framed]);
   const updateMode = appUpdateMode(acc);
   const canShare = !isAppReader && !!HUB_PROJECT && !!acc?.sharing && !(acc.link && !acc.user);
   const [dark, toggleTheme] = useColorMode();
@@ -149,8 +172,8 @@ export default function AppView(props: { view: string }) {
 
   // The address says what is shown, so copying it (or reloading) gives the same page.
   useEffect(() => {
-    if (overrides) history.replaceState(null, "", location.pathname + appSearch(name, overrides) + location.hash);
-  }, [name, overrides]);
+    if (overrides) history.replaceState(null, "", location.pathname + appSearch(name, overrides, APP_HOST, framed ? "hub" : "full") + location.hash);
+  }, [name, overrides, framed]);
 
   const views = project?.views ?? [];
   const view = views.find((v) => v.name === name) ?? null;
@@ -236,17 +259,61 @@ export default function AppView(props: { view: string }) {
   const title = view ? view.title || view.name : name;
   const problem = !!badAddress || errors.length > 0 || !conn;
 
-  if (!project) {
+  const isAdmin = !!hubListing?.hub_env?.can_edit || who?.user?.role === "admin";
+  const commands = (): Command[] => {
+    const out: Command[] = [
+      { id: "theme", label: dark ? "Light theme" : "Dark theme", group: "Actions", icon: dark ? <IconSun /> : <IconMoon />, keywords: ["theme", "dark", "light", "mode"], run: toggleTheme },
+    ];
+    if (HUB_PROJECT && hubListing) {
+      out.push(...hubCommands(hubListing, { place: { page: "app", id: HUB_PROJECT }, isAdmin, host: who?.host }));
+    }
+    return out;
+  };
+  const wrapFramed = (inner: React.ReactNode) => {
+    if (!framed || !HUB_PROJECT) return inner;
     return (
-      <div {...stylex.props(styles.center)}>
-        {loadErr ? <Banner status="error" title={loadErr} /> : <Spinner aria-label="Loading the view" />}
+      <div {...stylex.props(styles.shell)}>
+        <header {...stylex.props(styles.bar)}>
+          <Brand home="/">{title}</Brand>
+          <span {...stylex.props(styles.grow)} />
+          <HStack gap={0.5} vAlign="center">
+            <HostHome isIconOnly={compact} />
+            <SearchField onOpen={() => setMenuOpen(true)} isIconOnly={compact} />
+            <HelpMenu onCommands={() => setMenuOpen(true)} />
+            <IconButton
+              variant="ghost"
+              label={dark ? "Light theme" : "Dark theme"}
+              tooltip={dark ? "Light theme" : "Dark theme"}
+              icon={dark ? <IconSun /> : <IconMoon />}
+              onClick={toggleTheme}
+            />
+            <SignedInAs hub />
+          </HStack>
+        </header>
+        <div {...stylex.props(styles.body)}>
+          <HubNav place={{ page: "app", id: HUB_PROJECT }} listing={hubListing} />
+          <div {...stylex.props(styles.stage)}>{inner}</div>
+        </div>
+        {menuOpen && (
+          <Suspense fallback={null}>
+            <LazyCommandMenu isOpen onOpenChange={setMenuOpen} commands={commands} order={HUB_ORDER} placeholder={HUB_PLACEHOLDER} />
+          </Suspense>
+        )}
       </div>
+    );
+  };
+
+  if (!project) {
+    return wrapFramed(
+      <div {...stylex.props(styles.center, framed && styles.centerFramed)}>
+        {loadErr ? <Banner status="error" title={loadErr} /> : <Spinner aria-label="Loading the view" />}
+      </div>,
     );
   }
 
   if (!view || view.state === "error") {
-    return (
-      <div {...stylex.props(styles.center)}>
+    return wrapFramed(
+      <div {...stylex.props(styles.center, framed && styles.centerFramed)}>
         <EmptyState
           icon={<Mark size={40} />}
           title={view ? `${title} can't be shown` : `No view named ${name}`}
@@ -258,7 +325,7 @@ export default function AppView(props: { view: string }) {
             ) : undefined
           }
         />
-      </div>
+      </div>,
     );
   }
 
@@ -387,8 +454,8 @@ export default function AppView(props: { view: string }) {
   // `data-view-phase` says how far the view got (loading, compiled, rendered or
   // an error), and `data-view-tools` marks the Tools button: the email renderer
   // (exuvia/render.py) waits on the one and leaves the other out of its picture.
-  return (
-    <div {...stylex.props(styles.app)} data-view-phase={status.phase}>
+  return wrapFramed(
+    <div {...stylex.props(framed ? styles.appFramed : styles.app)} data-view-phase={status.phase}>
       <ViewOpenContext.Provider value={opener}>
         <ViewPageContext.Provider value={viewPage}>
           <ViewFrame
@@ -406,7 +473,7 @@ export default function AppView(props: { view: string }) {
         </ViewPageContext.Provider>
       </ViewOpenContext.Provider>
       {status.phase !== "loading" && refreshing.length > 0 && (
-        <div {...stylex.props(styles.refreshing)}>
+        <div {...stylex.props(styles.refreshing, framed && styles.overlayFramed)}>
           <Refreshing view={view} nodes={refreshing} />
         </div>
       )}
@@ -415,7 +482,7 @@ export default function AppView(props: { view: string }) {
           <Spinner aria-label="Loading the view" />
         </div>
       )}
-      <div {...stylex.props(styles.tools, toolsOpen && styles.toolsOpen)} data-view-tools>
+      <div {...stylex.props(styles.tools, framed && styles.overlayFramed, toolsOpen && styles.toolsOpen)} data-view-tools>
         <Popover label={`Tools for ${title}`} placement="above" alignment="end" width={360} isOpen={toolsOpen} onOpenChange={setToolsOpen} content={tools}>
           <IconButton
             label="Tools"
@@ -435,15 +502,34 @@ export default function AppView(props: { view: string }) {
           <ShareDialog project={HUB_PROJECT} name={project.name} self={acc?.user?.uid ?? null} views={views} view={name} onClose={() => setSharing(false)} />
         )}
       </Suspense>
-    </div>
+    </div>,
   );
 }
 
 const styles = stylex.create({
+  // Hub-framed app shell: same top bar + HubNav frame as Hub.tsx and AdminPage.tsx.
+  shell: { display: "flex", flexDirection: "column", height: "100dvh", overflow: "hidden", backgroundColor: colorVars["--color-background-body"] },
+  bar: {
+    display: "flex",
+    alignItems: "center",
+    gap: spacingVars["--spacing-2"],
+    flexShrink: 0,
+    minHeight: "48px",
+    paddingInline: spacingVars["--spacing-4"],
+    backgroundColor: colorVars["--color-background-surface"],
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: colorVars["--color-border"],
+  },
+  body: { display: "flex", flexGrow: 1, minHeight: 0, overflow: "hidden" },
+  stage: { position: "relative", display: "flex", flexDirection: "column", flexGrow: 1, minWidth: 0, minHeight: 0 },
   // The view has the whole window: no bars, no borders.
   app: { position: "fixed", inset: 0, display: "flex", flexDirection: "column", backgroundColor: colorVars["--color-background-body"] },
+  appFramed: { position: "relative", flexGrow: 1, minHeight: 0, display: "flex", flexDirection: "column", backgroundColor: colorVars["--color-background-body"] },
   center: { minHeight: "100dvh", display: "grid", placeItems: "center", padding: spacingVars["--spacing-6"] },
+  centerFramed: { minHeight: 0, flexGrow: 1 },
   loading: { position: "absolute", inset: 0, display: "grid", placeItems: "center", pointerEvents: "none" },
+  overlayFramed: { position: "absolute" },
   // Over the view's top corner while newer data is on its way: the view stays readable under it.
   refreshing: {
     position: "fixed",

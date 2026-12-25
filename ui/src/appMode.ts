@@ -15,10 +15,19 @@ import { SNAPSHOT, snapshotRoot } from "./snapshot";
 
 const PREFIX = "p.";
 
+/** Whether app mode fills the whole viewport (`full`) or renders inside the hub shell (`hub`, via `?frame=hub`). */
+export type AppFrame = "full" | "hub";
+
 /** The view the page opens as an app (`?app=<view>`, else an app host's own), or null for the workbench. */
 export function appViewOf(search: string, host: AppHost | null = APP_HOST): string | null {
   const v = new URLSearchParams(search).get("app");
   return v && /^[a-z_][a-z0-9_]*$/.test(v) ? v : (host?.view ?? null);
+}
+
+/** Whether `?frame=hub` was requested (ignored on standalone app hosts). */
+export function appFrameOf(search: string, host: AppHost | null = APP_HOST): AppFrame {
+  if (host) return "full";
+  return new URLSearchParams(search).get("frame") === "hub" ? "hub" : "full";
 }
 
 /** The parameter values in an app address, typed by the project's parameters; unknown names are dropped. */
@@ -38,9 +47,10 @@ export function paramsOf(search: string, specs: ProjectParam[]): Params {
   return out;
 }
 
-/** The query string of an app address: the view (left out for an app host's own), then its parameters in name order. */
-export function appSearch(view: string, params: Params = {}, host: AppHost | null = APP_HOST): string {
+/** The query string of an app address: the view (left out for an app host's own), optional frame, then its parameters in name order. */
+export function appSearch(view: string, params: Params = {}, host: AppHost | null = APP_HOST, frame: AppFrame = "full"): string {
   const q = new URLSearchParams(host?.view === view ? {} : { app: view });
+  if (frame === "hub" && !host) q.set("frame", "hub");
   for (const k of Object.keys(params).sort()) {
     const v = params[k];
     if (v !== null && v !== undefined && v !== "") q.set(PREFIX + k, String(v));
