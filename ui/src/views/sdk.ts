@@ -10,6 +10,8 @@ import { decimal, integer } from "../numbers";
 import {
   NO_ACTIONS,
   openTarget,
+  type ConnectOutcome,
+  type ConnectResult,
   type DocText,
   type DocumentLocation,
   type DocumentRenderer,
@@ -38,6 +40,7 @@ import {
   type SourceFilePreviewResponse,
   type SourceFileRef,
   type ViewBundle,
+  type ViewIntegration,
   type ViewSession,
 } from "./protocol";
 import { createDocumentViewer, registerDocumentRenderer, resolveFileId } from "./DocumentViewer";
@@ -45,6 +48,8 @@ import { createDocumentViewer, registerDocumentRenderer, resolveFileId } from ".
 export { registerDocumentRenderer };
 
 export type {
+  ConnectOutcome,
+  ConnectResult,
   DocText,
   DocumentLocation,
   DocumentRenderer,
@@ -66,6 +71,7 @@ export type {
   SourceFilePreviewResponse,
   SourceFileRef,
   Table,
+  ViewIntegration,
   ViewSession,
 };
 
@@ -77,6 +83,8 @@ interface State {
   dark: boolean;
   /** Per read node, bumped when its output is replaced. */
   versions: Record<string, number>;
+  /** Bumped when an OAuth integration connect succeeds so `useIntegrations()` reloads. */
+  integrationsVersion: number;
   /** Read nodes being re-run (a live node refreshing as the view opened, or any run). */
   refreshing: string[];
   /** Tracked `run()` requests by requestId. */
@@ -102,6 +110,7 @@ let state: State = {
   params: { params: {}, specs: [] },
   dark: false,
   versions: {},
+  integrationsVersion: 0,
   refreshing: [],
   runs: {},
   session: NO_SESSION,
@@ -128,6 +137,7 @@ export const internal = {
       view: { name: view.name, title: view.title, reads: view.reads, docs: view.docs ?? [], actions: view.actions ?? [] },
       params,
       dark,
+      integrationsVersion: 0,
       refreshing,
       runs: {},
       session,
@@ -494,6 +504,35 @@ export function useDark(): boolean {
  */
 export function openExternal(ref: ExternalLinkRef): Promise<ExternalLinkResult> {
   return call("openExternal", ref);
+}
+
+/**
+ * Safe metadata of hub OAuth integrations installed on this hub (no tokens or emails).
+ * Needs `"connect"` in `actions` in `view.json`; returns `[]` for viewers or standalone servers.
+ */
+export function integrations(): Promise<ViewIntegration[]> {
+  return call("integrations", {});
+}
+
+/**
+ * Ask the host to open an OAuth 2.0 integration connect/reconnect sign-in popup
+ * after trusted host confirmation. Needs `"connect"` in `actions` in `view.json`
+ * and a deliberate user click.
+ */
+export async function connect(id: string): Promise<ConnectResult> {
+  const clean = id.trim();
+  if (!clean) throw new TypeError("connect(id) requires a non-empty integration id.");
+  const res = await call("connect", { id: clean });
+  if (res.outcome === "connected") {
+    set({ integrationsVersion: state.integrationsVersion + 1 });
+  }
+  return res;
+}
+
+/** Hub OAuth integrations installed on this hub; reloads after `connect()` succeeds. */
+export function useIntegrations(): Loaded<ViewIntegration[]> {
+  const s = useStore();
+  return useLoad(`integrations|${s.integrationsVersion}|${s.session.actions.connect ? 1 : 0}`, () => integrations());
 }
 
 /**

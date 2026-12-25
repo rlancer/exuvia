@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "schwab",
+  "name": "Charles Schwab",
+  "description": "Charles Schwab Trader and Market Data APIs (accounts, balances, positions, transactions, quotes, option chains, price history).",
+  "mode": "oauth",
+  "env_var": "SCHWAB_ACCESS_TOKEN",
+  "config": {
+    "authorize_url": "https://api.schwabapi.com/v1/oauth/authorize",
+    "token_url": "https://api.schwabapi.com/v1/oauth/token",
+    "scopes": "api",
+    "pkce": false,
+    "token_auth_method": "basic",
+    "refresh_skew": 180,
+    "env": {
+      "SCHWAB_API": "https://api.schwabapi.com"
+    },
+    "setup_notes": "Register an app at https://developer.schwab.com with the exact HTTPS callback URL shown here (Schwab rejects http:// and trailing slashes) and enable the Accounts and Trading Production and Market Data Production APIs. Access tokens last 30 minutes and refresh automatically from the 7-day refresh token; reconnect once every 7 days when the refresh token expires.",
+    "spec": "Send Authorization: Bearer $SCHWAB_ACCESS_TOKEN to $SCHWAB_API with httpx. Key Trader v1 endpoints: GET $SCHWAB_API/trader/v1/accounts/accountNumbers (account hash values), GET $SCHWAB_API/trader/v1/accounts?fields=positions (balances and positions), GET $SCHWAB_API/trader/v1/accounts/{accountHash}/transactions?startDate=...&endDate=... (ISO-8601 UTC timestamps, max 1 year window). Key Market Data v1 endpoints: GET $SCHWAB_API/marketdata/v1/quotes?symbols=SPY,QQQ, GET $SCHWAB_API/marketdata/v1/chains?symbol=SPY, GET $SCHWAB_API/marketdata/v1/pricehistory?symbol=SPY. Never print SCHWAB_ACCESS_TOKEN.",
+    "packages": ["httpx"]
+  }
+}

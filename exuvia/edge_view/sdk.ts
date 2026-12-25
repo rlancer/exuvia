@@ -45,8 +45,25 @@ export type OpenKind = "doc" | "node" | "view";
 export type OpenTo = string | { doc: string } | { node: string } | { view: string };
 export type DownloadFormat = "csv" | "xlsx" | "parquet" | "json";
 export type Surface = "workbench" | "app" | "canvas" | "timeline";
-export type ActionKind = "copyLink" | "share" | "run";
+export type ActionKind = "copyLink" | "share" | "run" | "connect";
 export type ActionAccess = { allowed: boolean; reason: string | null };
+
+export interface ViewIntegration {
+  id: string;
+  name: string;
+  description: string;
+  connected: boolean;
+  expired: boolean;
+  needsReconnect: boolean;
+}
+
+export type ConnectOutcome = "connected" | "declined";
+
+export interface ConnectResult {
+  outcome: ConnectOutcome;
+  id: string;
+  integration?: ViewIntegration;
+}
 
 export interface ViewSession {
   user: { id: string; name: string } | null;
@@ -306,6 +323,7 @@ const NO_ACTIONS: Record<ActionKind, ActionAccess> = {
   copyLink: { allowed: false, reason: "This published view does not declare copyLink." },
   share: { allowed: false, reason: "Sharing is unavailable in a static published view." },
   run: { allowed: false, reason: "Published static views are read-only." },
+  connect: { allowed: false, reason: "Integrations are unavailable in a static published view." },
 };
 
 let manifest: EdgeManifest | null = null;
@@ -892,4 +910,16 @@ export function useRun(requestId: string | null | undefined): RunRequest | null 
 
 export function useDark(): boolean {
   return useStore().dark;
+}
+
+export async function integrations(): Promise<ViewIntegration[]> {
+  return [];
+}
+
+export async function connect(_id: string): Promise<ConnectResult> {
+  throw new Error("Integrations are unavailable in a static published view.");
+}
+
+export function useIntegrations(): Loaded<ViewIntegration[]> {
+  return { data: [], error: null, loading: false };
 }

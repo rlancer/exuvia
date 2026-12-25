@@ -143,6 +143,7 @@ function brief(method: Method, args: unknown): string {
   if (method === "doc") return String(a.name);
   if (method === "open") return `${a.kind}:${a.target}`;
   if (method === "openExternal") return cut(String(a.url ?? ""));
+  if (method === "connect") return String(a.id ?? "");
   if (method === "fileMeta" || method === "filePreview" || method === "fileBytes" || method === "fileDownload")
     return a.attachment ? `${a.id}/${a.attachment}` : String(a.id ?? "");
   if (method === "setParams") return cut(JSON.stringify(a.params));

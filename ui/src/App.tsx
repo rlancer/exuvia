@@ -1019,6 +1019,7 @@ export function Workbench() {
                     source={dataSource}
                     envRefreshKey={env}
                     canEdit={canEdit}
+                    canConnect={canRun}
                     canPrompt={aiOn}
                     onTable={(t) => setMode("data", t)}
                     onSource={openSource}

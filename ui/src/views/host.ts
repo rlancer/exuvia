@@ -166,6 +166,10 @@ export interface PageActions {
   run: (req: PageRunRequest) => Promise<RunResult>;
   /** Verify and confirm an external HTTPS citation in trusted UI before opening in a new tab (#738). */
   openExternal?: (req: PageExternalLinkRequest) => Promise<ResultOf["openExternal"]>;
+  /** Return safe metadata for hub OAuth integrations installed on this hub. */
+  integrations?: () => Promise<ResultOf["integrations"]>;
+  /** Ask the person to confirm and complete an OAuth integration connect/reconnect flow in trusted host UI. */
+  connect?: (id: string) => Promise<ResultOf["connect"]>;
 }
 
 /**
@@ -452,10 +456,17 @@ export class ViewBridge {
         await this.opts.open(a.kind, a.target);
         return null;
       }
+      case "integrations": {
+        const refused = actionRefusal(this.view, "connect");
+        if (refused) throw new Error(refused);
+        if (!this.opts.act.integrations) return [];
+        return this.opts.act.integrations();
+      }
       case "copyLink":
       case "share":
       case "run":
-      case "openExternal": {
+      case "openExternal":
+      case "connect": {
         const kind = method as ActionKind;
         const refused = actionRefusal(this.view, kind);
         if (refused) throw new Error(refused);
@@ -475,6 +486,12 @@ export class ViewBridge {
             if (why) throw new Error(why);
           }
           return this.opts.act.openExternal({ url: ext.url, node: ext.node, column: ext.column, params: this.params.params });
+        }
+        if (kind === "connect") {
+          if (source) throw new Error(source.fixed);
+          if (!this.opts.act.connect) throw new Error("Integrations are not enabled on this page.");
+          const id = (args as RequestArgs["connect"]).id.trim();
+          return this.opts.act.connect(id);
         }
         if (source) throw new Error(source.fixed);
         const runArgs = args as RequestArgs["run"];

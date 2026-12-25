@@ -375,6 +375,7 @@ export default function Toolbar() {
 | `share()` | opens the project's Share dialog, where the person picks who can open it (the dialog offers this view's app address). On a hub that shares projects, for someone signed in |
 | `run(nodes?, opts?)` | asks the person, in a dialog, to run `nodes` (each one the view reads) or, with none, the read nodes that are missing or stale, for the parameters the view shows; what they depend on that is out of date runs first. Pass `{refresh: true}` (or `run({nodes?, refresh: true})`) to re-run declared targets and their required upstream sources even when cached outputs are fresh; the confirmation dialog shows the refresh scope. Resolves with `{outcome, started, requestId, params}`: `outcome` is `"started"`, `"declined"`, `"already_fresh"`, or `"already_running"`; `started` lists the read nodes started (kept for compatibility, empty unless `"started"`); `requestId` identifies the batch when `"started"` (else `null`) and can be followed with `useRun(requestId)`, `runStatus(requestId)`, `onRun(fn)` or `waitForRun(requestId)` through `queued`, `running`, `succeeded`, `failed` and `cancelled` with `progress` and bound `params` (switching parameters mid-run never misattributes completion). For editors, and not in a timeline post, which shows one moment |
 | `openExternal(ref)` | opens an approved HTTPS citation (`{url, node?, column?}`) in a new tab (`noopener,noreferrer`) after server-side allowlist and output verification and a trusted confirmation dialog showing the destination origin, full URL, and source output. Also available as `<ExternalLink url={...} node={...} column={...} />` |
+| `connect(id)` | opens the hub OAuth 2.0 sign-in popup for an installed integration (`id`) after a trusted confirmation dialog on the host page. Resolves with `{outcome, id, integration}` (`"connected"` or `"declined"`). Pair with `useIntegrations()` / `integrations()` to read safe connection status (`connected`, `expired`, `needsReconnect` — never tokens or emails). For editors on a hub (including locked projects), and not in a timeline post |
 
 Three checks stand between a view and an action. The view must list it in
 `actions` in its view.json, so what a view can do is read from its manifest,
@@ -441,8 +442,8 @@ origin is `"null"`, so the origin says nothing):
 | page → frame | `runtime {source}` | the runtime script, evaluated by the bootstrap |
 | frame → page | `ready` | the runtime loaded |
 | page → frame | `load {view, params, dark, refreshing, session}` | the view's files (`{path: source}`), entry, reads, docs and actions, the parameter set, the read nodes being re-run, and who is looking |
-| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}`, `doc {name}`, `open {kind, target}`, `fileMeta {id}`, `filePreview {id, attachment?}`, `fileBytes {id, attachment?}`, `fileDownload {id, attachment?}`, `copyLink {}`, `share {}`, `run {nodes?, refresh?}`, `openExternal {url, node?, column?}` |
-| page → frame | `response {id, ok, result \| error}` | Arrow IPC bytes for `table`/`query` (transferred, not copied), the value for `json`, `{params, specs}` for the parameter calls, `{outcome, started, requestId, params}` for `run`, `{outcome, url, origin, verified_from_output}` for `openExternal` |
+| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}`, `doc {name}`, `open {kind, target}`, `fileMeta {id}`, `filePreview {id, attachment?}`, `fileBytes {id, attachment?}`, `fileDownload {id, attachment?}`, `integrations {}`, `copyLink {}`, `share {}`, `run {nodes?, refresh?}`, `openExternal {url, node?, column?}`, `connect {id}` |
+| page → frame | `response {id, ok, result \| error}` | Arrow IPC bytes for `table`/`query` (transferred, not copied), the value for `json`, `{params, specs}` for the parameter calls, `{outcome, started, requestId, params}` for `run`, `{outcome, url, origin, verified_from_output}` for `openExternal`, `{outcome, id, integration?}` for `connect` |
 | page → frame | `changed {nodes, params}` | outputs the view reads were replaced; driven by `/api/events` |
 | page → frame | `refreshing {nodes}` | the read nodes being re-run now (empty when none) |
 | page → frame | `runUpdate {run}` | live status, progress, per-read-node states, error, and bound params of a tracked `run()` request |
@@ -454,7 +455,7 @@ The page refuses `table`/`json` for a node not in `reads` and sends every
 data request to the view-scoped routes below, which refuse it again on the
 server. It answers `doc` only for a document in `docs`, and `open` only for a
 node, view or document the project has. It passes on `copyLink`, `share`,
-`run` and `openExternal` only when the view lists them in `actions` and a click asked for them,
+`run`, `openExternal` and `connect` only when the view lists them in `actions` and a click asked for them,
 and `run` only for nodes in `reads`.
 It caches table answers by `artifact_id` (an id names its content). When the
 view's files change (its `hash`), the frame is rebuilt.

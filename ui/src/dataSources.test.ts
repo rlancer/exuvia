@@ -128,4 +128,24 @@ describe("SourcesOverviewPane", () => {
     expect(html).toContain("Public S3 &amp; Open Data");
     expect(html).not.toContain("not valid");
   });
+
+  it("shows Connect for an editor on a locked project while hiding Install catalog", () => {
+    const html = renderToStaticMarkup(
+      createElement(SourcesOverviewPane, {
+        publicSources: [],
+        connectedSources: mergeDataSources([], [integration({ id: "schwab", name: "Charles Schwab", connected: false })]),
+        invalid: [],
+        loading: false,
+        canEdit: false,
+        canConnect: true,
+        connecting: null,
+        onSelect: () => {},
+        onConnect: () => {},
+        onInstall: () => {},
+      }),
+    );
+    expect(html).toContain("Charles Schwab");
+    expect(html).toContain("Connect");
+    expect(html).not.toContain("Install catalog");
+  });
 });

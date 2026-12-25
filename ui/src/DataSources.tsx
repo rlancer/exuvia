@@ -361,6 +361,7 @@ export function SourcesOverviewPane({
   invalid,
   loading,
   canEdit,
+  canConnect,
   connecting,
   onSelect,
   onConnect,
@@ -371,11 +372,13 @@ export function SourcesOverviewPane({
   invalid: InvalidCatalog[];
   loading: boolean;
   canEdit: boolean;
+  canConnect?: boolean;
   connecting: string | null;
   onSelect: (id: string) => void;
   onConnect: (item: ProjectIntegration) => void;
   onInstall: () => void;
 }) {
+  const allowConnect = canConnect ?? canEdit;
   return (
     <div {...stylex.props(styles.pane)}>
       <div {...stylex.props(styles.head)}>
@@ -476,7 +479,7 @@ export function SourcesOverviewPane({
                       }
                       endContent={
                         <HStack gap={1}>
-                          {canEdit && s.integration && (!s.integration.connected || s.broken) && (
+                          {allowConnect && s.integration && (!s.integration.connected || s.broken) && (
                             <Button
                               size="sm"
                               variant="primary"
@@ -514,6 +517,7 @@ export function SourcesOverviewPane({
 export function SourceExplorerPane({
   source,
   canEdit,
+  canConnect,
   connecting,
   statusMsg,
   onBack,
@@ -525,6 +529,7 @@ export function SourceExplorerPane({
 }: {
   source: DataSourceItem;
   canEdit: boolean;
+  canConnect?: boolean;
   connecting: string | null;
   statusMsg: string;
   onBack: () => void;
@@ -534,6 +539,7 @@ export function SourceExplorerPane({
   onRemoveCatalog: (cat: DataCatalog) => Promise<boolean>;
   onNodeMade: (name: string) => void;
 }) {
+  const allowConnect = canConnect ?? canEdit;
   const copy = useCopyToast();
   const showToast = useToast();
   const catalog = source.catalog;
@@ -667,7 +673,7 @@ export function SourceExplorerPane({
           )}
         </VStack>
         <HStack gap={2} vAlign="center" wrap="wrap">
-          {canEdit && integration && (
+          {allowConnect && integration && (
             <Button
               size="sm"
               variant={!integration.connected || broken ? "primary" : "secondary"}
@@ -677,7 +683,7 @@ export function SourceExplorerPane({
               onClick={() => onConnect(integration)}
             />
           )}
-          {canEdit && integration?.connected && (
+          {allowConnect && integration?.connected && (
             <Button
               size="sm"
               variant="destructive"
@@ -715,7 +721,7 @@ export function SourceExplorerPane({
               }
               description={integrationDetail(integration, connecting, statusMsg)}
               endContent={
-                canEdit && (!integration.connected || broken) ? (
+                allowConnect && (!integration.connected || broken) ? (
                   <Button
                     size="sm"
                     variant="secondary"
