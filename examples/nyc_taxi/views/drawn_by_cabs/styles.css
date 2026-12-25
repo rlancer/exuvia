@@ -162,6 +162,25 @@ body {
 .brand svg {
   margin-top: -4px;
 }
+.site a.project {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px 4px;
+  border: 1.5px solid var(--text);
+  color: var(--text);
+  line-height: 1.25;
+  white-space: nowrap;
+  transition: background 0.2s, color 0.2s;
+}
+.site a.project svg {
+  margin-top: -2px;
+}
+.site a.project:hover {
+  background: var(--text);
+  color: var(--paper);
+  text-decoration: none;
+}
 /* Reading on, only the button stays; the rest comes back on the way up, or to the keyboard. */
 .away .site:not(:has(:focus-visible)) {
   opacity: 0;
@@ -348,8 +367,26 @@ section[data-chapter="receipt"] .copy {
 .links {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 28px;
+  align-items: center;
+  gap: 12px 24px;
   font-weight: 700;
+}
+.made a.open-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px 9px;
+  background: var(--text);
+  color: var(--paper);
+  text-decoration: none;
+  transition: background 0.2s, color 0.2s;
+}
+.made a.open-project svg {
+  margin-top: -2px;
+}
+.made a.open-project:hover {
+  background: #fff;
+  color: var(--ink);
 }
 .made .quiet {
   max-width: 44em;
@@ -749,8 +786,18 @@ section[data-chapter="receipt"] .copy {
     inset: -14px 0 0;
     background: linear-gradient(transparent, var(--paper) 14px);
   }
-  .site a:not(.brand) {
+  .site {
+    gap: 10px;
+  }
+  .site .brand span {
     display: none;
+  }
+  .site a:not(.brand):not(.project) {
+    display: none;
+  }
+  .site a.project {
+    padding: 5px 9px 3px;
+    font-size: 14.5px;
   }
   .signs i {
     font-size: 14px;
