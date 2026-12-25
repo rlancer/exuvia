@@ -101,8 +101,11 @@ merged year rewrites that year's file without it. Readers get exactly the
 manifest's files, the query sandbox can open no other, and compaction never
 changes the output's id, so it never makes anything stale. Each run's version
 of the manifest is kept in the records database, so an earlier run's output
-stays readable (`?run_id=`). Nothing deletes files no manifest uses anymore:
-exuvia never deletes outputs.
+stays readable (`?run_id=`), with every file it lists. Files are deleted only
+when someone applies a retention policy that expires those earlier runs and no version that is
+kept uses them (see [Output retention and
+expiration](storage.md#output-retention-and-expiration)); by default there is
+no policy, and all of them stay.
 
 **Reading it from outside.**
 

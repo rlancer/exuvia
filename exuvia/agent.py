@@ -2558,6 +2558,9 @@ class Agent:
             async for ev in self._loop(provider, history, message, selected, toolbox, f"chat:{session_id}"):
                 _record(transcript, ev)
                 yield ev
+        except asyncio.CancelledError:
+            transcript.append({"type": "stopped"})  # an answer cut short says so after a reload too
+            raise
         finally:
             self.active -= 1
             if toolbox is not None:
@@ -2586,7 +2589,7 @@ class Agent:
                     self.ws.bus.publish({"type": "agent_event", "session_id": session_id, "event": ev})
                     queue.put_nowait(ev)
             except asyncio.CancelledError:
-                stopped = {"type": "error", "error": "Stopped."}
+                stopped = {"type": "stopped"}
                 self.ws.bus.publish({"type": "agent_event", "session_id": session_id, "event": stopped})
                 queue.put_nowait(stopped)
             except Exception as e:  # noqa: BLE001 - never leave a listener hanging

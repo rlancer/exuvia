@@ -23,7 +23,7 @@ import { useNarrowSection } from "./narrowSection";
 export const LOW_DISK = 0.1;
 
 const KIND_LABEL: Record<HubStorageKind, { label: string; hint: string }> = {
-  outputs: { label: "Node outputs", hint: "Every output a run stored, current and earlier: exuvia never deletes one." },
+  outputs: { label: "Node outputs", hint: "Every output a run stored, current and earlier. Earlier ones are kept unless a project's retention policy expires them." },
   code: { label: "Project files", hint: "Nodes, views, helpers and each project's settings." },
   database: { label: "Records databases", hint: "Each project's runs, schedules, conversations and code versions." },
   caches: { label: "Project caches", hint: "Unpacked parts, runs being committed, and any install of a project's own." },

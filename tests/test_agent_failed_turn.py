@@ -233,6 +233,10 @@ def test_a_turn_stopped_mid_tools_keeps_what_ran_and_answers_every_call(tmp_path
         {"role": "assistant", "content": agent_mod.STOPPED_NOTE},
     ]
     assert agent.ws.store.agent_session("s1")["history"] == history
+    # The chat says where it was stopped, after a reload too.
+    assert [e["type"] for e in agent.ws.store.agent_session("s1")["events"]] == [
+        "user", "tool", "tool_result", "tool", "stopped",
+    ]
 
     # Stopped between rounds: what was done is kept, and the note closes it.
     agent.provider.turns = [("", list_nodes("c3")), lambda: asyncio.Event().wait()]

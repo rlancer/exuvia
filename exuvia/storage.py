@@ -2,7 +2,7 @@
 
 One report for the workbench's Storage page: the size of the project's
 state folder (``.exuvia/``) by what is in it, every stored output by node
-(current and kept from earlier runs, since exuvia never deletes outputs),
+(current and kept from earlier runs, until a retention policy expires them),
 the Parquet files' compression from their footers, each partitioned
 output's files against its compaction limit, and the records database.
 

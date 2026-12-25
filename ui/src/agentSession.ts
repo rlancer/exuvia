@@ -125,19 +125,22 @@ export function createChatSession(getDeps: () => ChatSessionDeps): ChatSession {
         break;
       case "tool":
         d.onItems((xs) => xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, name: e.name, input: e.input } : x)));
-        setThinking(true);
         break;
       case "tool_result":
         if (e.node) d.onTouch(e.node);
         d.onItems((xs) =>
           xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, ok: e.ok, summary: e.summary, node: e.node } : x)),
         );
+        setThinking(true); // it reads the answer, or runs the round's next step
         break;
       case "usage":
         d.onUsage((u) => addUsage(u, e));
         break;
       case "error":
         d.onItems((xs) => [...xs, { kind: "error", text: e.error }]);
+        break;
+      case "stopped": // from another tab: this one has said so itself (stop)
+        d.onItems((xs) => (xs.at(-1)?.kind === "stopped" ? xs : [...xs, { kind: "stopped" }]));
         break;
       case "done":
         break;
@@ -288,6 +291,8 @@ export function createChatSession(getDeps: () => ChatSessionDeps): ChatSession {
   /** Stop the turn: on the server too, not only this tab's stream of it. */
   const stop = () => {
     if (sessionId) getDeps().cancel(sessionId).catch(() => {});
+    // This tab stops listening at once, so it says here what the server saves (agent.py, chat).
+    if (busy) onEvent({ type: "stopped" });
     abort?.abort();
   };
 

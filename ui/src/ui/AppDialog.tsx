@@ -1,7 +1,27 @@
-import { useId, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { HStack } from "@astryxdesign/core/HStack";
+
+/**
+ * Gives the focus back to what opened the dialog, once it is gone. Astryx's
+ * Dialog does, but notes what had the focus too late when a field of the
+ * dialog takes it as it is drawn (`hasAutoFocus`), and then leaves it on the
+ * page as a whole. Here it is noted before anything of the dialog is drawn.
+ */
+function useFocusBack() {
+  const [opener] = useState(() => document.activeElement);
+  useEffect(
+    () => () => {
+      setTimeout(() => {
+        const now = document.activeElement;
+        // Not when the focus has gone somewhere of its own, such as to the page the dialog opened.
+        if (opener instanceof HTMLElement && opener !== now && opener.isConnected && (!now || now.contains(opener))) opener.focus({ preventScroll: true });
+      });
+    },
+    [opener],
+  );
+}
 
 /**
  * Every dialog in the app: Astryx's Dialog with its header (the title, a line
@@ -31,6 +51,7 @@ export function AppDialog(props: {
 }) {
   const { onClose, onSubmit } = props;
   const formId = useId();
+  useFocusBack();
   const footer = typeof props.footer === "function" ? props.footer(formId) : props.footer;
   return (
     <Dialog

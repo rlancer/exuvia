@@ -21,7 +21,7 @@ import {
 } from "@xyflow/react";
 import dagre from "@dagrejs/dagre";
 import * as stylex from "@stylexjs/stylex";
-import { colorVars, durationVars, fontWeightVars, radiusVars, shadowVars, spacingVars, textSizeVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars, durationVars, focusVars, fontWeightVars, radiusVars, shadowVars, spacingVars, textSizeVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -334,7 +334,9 @@ export function Canvas(props: {
   const fitPadding = useRef<FitViewOptions["padding"]>(0.15);
   fitPadding.current = beside
     ? { top: "32px", right: activityOpen ? "340px" : "32px", bottom: "32px", left: prefs.contents ? "290px" : "32px" }
-    : 0.15;
+    : narrow
+      ? { top: "52px", right: "10%", bottom: "16px", left: "10%" } // a low canvas: below its Contents and Activity buttons
+      : 0.15;
   const focusPadding = useRef<FitViewOptions["padding"]>(0.8);
   focusPadding.current = beside ? { top: "25%", right: activityOpen ? "360px" : "25%", bottom: "25%", left: prefs.contents ? "310px" : "25%" } : 0.8;
 
@@ -392,7 +394,7 @@ export function Canvas(props: {
       };
     });
     const items: Node[] = shown.items.map((it) => {
-      const base = { id: it.id, position: pos(it.id) };
+      const base = { id: it.id, position: pos(it.id), className: cardFrame };
       switch (it.kind) {
         case "node":
           return { ...base, type: "card", data: { g: it.node, selected: it.id === selected, flash: flash[it.id] ?? 0, dim: dim(it.id), onPosts: onOpenPosts } };
@@ -515,6 +517,12 @@ export function Canvas(props: {
   const plainViews = views.filter((v) => !v.canvas).length;
   const hiddenViews = hiddenOnBlank(shown, views);
 
+  const press = (n: Node) => {
+    if (n.type === "card") onSelect(n.id);
+    else if (n.type === "stage") fold(n.id.slice("stage:".length), false);
+    else if (n.type === "view") onOpenView(n.id.slice("view:".length));
+  };
+
   return (
     <div ref={flow} {...stylex.props(styles.flow)}>
       <ReactFlow
@@ -523,11 +531,17 @@ export function Canvas(props: {
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
-        onNodeClick={(_, n) => {
-          if (n.type === "card") onSelect(n.id);
-          else if (n.type === "stage") fold(n.id.slice("stage:".length), false);
-          else if (n.type === "view") onOpenView(n.id.slice("view:".length));
+        onNodeClick={(_, n) => press(n)}
+        // Enter and Space do what a click does. React Flow only marks the node, which shows nothing here.
+        onKeyDown={(e) => {
+          if ((e.key !== "Enter" && e.key !== " ") || !(e.target instanceof HTMLElement)) return;
+          const n = e.target.classList.contains("react-flow__node") && rfNodes.find((x) => x.id === (e.target as HTMLElement).dataset.id);
+          if (!n) return;
+          e.preventDefault();
+          press(n);
         }}
+        // An edge does nothing when it is pressed: Tab goes from node to node.
+        edgesFocusable={false}
         onNodeDragStop={(_, n) => {
           dragged.current[n.id] = n.position;
           setMoved((m) => m + 1); // the frames fit around where it now is
@@ -539,7 +553,7 @@ export function Canvas(props: {
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.4} />
-        <Controls {...stylex.props(styles.controls)} showInteractive={false} position="bottom-left">
+        <Controls {...stylex.props(styles.controls)} showInteractive={false} fitViewOptions={{ padding: fitPadding.current, maxZoom: 1.1 }} position="bottom-left">
           {staged > 0 && (
             <ControlButton
               title={allFolded ? "Open every stage out" : "Fold every stage into one card"}
@@ -626,6 +640,15 @@ const styles = stylex.create({
   minimap: { borderRadius: radiusVars["--radius-element"], overflow: "hidden", boxShadow: shadowVars["--shadow-low"] },
   grow: { flexGrow: 1 },
 
+  // React Flow's own element around a card, which is what Tab goes to.
+  // Its stylesheet takes the outline off a focused node, so the ring is a shadow.
+  tabStop: {
+    borderRadius: radiusVars["--radius-container"],
+    boxShadow: {
+      default: null,
+      ":focus-visible": `0 0 0 ${focusVars["--focus-outline-offset"]} ${colorVars["--color-background-body"]}, 0 0 0 calc(${focusVars["--focus-outline-offset"]} + ${focusVars["--focus-outline-width"]}) ${focusVars["--focus-outline-color"]}`,
+    },
+  },
   card: {
     position: "relative",
     width: W,
@@ -769,3 +792,5 @@ const styles = stylex.create({
   frameDesc: { flexGrow: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" },
   frameCounts: { display: "inline-flex", alignItems: "center", gap: spacingVars["--spacing-2"] },
 });
+
+const cardFrame = stylex.props(styles.tabStop).className;

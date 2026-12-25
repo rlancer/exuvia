@@ -375,6 +375,13 @@ async function app() {
   await shot(nb, "storage");
 }
 
+/** Waits out the turn just sent. The chat's own Stop: the inspector has one too, while the node picked runs. */
+async function turnEnds(page) {
+  const stop = side(page).getByRole("button", { name: "Stop", exact: true });
+  await stop.waitFor({ timeout: 15_000 });
+  await stop.waitFor({ state: "detached", timeout: 300_000 });
+}
+
 /** The agent, after one real turn, with the node it made selected. */
 async function agentTurn(page) {
   await page.goto(base);
@@ -382,8 +389,7 @@ async function agentTurn(page) {
   await node(page, "prices").click();
   await side(page).getByRole("textbox").fill("Add a drawdown node per ticker with a chart");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ timeout: 15_000 });
-  await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached", timeout: 300_000 });
+  await turnEnds(page);
   if (await node(page, "drawdown").count()) {
     await node(page, "drawdown").click();
     await page.getByRole("tablist", { name: /^drawdown:/ }).getByRole("tab", { name: /^Data/ }).click();
@@ -665,8 +671,7 @@ async function showcase() {
       if (!(await added())) {
         await side(page).getByRole("textbox").fill(ask);
         await page.getByRole("button", { name: "Send", exact: true }).click();
-        await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ timeout: 15_000 });
-        await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached", timeout: 300_000 });
+        await turnEnds(page);
       } else {
         await side(page).getByText(ask.slice(0, 30)).first().click(); // under "Recent chats"
       }
@@ -674,6 +679,9 @@ async function showcase() {
       if (!made) throw new Error("the agent made no node: read its answer in the workbench, and run this again");
       await pick(made, "Data");
       await page.locator(".vega-embed canvas, .vega-embed svg").first().waitFor();
+      // Its steps come folded into one row: opened, the picture shows what it did.
+      const steps = side(page).getByRole("button", { name: /^Complete/, expanded: false }).first();
+      if (await steps.count()) await steps.click();
       await side(page).getByText(ask).first().evaluate((el) => el.scrollIntoView({ block: "start" }));
       await rest(1500);
     },
