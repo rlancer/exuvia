@@ -164,6 +164,8 @@ def test_s3_storage_cached_evicted_failed_and_verify(tmp_path, monkeypatch):
             assert px1["prefix_uri"] == "s3://outputs/prod/demo/px/"
             assert len(px1["objects"]) == 2
             assert all(o["uri"].startswith("s3://outputs/prod/demo/px/") for o in px1["objects"])
+            assert [o["current"] for o in px1["objects"]] == [True, False]
+            assert px1["objects"][0]["finished_at"] > px1["objects"][1]["finished_at"] > 0
 
             # 2) Evict the entire local output cache: local_cache drops to 0, durable totals STAY UNCHANGED!
             for p in (proj / ".exuvia" / "artifacts" / "px").glob("*.parquet"):

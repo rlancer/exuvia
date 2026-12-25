@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StorageState } from "./api";
-import { files, fmtDurable, otherPlaces, places, ratio } from "./Storage";
+import { files, fmtDurable, otherPlaces, places, ratio, underPrefix } from "./Storage";
 
 describe("storage", () => {
   it("tells compression as how many times smaller, or nothing", () => {
@@ -40,5 +40,12 @@ describe("storage", () => {
       ["parts", true],
       ["code", false],
     ]);
+  });
+
+  it("names a stored file under its node's prefix, and in full when it is kept elsewhere", () => {
+    expect(underPrefix("s3://b/p/px/a.parquet", "s3://b/p/px/")).toBe("a.parquet");
+    expect(underPrefix("s3://b/p/px/parts/a.json", "s3://b/p/px/")).toBe("parts/a.json");
+    expect(underPrefix("s3://b/p/other/a.parquet", "s3://b/p/px/")).toBe("s3://b/p/other/a.parquet");
+    expect(underPrefix("a.parquet", null)).toBe("a.parquet");
   });
 });

@@ -223,6 +223,8 @@ export type StorageObject = {
   uri: string | null;
   parts: { name: string; kind: string; bytes: number | null; uri: string }[] | null;
   partitions: string[] | null;
+  /** When the run that wrote it finished; null for a partition's file. */
+  finished_at: number | null;
   error: string | null;
   attempted_at: number | null;
 };
