@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "google_sheets",
+  "name": "Google Sheets",
+  "description": "Read a tab of any spreadsheet the connected Google account can open, in SQL and Python nodes. Read-only.",
+  "kind": "connector",
+  "connector": "google_sheets",
+  "auth": "oauth",
+  "integration_id": "google_sheets",
+  "default_alias": "sheets",
+  "env_vars": [
+    {
+      "name": "GOOGLE_SHEETS_ACCESS_TOKEN",
+      "required": true,
+      "secret": true,
+      "description": "OAuth 2.0 token that may read spreadsheets. Connecting an account on a hub sets it and keeps it fresh."
+    }
+  ],
+  "setup_notes": "Connect a Google account, then name a spreadsheet by its link or ID and a tab by its name: select * from sheets.\"<spreadsheet ID>\".\"<tab>\". A tab is read whole on each run, and its first row names the columns."
+}

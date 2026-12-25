@@ -1,6 +1,6 @@
 import type { ImageMetadata } from "astro";
 import {
-  siAnthropic, siClaudecode, siClickhouse, siCloudflare, siCursor, siDuckdb, siGooglebigquery, siGooglecloudstorage,
+  siAnthropic, siClaudecode, siClickhouse, siCloudflare, siCursor, siDuckdb, siGooglebigquery, siGooglecloudstorage, siGooglesheets,
   siDiscord, siHuggingface, siMinio, siModelcontextprotocol, siOpenid, siOllama, siMysql, siOpenrouter, siPostgresql, siPython, siSqlite,
   type SimpleIcon,
 } from "simple-icons";
@@ -38,6 +38,7 @@ const MARKS: Record<string, [icon: ConnectorIcon, name?: string]> = {
   alpaca: [alpaca],
   bigquery_public: [siGooglebigquery, "Google BigQuery"],
   clickhouse: [siClickhouse],
+  google_sheets: [siGooglesheets],
   huggingface: [siHuggingface],
   iceberg_rest: [iceberg, "Apache Iceberg"],
   kalshi: [kalshi],
@@ -50,8 +51,9 @@ function bundled(id: string, name: string, method: string, description: string, 
   if (!mark) throw new Error(`exuvia bundles ${id}, which has no mark for the connectors page: add one to MARKS in src/lib/connectors.ts.`);
   return [mark[1] ?? name, method, description, docs, mark[0]];
 }
+const CATALOG_DOCS: Record<string, string> = { google_sheets: "data-sources/#google-sheets", public_s3: "/datasets/" };
 const bundledCatalogs = catalogs.map((c) =>
-  bundled(c.id, c.name, c.integration_id ? "Catalog + OAuth" : "Catalog plugin", c.description, c.id === "public_s3" ? "/datasets/" : "data-sources/#bundled-data-catalogs"));
+  bundled(c.id, c.name, c.integration_id ? "Catalog + OAuth" : "Catalog plugin", c.description, CATALOG_DOCS[c.id] ?? "data-sources/#bundled-data-catalogs"));
 // A plugin that is a catalog's sign-in is in that catalog's entry.
 const bundledPlugins = plugins
   .filter((p) => !catalogs.some((c) => c.integration_id === p.id))

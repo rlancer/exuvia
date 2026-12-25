@@ -67,6 +67,8 @@ HTTP_TIMEOUT = 15.0
 MANIFEST_SCHEMA_VERSION = 1
 PLUGIN_ENTRY_POINT_GROUP = "exuvia.integrations"
 
+GOOGLE_TOKEN_HOSTS = frozenset({"oauth2.googleapis.com", "accounts.google.com", "www.googleapis.com"})
+
 CALLBACK_PREFIX = "/api/integrations/"
 CALLBACK_SUFFIX = "/callback"
 
@@ -1580,6 +1582,18 @@ class IntegrationStore(HubRecordStore):
                 "state": state,
                 "error": f"Token response did not contain a string at {token_field!r}.",
             }
+        refused = _refused_scopes(cfg, tok_data)
+        if refused:
+            return {
+                "ok": False,
+                "integration": iid,
+                "project": flow.project,
+                "state": state,
+                "error": (
+                    f"Google did not give {integ['name']} the permission it asked for ({', '.join(refused)}). "
+                    "Connect again and leave every box ticked on Google's page."
+                ),
+            }
         refresh_token = tok_data.get("refresh_token") if isinstance(tok_data.get("refresh_token"), str) else None
         expires_at = _expires_at_from_in(tok_data.get("expires_in"), time.time())
 
@@ -1610,6 +1624,20 @@ class IntegrationStore(HubRecordStore):
             "account": account,
             "expires_at": expires_at,
         }
+
+
+def _refused_scopes(cfg: dict[str, Any], tok_data: dict[str, Any]) -> list[str]:
+    """The permissions asked of Google that the person left unticked on its page (#837).
+
+    Google's token response names each scope that was given as it was asked
+    for. Other providers may leave some out or write them another way, so
+    theirs is not compared."""
+    granted = tok_data.get("scope")
+    if urlsplit(cfg.get("token_url") or "").hostname not in GOOGLE_TOKEN_HOSTS or not isinstance(granted, str) or not granted:
+        return []
+    given = set(granted.split())
+    # openid, email and profile only name the account.
+    return [s.rsplit("/", 1)[-1] for s in (cfg.get("scopes") or "").split() if s.startswith("https://") and s not in given]
 
 
 # -- Outbound OAuth HTTP helpers ---------------------------------------------

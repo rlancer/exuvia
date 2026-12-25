@@ -1386,7 +1386,9 @@ Public data catalogs) and let project nodes fetch data on their behalf:
   (`exuvia/plugins/moomoo.json`, OAuth 2.1 + PKCE with automatic RFC 7591
   registration, `MOOMOO_ACCESS_TOKEN` + `MOOMOO_API`) and **Google BigQuery**
   (`exuvia/plugins/bigquery.json`, OAuth 2.0 + PKCE, `BIGQUERY_ACCESS_TOKEN`,
-  paired with `bigquery_public` in **Data → Connections & OAuth**) plugins and
+  paired with `bigquery_public` in **Data → Connections & OAuth**) and
+  [**Google Sheets**](data-sources.md#google-sheets) (`GOOGLE_SHEETS_ACCESS_TOKEN`)
+  plugins ([setting up Google sign-in](data-sources.md#set-up-google-sign-in)) and
   a **Charles Schwab** one (`exuvia/plugins/schwab.json`,
   `SCHWAB_ACCESS_TOKEN` + `SCHWAB_API`), and discovers third-party Python packages exposing `exuvia.integrations`
   (manifests), `exuvia.catalogs` (data catalog manifests), or

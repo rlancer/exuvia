@@ -62,7 +62,13 @@ class AttachError(RuntimeError):
 class Connector:
     """A source a SQL node attaches by name (``-- attach: lake = lobster``).
     Subclass it, implement ``attach``, and define an instance as
-    ``CONNECTOR`` in the module."""
+    ``CONNECTOR`` in the module.
+
+    ``attach`` may also take ``sql``, the node's SQL, to fetch only what it
+    names. A connector with a ``browse(manifest, *, schema, table, limit,
+    env)`` method answers the Data sources page itself, with what
+    ``catalogs.browse_catalog`` returns; without one, its attached database is
+    asked for its schemas and tables."""
 
     def attach(self, con: Any, alias: str) -> None:
         """Attach the source to the DuckDB connection ``con`` as ``alias``, read-only."""

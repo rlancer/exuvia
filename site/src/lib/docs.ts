@@ -128,7 +128,7 @@ const PAGES: PageSpec[] = [
     group: "Connecting data",
     source: { doc: "data-sources.md" },
     title: "Data sources",
-    summary: "Browse Public S3, Hugging Face, BigQuery, Iceberg REST, ClickHouse and OAuth accounts in Data, install custom JSON catalogs, and bypass storage on big tables with -- store: view.",
+    summary: "Browse Public S3, Hugging Face, BigQuery, Google Sheets, Iceberg REST, ClickHouse and OAuth accounts in Data, install custom JSON catalogs, and bypass storage on big tables with -- store: view.",
   },
   {
     slug: "attach",

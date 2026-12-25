@@ -9,7 +9,7 @@ queries:
   (`public_s3`), **Hugging Face Datasets** (`huggingface`), and any custom
   declarative JSON catalog with `"auth": "none"`.
 - **Connections & OAuth** (`Data → Connections & OAuth`) holds authenticated
-  cloud catalogs (**BigQuery Public Data**, **Iceberg REST Catalog**,
+  cloud catalogs (**BigQuery Public Data**, **Google Sheets**, **Iceberg REST Catalog**,
   **ClickHouse**) and
   hub OAuth 2.0 integrations configured under **Admin → Integrations** or
   `EXUVIA_INTEGRATIONS`. When a catalog pairs with a hub OAuth provider (such
@@ -49,6 +49,7 @@ without hand-wiring remote URLs or DuckDB secrets:
 | **Public S3 & Open Data** | `-- attach: open = public_s3` | None | Public Parquet, CSV, JSON and GeoJSON datasets on S3 and HTTPS (NYC TLC taxi trips, `open.nyc_taxi.zones`, `open.nyc_taxi.zone_geometries`, NOAA GHCN-Daily weather `open.climate.noaa_tmax_2025` & `open.climate.noaa_stations`, Natural Earth `open.geo.world_countries` WGS84 polygons, Netflix Top 10 on S3, Overture Maps STAC) plus macros like `open.nyc_taxi.yellow('2024-02')` and `open.climate.noaa_daily('2025', 'TMAX')`. Scoped anonymous S3 secrets never collide with hub credentials; lazy view binding means unreferenced tables incur zero network calls. Run `select * from open._tables` to list every table and template, or try `examples/nyc_taxi` and `examples/climate_warming`. |
 | **Hugging Face Datasets** | `-- attach: hf = huggingface` | None (optional `HF_TOKEN` for gated or private repos) | Parquet, CSV and JSONL datasets streamed over `hf://` through table macros: `hf.parquet(repo, path)`, `hf.csv(repo, path)` and `hf.json(repo, path)` (for example `hf.parquet('stanfordnlp/imdb', 'plain_text/train-00000-of-00001.parquet')`). Run `select * from hf._tables` for examples. |
 | **BigQuery Public Data** | `-- attach: bq = bigquery_public` | `BIGQUERY_BILLING_PROJECT` (or `GOOGLE_CLOUD_PROJECT`; 1 TiB/month free tier) + bundled `bigquery` OAuth plugin (`BIGQUERY_ACCESS_TOKEN`), `BIGQUERY_SERVICE_ACCOUNT_JSON`, or ADC | Google Cloud `bigquery-public-data` via DuckDB's `bigquery` community extension. Use `-- attach: bq = bigquery` (or set `BIGQUERY_PROJECT`) for your own GCP project, with optional `BIGQUERY_DATASET` and `BIGQUERY_LOCATION` (default `US`). In Python nodes, `exuvia.connectors.bigquery.dry_run(sql)` estimates scanned bytes at zero cost and `exuvia.connectors.bigquery.query(sql, max_bytes_billed=...)` enforces a dry-run byte cap (`BIGQUERY_MAX_BYTES_BILLED`, default 1 GiB) before executing. |
+| **Google Sheets** | `-- attach: sheets = google_sheets` | Bundled `google_sheets` OAuth plugin (`GOOGLE_SHEETS_ACCESS_TOKEN`) | A tab of any spreadsheet the connected Google account can open, read-only: `sheets."<spreadsheet ID or link>"."<tab>"`. See [Google Sheets](#google-sheets). |
 | **Iceberg REST Catalog** | `-- attach: lake = iceberg_rest` | `ICEBERG_ENDPOINT`, `ICEBERG_WAREHOUSE`, optional `ICEBERG_TOKEN` and `ICEBERG_S3_*` (`ENDPOINT`, `REGION`, `KEY_ID`, `SECRET`, `URL_STYLE`, `USE_SSL`) | Any Iceberg REST catalog (Cloudflare R2 Data Catalog, Lakekeeper, Apache Polaris, Tabular, AWS Glue Iceberg REST), attached read-only. |
 | **ClickHouse** | `-- attach: ch = clickhouse` | `CLICKHOUSE_HOST`, optional `CLICKHOUSE_USER` (default `default`), `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_SECURE` (default `true`) and `CLICKHOUSE_PORT` (the native protocol's: 9440, or 9000 without TLS) | A ClickHouse server's tables via DuckDB's `clickhouse_scanner` community extension, attached read-only, with filters and columns pushed down. The account must be one that may change settings: one whose profile has `readonly = 1` is refused by the server (`readonly = 2` works). On a hub, a [database connection](hub.md#project-grants-for-secrets-and-databases) reads ClickHouse with the login kept out of the project. |
 
@@ -58,6 +59,93 @@ Integrations** / `EXUVIA_INTEGRATIONS`) also live in **Data → Connections &
 OAuth**. Connecting an account seals its token per project and exposes it as
 `os.environ["<ENV_VAR>"]` to every node and schedule in the project (see
 [Admin-configured integrations (OAuth 2.0)](deploying.md#admin-configured-integrations-oauth-20)).
+
+## Google Sheets
+
+Once a hub has the plugin ([Set up Google sign-in](#set-up-google-sign-in)),
+connect an account under **Data → Connections & OAuth → Google Sheets**. Paste
+the link of a spreadsheet there and choose **Open** to see its tabs, preview
+one and add it to the graph.
+
+In a SQL node, name the spreadsheet by its ID or its link and the tab by its
+name, each in double quotes:
+
+```sql
+-- attach: sheets = google_sheets
+select "Region", sum("Total") as total
+from sheets."1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"."Orders"
+group by 1
+```
+
+In a Python node, `read` returns a pandas DataFrame:
+
+```python
+import exuvia
+
+@exuvia.node()
+def orders():
+    from exuvia.connectors import google_sheets
+
+    return google_sheets.read("https://docs.google.com/spreadsheets/d/<id>/edit", tab="Orders")
+```
+
+Without `tab` it reads the tab the link names, else the first. `range="A3:F"`
+reads some of its cells, and `header=False` is for cells with no row of names.
+
+- **Names.** The first row names the columns. A column without a name is
+  `column_3`, after its place, and a second `Total` is `Total_2`.
+- **Types.** A column's type is what all of its cells are: whole numbers,
+  numbers, true/false, dates, dates with a time, or times. A column that
+  mixes them is text, and so is one of durations, as the sheet shows them.
+- **Nulls.** An empty cell is null, and so is one that shows an error such as
+  `#N/A`. Rows with nothing in them are left out.
+- **Every run reads the whole tab.** Its rows are stored like any node's.
+  `-- store: view` works, but then each run of a node below it asks Google
+  again, and Google allows
+  [60 reads a minute for one account](https://developers.google.com/workspace/sheets/api/limits);
+  a tab takes three. A run that meets the limit waits for up to about a
+  minute.
+- **An Excel file in Drive** has to be saved as Google Sheets first.
+
+A project outside a hub can set `GOOGLE_SHEETS_ACCESS_TOKEN` itself, but
+Google's access tokens last about an hour.
+
+## Set up Google sign-in
+
+exuvia ships no Google app, so a hub's admin makes one, once, for the bundled
+Google plugins (**Google Sheets** and **Google BigQuery**):
+
+1. In a [Google Cloud project](https://console.cloud.google.com/), choose who
+   the app is for:
+
+   | You have | Choose | What to know |
+   |---|---|---|
+   | Google Workspace, and everyone who connects is in it | **Internal** | No review by Google. |
+   | A Gmail account, and only you connect | [**Personal**](https://support.google.com/cloud/answer/15544987) | No review, but only the account that made the app can connect. It is chosen when the project's app is first made, and can't be changed after. |
+   | Accounts of any kind, more than one | **External**, and then **Publish app** | Until Google has verified the app, people see a warning that it is unverified, and [100 can connect in all](https://support.google.com/cloud/answer/15549945). |
+
+   **Don't leave an External app in Testing.** Google ends its sign-ins
+   [after 7 days](https://developers.google.com/identity/protocols/oauth2#expiration),
+   and scheduled runs stop with them until someone connects again.
+2. Under **APIs & Services → Library**, enable the API of each plugin: the
+   **Google Sheets API**, the **BigQuery API**.
+3. In exuvia, open **Admin → Integrations**, choose **Set up** beside the
+   plugin and copy its callback URL.
+4. In Google Cloud, create an OAuth client of the type **Web application**
+   with that callback URL as an authorized redirect URI. One client serves
+   all the plugins: add the callback URL of each.
+5. Enter the client ID and secret in exuvia and choose **Install**.
+
+A person who connects chooses the account, and has to leave the permission
+ticked on Google's page: exuvia refuses a sign-in without it. To read with two
+accounts in one project, use **Manage → Install a copy** with a variable of
+its own. A SQL node reads with the plugin's own account; a Python node names
+the copy's variable: `google_sheets.read(link, token_env="SHEETS_2_TOKEN")`.
+
+Google keeps
+[100 sign-ins for one account and one client](https://developers.google.com/identity/protocols/oauth2#expiration)
+and drops the oldest without a word. Each project an account is connected to
+is one for each plugin, so a hub that nears it needs a second client.
 
 ## Alpaca Market Data
 

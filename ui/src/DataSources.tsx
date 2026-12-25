@@ -90,7 +90,9 @@ export function mergeDataSources(catalogs: DataCatalog[], integrations: ProjectI
       statusLabel = cat.missing_env.length ? `Needs ${cat.missing_env.join(", ")}` : "Connected · needs setup";
     } else if (paired) {
       state = "none";
-      statusLabel = cat.missing_env.length ? `Connect OAuth · needs ${cat.missing_env.join(", ")}` : "Not connected";
+      // Connecting sets the integration's own variable.
+      const others = cat.missing_env.filter((name) => name !== paired.env_var);
+      statusLabel = others.length ? `Connect OAuth · needs ${others.join(", ")}` : "Not connected";
     } else if (cat.missing_env.length) {
       state = "none";
       statusLabel = `Needs ${cat.missing_env.join(", ")}`;
@@ -719,6 +721,7 @@ export function SourceExplorerPane({
   const [browse, setBrowse] = useState<CatalogBrowseResult | null>(null);
   const [loading, setLoading] = useState(Boolean(catalog));
   const [error, setError] = useState<string | null>(null);
+  const [named, setNamed] = useState("");
   const [bypassStorage, setBypassStorage] = useState(true);
   const [nodeName, setNodeName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -740,7 +743,8 @@ export function SourceExplorerPane({
         if (!alive) return;
         setBrowse(res);
         if (res.level === "preview") {
-          setNodeName(suggestNodeName(res.schema, res.table));
+          setNodeName(suggestNodeName(res.schema_title ?? res.schema, res.table));
+          setBypassStorage(!res.stored);
         }
       })
       .catch((e: Error) => {
@@ -777,6 +781,11 @@ export function SourceExplorerPane({
     } finally {
       setCreating(false);
     }
+  };
+
+  const schemaTitle = browse?.schema_title ?? schema;
+  const openNamed = () => {
+    if (named.trim()) setSchema(named.trim());
   };
 
   const envStatus = catalog?.env_status ?? [];
@@ -941,7 +950,7 @@ export function SourceExplorerPane({
                       <Button
                         size="sm"
                         variant={!table ? "secondary" : "ghost"}
-                        label={schema}
+                        label={schemaTitle ?? schema}
                         isDisabled={!table}
                         onClick={() => setTable(undefined)}
                       />
@@ -995,14 +1004,27 @@ export function SourceExplorerPane({
                 <HStack gap={2} vAlign="center">
                   <Spinner aria-label="Loading catalog…" />
                   <Text type="supporting" color="secondary">
-                    {table ? `Previewing ${schema}.${table}…` : schema ? `Loading tables in ${schema}…` : "Loading schemas…"}
+                    {table ? `Previewing ${schemaTitle}.${table}…` : schema ? `Loading tables in ${schemaTitle}…` : "Loading schemas…"}
                   </Text>
                 </HStack>
               )}
 
               {!loading && !error && browse?.level === "schemas" && (
                 <VStack gap={4}>
-                  {browse.schemas?.length ? (
+                  {browse.open_label ? (
+                    <HStack gap={2} vAlign="end" wrap="wrap">
+                      <TextInput
+                        label={browse.open_label}
+                        description={browse.open_hint}
+                        value={named}
+                        onChange={setNamed}
+                        onEnter={openNamed}
+                        hasSpellCheck={false}
+                        containerXstyle={styles.grow}
+                      />
+                      <Button variant="primary" label="Open" isDisabled={!named.trim()} onClick={openNamed} />
+                    </HStack>
+                  ) : browse.schemas?.length ? (
                     <List hasDividers>
                       {browse.schemas.map((s) => (
                         <ListItem
@@ -1089,7 +1111,7 @@ export function SourceExplorerPane({
                               size="sm"
                               variant="ghost"
                               label="Copy SQL"
-                              onClick={() => copy(`${catalog.attach_line}\n-- store: view\nselect * from ${t.qualified}\n`, `${t.name} SQL`)}
+                              onClick={() => copy(`${catalog.attach_line}\n${browse.stored ? "" : "-- store: view\n"}select * from ${t.qualified}\n`, `${t.name} SQL`)}
                             />
                           </HStack>
                         }
@@ -1097,7 +1119,7 @@ export function SourceExplorerPane({
                     ))}
                   </List>
                 ) : (
-                  <EmptyState isCompact title={`No tables in ${browse.schema}`} description="Try another schema or attach this catalog directly in SQL." />
+                  <EmptyState isCompact title={`No tables in ${schemaTitle}`} description="Try another schema or attach this catalog directly in SQL." />
                 )
               )}
 
@@ -1155,7 +1177,9 @@ export function SourceExplorerPane({
                       </HStack>
                       {canEdit && (
                         <Text type="supporting" color="secondary">
-                          {bypassStorage
+                          {bypassStorage && browse.stored
+                            ? "Saves only a 200-row preview sample in Exuvia; every run that reads this node asks the provider for the data again."
+                            : bypassStorage
                             ? "Saves only a 200-row preview sample in Exuvia; downstream SQL and Python nodes push filters and columns straight into the catalog."
                             : "Materializes the full query result as Parquet inside Exuvia storage."}
                         </Text>
