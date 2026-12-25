@@ -106,6 +106,7 @@ _ALLOWED = re.compile(
     r"|run|run-stale|cascade|backfill|runs/[^/]+/cancel|schedule/tick"
     r"|query(/export)?|views/[^/]+/query(/export)?|timeline/[^/]+/query(/export)?|presence"
     r"|views/[^/]+/(refresh|report|log|external-link|tasks/[^/]+/(claim|result))"
+    r"|actions/[^/]+"
     r"|tools/[^/]+"
     r"|agent(/[^/]+(/cancel)?)?"
     r")$"

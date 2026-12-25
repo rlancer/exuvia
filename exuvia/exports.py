@@ -378,6 +378,7 @@ def code_files(project: "Project", graph: Any, node: str | None = None, view: st
         return [f"{VIEW_DIR}/{view}/{rel}" for rel in project.view_files(view)]
     out = [name for name in ROOT_FILES if (project.root / name).is_file()]
     out += [p.relative_to(project.root).as_posix() for p in project.node_files()]
+    out += [p.relative_to(project.root).as_posix() for p in project.action_files()]
     out += project.helper_files()
     out += [rel for _, rel in project.all_view_files()]
     out += [rel for rel in project.doc_files() if rel not in out]  # docs/ (README.md is a root file)

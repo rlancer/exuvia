@@ -10,6 +10,8 @@ import { decimal, integer } from "../numbers";
 import {
   NO_ACTIONS,
   openTarget,
+  type ActionOutcome,
+  type ActionResult,
   type ConnectOutcome,
   type ConnectResult,
   type DocText,
@@ -48,6 +50,8 @@ import { createDocumentViewer, registerDocumentRenderer, resolveFileId } from ".
 export { registerDocumentRenderer };
 
 export type {
+  ActionOutcome,
+  ActionResult,
   ConnectOutcome,
   ConnectResult,
   DocText,
@@ -533,6 +537,21 @@ export async function connect(id: string): Promise<ConnectResult> {
 export function useIntegrations(): Loaded<ViewIntegration[]> {
   const s = useStore();
   return useLoad(`integrations|${s.integrationsVersion}|${s.session.actions.connect ? 1 : 0}`, () => integrations());
+}
+
+/**
+ * Run a declared project action (`actions/<name>.py`) after trusted host
+ * confirmation. Needs `"action:<name>"` in `actions` in `view.json`, a
+ * deliberate user click, and edit access (plus an interactive browser session
+ * when the action is `human_only=True`).
+ */
+export async function action<T = unknown>(
+  name: string,
+  args?: Record<string, unknown>,
+): Promise<ActionResult<T>> {
+  const clean = name.trim();
+  if (!clean) throw new TypeError("action(name, args) requires a non-empty action name.");
+  return (await call("action", { name: clean, args: args ?? {} })) as ActionResult<T>;
 }
 
 /**

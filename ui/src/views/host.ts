@@ -157,6 +157,12 @@ export interface PageExternalLinkRequest {
   params: Params;
 }
 
+/** Arguments handed to the page's `action` handler once the bridge has checked manifest and click. */
+export interface PageActionRequest {
+  name: string;
+  args: Record<string, unknown>;
+}
+
 /** The page's side of a view's actions, once the bridge has let one through. */
 export interface PageActions {
   /** Copy the view's address; resolves with it. */
@@ -170,6 +176,8 @@ export interface PageActions {
   integrations?: () => Promise<ResultOf["integrations"]>;
   /** Ask the person to confirm and complete an OAuth integration connect/reconnect flow in trusted host UI. */
   connect?: (id: string) => Promise<ResultOf["connect"]>;
+  /** Ask the person to confirm and run a declared project action (`actions/<name>.py`) in trusted host UI. */
+  action?: (req: PageActionRequest) => Promise<ResultOf["action"]>;
 }
 
 /**
@@ -188,6 +196,14 @@ export function userActivated(frame: HTMLIFrameElement): boolean {
 /** Why the view may not ask for `kind`, or null when its view.json lists it in `actions`. */
 export function actionRefusal(view: Pick<ProjectView, "name" | "actions">, kind: ActionKind): string | null {
   return (view.actions ?? []).includes(kind) ? null : `View ${view.name} does not declare the action ${kind}: add it to "actions" in view.json.`;
+}
+
+/** Why the view may not invoke declared project action `actionName`, or null when its view.json lists `"action:<name>"`. */
+function projectActionRefusal(view: Pick<ProjectView, "name" | "actions">, actionName: string): string | null {
+  const entry = `action:${actionName}` as const;
+  return (view.actions ?? []).includes(entry)
+    ? null
+    : `View ${view.name} does not declare "${entry}": add it to "actions" in view.json.`;
 }
 
 /**
@@ -461,6 +477,19 @@ export class ViewBridge {
         if (refused) throw new Error(refused);
         if (!this.opts.act.integrations) return [];
         return this.opts.act.integrations();
+      }
+      case "action": {
+        const req = args as RequestArgs["action"];
+        const actionName = String(req?.name ?? "").trim();
+        if (!actionName) throw new Error("action(name, args) requires a non-empty action name.");
+        const refused = projectActionRefusal(this.view, actionName);
+        if (refused) throw new Error(refused);
+        if (!(this.opts.activated ? this.opts.activated() : userActivated(this.frame)))
+          throw new Error(`action("${actionName}") needs a click in the view: call it from an event handler, such as a button's onClick.`);
+        if (source) throw new Error(source.fixed);
+        if (!this.opts.act.action) throw new Error("Project actions are not enabled on this page.");
+        const actionArgs = req?.args && typeof req.args === "object" && !Array.isArray(req.args) ? req.args : {};
+        return this.opts.act.action({ name: actionName, args: actionArgs });
       }
       case "copyLink":
       case "share":

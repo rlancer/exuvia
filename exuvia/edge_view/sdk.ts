@@ -923,3 +923,19 @@ export async function connect(_id: string): Promise<ConnectResult> {
 export function useIntegrations(): Loaded<ViewIntegration[]> {
   return { data: [], error: null, loading: false };
 }
+
+export type ActionOutcome = "ran" | "declined";
+
+export interface ActionResult<T = unknown> {
+  outcome: ActionOutcome;
+  action: string;
+  result?: T;
+  refreshed?: string[];
+}
+
+export async function action<T = unknown>(
+  _name: string,
+  _args?: Record<string, unknown>,
+): Promise<ActionResult<T>> {
+  throw new Error("Project actions are unavailable in a static published view.");
+}

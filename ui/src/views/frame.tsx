@@ -8,7 +8,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useToast } from "@astryxdesign/core/Toast";
 import { useAccess, type AccessState } from "../Access";
-import { api, HUB_PROJECT, integrationApi, type GraphNode, type Project, type ProjectIntegration, type ProjectView } from "../api";
+import { api, HUB_PROJECT, integrationApi, type GraphNode, type Project, type ProjectAction, type ProjectIntegration, type ProjectView } from "../api";
 import { appUrl, projectRoot } from "../appMode";
 import type { DocLinkHandlers } from "../Doc";
 import { docNameOf, docPathOf } from "../docLinks";
@@ -21,6 +21,7 @@ import { ViewBridge, frameDocument, type FrameStatus, type PageActions, type Vie
 import {
   ACTION_KINDS,
   type ActionKind,
+  type ActionResult,
   type ConnectResult,
   type ConsoleMessage,
   type ExternalLinkResult,
@@ -288,11 +289,36 @@ function reporter(name: string, hash: string): { status: (s: FrameStatus) => voi
   };
 }
 
+/** For tests: render a declared `@exuvia.action(confirm=...)` template with plain-text argument values. */
+export function formatActionConfirm(
+  actionName: string,
+  template: string | null | undefined,
+  args: Record<string, unknown>,
+): string {
+  const entries = Object.entries(args);
+  const argSummary = entries.length
+    ? entries
+        .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
+        .join("\n")
+    : "";
+  if (template && template.trim()) {
+    const rendered = template.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, (full, key: string) => {
+      if (!(key in args)) return full;
+      const val = args[key];
+      return typeof val === "string" ? val : JSON.stringify(val);
+    });
+    return argSummary ? `${rendered}\n\n${argSummary}` : rendered;
+  }
+  return argSummary ? `Run action ${actionName} with:\n\n${argSummary}` : `Run project action ${actionName}?`;
+}
+
 /** The sandboxed iframe and its bridge. Remounted when the view's files change. */
 export function ViewFrame(props: {
   view: ProjectView;
   /** Graph nodes, for showing the refresh scope (upstream sources) in the run confirmation dialog. */
   nodes?: GraphNode[];
+  /** Declared project actions (`actions/<name>.py`), for confirmation prompts. */
+  actions?: ProjectAction[];
   params: ParamsState;
   dark: boolean;
   /** Kept running but not shown (while the Code pane is open). */
@@ -361,6 +387,16 @@ export function ViewFrame(props: {
   } | null>(null);
   const askedConnectRef = useRef(askedConnect);
   askedConnectRef.current = askedConnect;
+  // A declared project action requested by the view, awaiting trusted confirmation on the host page.
+  const [askedAction, setAskedAction] = useState<{
+    name: string;
+    args: Record<string, unknown>;
+    spec: ProjectAction | null;
+    answer: (r: ActionResult) => void;
+    fail: (e: Error) => void;
+  } | null>(null);
+  const askedActionRef = useRef(askedAction);
+  askedActionRef.current = askedAction;
 
   // The view's actions, done in the page's own UI once the bridge lets one through (declared, and a click asked).
   const act = useRef<PageActions>(null!);
@@ -458,8 +494,34 @@ export function ViewFrame(props: {
         setAsked({ nodes, params: bound, specs: latest.current.params.specs, refresh, answer, fail });
       });
     },
+    action: ({ name, args }) => {
+      if (latest.current.source) {
+        return Promise.reject(new Error("This view shows one moment, as it was posted: run actions from the view's current version."));
+      }
+      if (!now.current.access.canRun) {
+        return Promise.reject(new Error("Only an editor of the project can run actions: ask its owner for edit access."));
+      }
+      if (askedActionRef.current) {
+        return Promise.reject(new Error("The page is already asking to confirm an action this view asked for."));
+      }
+      const spec = (latest.current.actions ?? []).find((a) => a.name === name) ?? null;
+      return new Promise<ActionResult>((resolve, reject) => {
+        let settled = false;
+        const answer = (r: ActionResult) => {
+          if (settled) return;
+          settled = true;
+          resolve(r);
+        };
+        const fail = (e: Error) => {
+          if (settled) return;
+          settled = true;
+          reject(e);
+        };
+        setAskedAction({ name, args, spec, answer, fail });
+      });
+    },
   };
-  // A run, external citation, or integration sign-in left unanswered when the frame goes: cancel cleanly.
+  // A run, external citation, integration sign-in, or project action left unanswered when the frame goes: cancel cleanly.
   useEffect(
     () => () => {
       const cur = askedRef.current;
@@ -473,6 +535,10 @@ export function ViewFrame(props: {
       const conn = askedConnectRef.current;
       if (conn) {
         conn.answer({ outcome: "declined", id: conn.integration.id });
+      }
+      const actCur = askedActionRef.current;
+      if (actCur) {
+        actCur.answer({ outcome: "declined", action: actCur.name });
       }
     },
     [],
@@ -502,6 +568,7 @@ export function ViewFrame(props: {
         openExternal: (req) => act.current.openExternal!(req),
         integrations: () => act.current.integrations!(),
         connect: (id) => act.current.connect!(id),
+        action: (req) => act.current.action!(req),
       },
     });
     const t = new ViewRunTracker({ onUpdate: (run) => b.postRunUpdate(run) });
@@ -682,6 +749,41 @@ export function ViewFrame(props: {
               },
               (e: Error) => {
                 notifyError(`Couldn't connect ${cur.integration.name}`, e);
+                cur.fail(e);
+              },
+            );
+          }}
+        />
+      )}
+      {askedAction && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => {
+            if (open) return;
+            const cur = askedAction;
+            askedActionRef.current = null;
+            setAskedAction(null);
+            cur.answer({ outcome: "declined", action: cur.name });
+          }}
+          title={`Confirm ${askedAction.name}`}
+          description={formatActionConfirm(askedAction.name, askedAction.spec?.confirm, askedAction.args)}
+          actionLabel="Confirm"
+          actionVariant="primary"
+          onAction={() => {
+            const cur = askedAction;
+            askedActionRef.current = null;
+            setAskedAction(null);
+            api.runAction(cur.name, cur.args).then(
+              (res) => {
+                cur.answer({
+                  outcome: "ran",
+                  action: cur.name,
+                  result: res.result,
+                  refreshed: res.refreshed,
+                });
+              },
+              (e: Error) => {
+                notifyError(`Action ${cur.name} failed`, e);
                 cur.fail(e);
               },
             );

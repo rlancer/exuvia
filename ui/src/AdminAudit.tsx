@@ -86,6 +86,7 @@ export const ACTIONS: Record<string, string> = {
   "project.delete": "Delete the project",
   "project.export": "Export the project",
   "project.handoff": "Hand off the project's data",
+  "project.action": "Run the project action {target}",
   "hub.export": "Export every project",
   "hub.import": "Import projects into the hub",
   "backup.update": "Change the backup to git",

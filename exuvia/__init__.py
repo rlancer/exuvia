@@ -175,6 +175,46 @@ def node(
     return wrap(fn) if fn is not None else wrap
 
 
+def action(
+    fn: Callable[..., Any] | None = None,
+    *,
+    confirm: str | None = None,
+    human_only: bool = True,
+    refreshes: list[str] | None = None,
+    timeout: float = 30.0,
+) -> Any:
+    """Mark a function under ``actions/<name>.py`` as a declared project action.
+
+    Actions let a project (including a locked project) expose narrow, audited,
+    human-confirmed operations that views can invoke via ``exuvia.action(name, args)``
+    after a click and confirmation in trusted host UI.
+
+    Args:
+        confirm: confirmation prompt shown in trusted host UI before running.
+            Supports ``{param}`` placeholders substituted with the argument values.
+        human_only: when True (default), refuses agent tokens, API keys and share
+            links (requires an interactive signed-in session) and is never offered
+            to agents or MCP clients.
+        refreshes: node names to queue for refresh automatically after the action
+            succeeds.
+        timeout: maximum runtime in seconds (1 to 300, default 30).
+
+    The decorator is a no-op at runtime; exuvia reads these keyword arguments
+    from the source with ``ast`` so they must be literals.
+    """
+
+    def wrap(f: Callable[..., Any]) -> Callable[..., Any]:
+        f.__exuvia_action__ = {  # type: ignore[attr-defined]
+            "confirm": confirm,
+            "human_only": human_only,
+            "refreshes": refreshes or [],
+            "timeout": timeout,
+        }
+        return f
+
+    return wrap(fn) if fn is not None else wrap
+
+
 def push(url: str, node: str, value: Any = None, **kw: Any) -> dict[str, Any]:
     """Upload ``value`` as push node ``node``'s output to the exuvia at ``url``
     (``<hub>/p/<project>``, or an ``exuvia serve`` address). ``value`` is a

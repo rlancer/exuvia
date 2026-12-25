@@ -160,6 +160,7 @@ RULES: tuple[Rule, ...] = (
     Rule("DELETE", _P, "project.delete"),
     Rule("POST", _P + "/export", "project.export", ("tier",)),
     Rule("POST", _P + "/actions/handoff", "project.handoff", ("label",)),
+    Rule("POST", _W + "/actions/{name}", "project.action"),
     Rule("GET", "/api/hub/export", "hub.export"),
     Rule("POST", "/api/hub/import", "hub.import"),
     Rule("PUT", "/api/admin/backup", "backup.update", ("branch", "enabled")),

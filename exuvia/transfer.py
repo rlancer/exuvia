@@ -351,7 +351,7 @@ def _allowed(rel: str, tier: str) -> bool:
     lists (the root files, nodes, ``lib/``, views and docs), and, in a full
     one, its records and outputs."""
     from .exports import ROOT_FILES
-    from .project import NODE_SUFFIXES, VIEW_DIR, VIEW_SUFFIXES
+    from .project import ACTION_DIR, NODE_SUFFIXES, VIEW_DIR, VIEW_SUFFIXES
 
     p = PurePosixPath(rel)
     if rel in ROOT_FILES:
@@ -359,6 +359,8 @@ def _allowed(rel: str, tier: str) -> bool:
     top = p.parts[0]
     if top == "nodes":
         return len(p.parts) == 2 and p.suffix in NODE_SUFFIXES
+    if top == ACTION_DIR:
+        return len(p.parts) == 2 and p.suffix == ".py"
     if top == "lib":
         return p.suffix == ".py"
     if top == "docs":
