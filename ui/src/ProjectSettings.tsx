@@ -21,6 +21,7 @@ import { STATUS } from "./PackagesDialog";
 import { places } from "./Storage";
 import { IconClock, IconClose, IconDisk, IconDoc, IconGear, IconKey, IconLayers, IconLink, IconPackage } from "./icons";
 import { StateDot } from "./ui/state";
+import { cronWords } from "./cron";
 import { failed } from "./toast";
 import { fmtBytes, until } from "./util";
 
@@ -152,6 +153,11 @@ function PackagesSection({ pkgs, onPkgs, onManage }: { pkgs: PackagesState | nul
           {status === "ready" && pkgs?.installed ? `: ${pkgs.installed} on top of exuvia's own` : ""}
         </Text>
       </HStack>
+      {status === "failed" && pkgs?.error && (
+        <Text type="supporting" color="secondary" maxLines={4} wordBreak="break-word">
+          {pkgs.error}
+        </Text>
+      )}
       {pkgs?.requests.map((r) => (
         <Banner
           key={r.id}
@@ -226,7 +232,7 @@ function DataSourcesSection({ refreshKey, onOpen }: { refreshKey: unknown; onOpe
               label={<Text maxLines={1}>{s.name}</Text>}
               endContent={
                 <Text type="supporting" color="secondary" maxLines={1}>
-                  {s.broken ? "Reconnect" : s.state === "ready" ? "Ready" : "Setup"}
+                  {s.broken ? "Reconnect" : s.state === "ready" ? "Ready" : "Not set up"}
                 </Text>
               }
             />
@@ -361,8 +367,8 @@ function ScheduleSection({ nodes, onOpen }: { nodes: GraphNode[]; onOpen: () => 
               key={n.name}
               label={<Text type="code">{n.name}</Text>}
               description={
-                <Text type="code" color="secondary">
-                  {n.schedule!.cron}
+                <Text type={cronWords(n.schedule!.cron) ? "supporting" : "code"} color="secondary">
+                  {cronWords(n.schedule!.cron) ?? n.schedule!.cron}
                 </Text>
               }
               endContent={

@@ -193,9 +193,10 @@ export function DocPage(props: {
           {dirty && !missing && (
             <Button size="sm" variant="ghost" label="Discard" tooltip="Throw away the unsaved edits to this document" isDisabled={busy} onClick={() => setDraft(null)} />
           )}
-          {canEdit && (
+          {canEdit && (tab === "edit" || dirty || missing) && (
             <Button
               size="sm"
+              xstyle={styles.whole}
               variant={dirty ? "primary" : "secondary"}
               label={missing ? "Create" : "Save"}
               tooltip={dirty ? `Save this document (${MOD}S)` : "Nothing to save"}
@@ -425,6 +426,7 @@ export function DocsPage(props: {
 const NARROW = "@media (max-width: 1100px)";
 
 const styles = stylex.create({
+  whole: { flexShrink: 0 },
   docs: {
     display: "grid",
     gridTemplateColumns: { default: "240px minmax(0, 1fr)", [NARROW]: "minmax(0, 1fr)" },

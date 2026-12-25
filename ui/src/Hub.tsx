@@ -494,16 +494,18 @@ export default function Hub() {
               </VStack>
             ) : (
               <VStack gap={4}>
-                <HStack gap={3} vAlign="center">
-                  <div {...stylex.props(styles.title)}>
+                <HStack gap={3} vAlign="center" wrap="wrap">
+                  <div {...stylex.props(styles.title, styles.grow)}>
                     <Heading level={1}>Projects</Heading>
                     <Text color="secondary" hasTabularNumbers>
                       {projects.length}
                     </Text>
                   </div>
-                  <span {...stylex.props(styles.grow)} />
-                  <Button label="New group" icon={<IconPlus />} onClick={() => setNewGroup(true)} />
-                  <Button variant="primary" label="New project" icon={<IconPlus />} onClick={() => setNewIn("")} />
+                  {/* Under the title where there is no room beside it, whole. */}
+                  <HStack gap={3} vAlign="center" xstyle={styles.whole}>
+                    <Button label="New group" icon={<IconPlus />} onClick={() => setNewGroup(true)} />
+                    <Button variant="primary" label="New project" icon={<IconPlus />} onClick={() => setNewIn("")} />
+                  </HStack>
                 </HStack>
                 {canFind && (
                   <VStack gap={2}>
@@ -1120,6 +1122,7 @@ const styles = stylex.create({
     borderRadius: radiusVars["--radius-container"],
   },
   tags: { flexWrap: "wrap" },
+  whole: { flexShrink: 0 },
   slot: { width: sizeVars["--size-element-sm"], flexShrink: 0 },
   mono: { fontFamily: typographyVars["--font-family-code"] },
 });

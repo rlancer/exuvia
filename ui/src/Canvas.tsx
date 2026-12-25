@@ -13,6 +13,7 @@ import {
   useNodesInitialized,
   useNodesState,
   useReactFlow,
+  useStore,
   type Edge,
   type FitViewOptions,
   type Node,
@@ -504,6 +505,11 @@ export function Canvas(props: {
     [focus, fitView, collapsed],
   );
 
+  // A small canvas (a narrow window, the panels open beside it) has no room for the map, which would lie on the
+  // nodes and take their clicks, nor for Contents and Activity side by side: there, the open one has it to itself.
+  const hasRoomForMap = useStore((s) => s.width >= 500 && s.height >= 420);
+  const isSlim = useStore((s) => s.width > 0 && s.width < 620);
+
   const staged = shown.frames.length + shown.items.filter((i) => i.kind === "stage").length;
   const allFolded = staged > 0 && shown.frames.length === 0;
   const plainViews = views.filter((v) => !v.canvas).length;
@@ -553,7 +559,7 @@ export function Canvas(props: {
             </ControlButton>
           )}
         </Controls>
-        {nodes.length > 8 && (
+        {nodes.length > 8 && hasRoomForMap && (
           <MiniMap
             {...stylex.props(styles.minimap)}
             pannable
@@ -565,7 +571,7 @@ export function Canvas(props: {
             nodeStrokeWidth={4}
           />
         )}
-        {nodes.length > 0 && (
+        {nodes.length > 0 && (prefs.contents || !(isSlim && activityOpen)) && (
           <Panel position="top-left">
             {prefs.contents ? (
               <ContentsPanel sections={sections} current={selected} views={false} floating onPick={goTo} onClose={() => setPrefs({ contents: false })} />
@@ -574,7 +580,7 @@ export function Canvas(props: {
             )}
           </Panel>
         )}
-        {nodes.length > 0 && <ActivityPanel nodes={nodes} isOpen={activityOpen} onOpenChange={(open) => setPrefs({ activity: open })} onFocus={focus} />}
+        {nodes.length > 0 && !(isSlim && prefs.contents) && <ActivityPanel nodes={nodes} isOpen={activityOpen} onOpenChange={(open) => setPrefs({ activity: open })} onFocus={focus} />}
         {/* No nodes, and the views it has hidden: a blank canvas would not say why. */}
         {hiddenViews > 0 && (
           <Panel position="top-center">
@@ -597,6 +603,8 @@ const styles = stylex.create({
   flow: {
     width: "100%",
     height: "100%",
+    // What floats on it is no taller than it is (`cqh`).
+    containerType: "size",
     "--xy-background-color": colorVars["--color-background-body"],
     "--xy-background-pattern-color": "var(--exuvia-canvas-dot)",
     "--xy-edge-stroke": colorVars["--color-border-emphasized"],

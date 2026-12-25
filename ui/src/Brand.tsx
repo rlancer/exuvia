@@ -35,7 +35,7 @@ const styles = stylex.create({
   where: { display: "inline-flex", alignItems: "center", gap: spacingVars["--spacing-2"], minWidth: 0 },
   // The name and its menu's chevron, close together, as one thing.
   named: { minWidth: 0 },
-  // The name is still in the tab's title where there is no room for it.
+  // exuvia's own name goes where there is little room; the project's is cut short, and is whole in its tooltip and the tab's title.
   wide: { display: { default: "inline-flex", "@media (max-width: 560px)": "none" } },
 });
 
@@ -64,8 +64,8 @@ export function Mark({ size = 20, flat = false, nips = false }: { size?: number;
 /**
  * The top bar's lockup: the mark, the name, and where you are. `home` makes
  * the name a link back to the hub's list of projects; `menu` sits right after
- * where you are (the project's menu, its chevron), and stays where there is no
- * room for the name.
+ * where you are (the project's menu, its chevron), and stays whole where the
+ * name is cut short.
  */
 export function Brand({ home, menu, children }: { home?: string; menu?: ReactNode; children?: ReactNode }) {
   const hostBrand = useMe()?.host?.brand;
@@ -93,8 +93,8 @@ export function Brand({ home, menu, children }: { home?: string; menu?: ReactNod
       {(children != null || menu != null) && (
         <HStack gap={0.5} vAlign="center" xstyle={styles.named}>
           {children != null && (
-            <span {...stylex.props(styles.where, styles.wide)}>
-              <Text color="disabled" aria-hidden>
+            <span {...stylex.props(styles.where)} title={typeof children === "string" ? children : undefined}>
+              <Text color="disabled" aria-hidden xstyle={styles.wide}>
                 /
               </Text>
               <Text weight="medium" maxLines={1}>

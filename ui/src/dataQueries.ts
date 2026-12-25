@@ -6,7 +6,6 @@
  */
 
 import type { GraphNode } from "./api";
-import { fmtNum } from "./util";
 
 /** Whether a node's output can be read as a table in SQL: a table, or several outputs of which one is. */
 export const isTableNode = (n: Pick<GraphNode, "output_kind" | "schema">) =>
@@ -93,7 +92,7 @@ export function withQuery(queries: SavedQuery[], id: string, change: Partial<Omi
 /** A least or greatest value as the footers hold it: text, a number or a time, cut short when long. */
 export function shownValue(v: unknown): string {
   if (v == null) return "–";
-  const s = typeof v === "number" ? fmtNum(v) : shownTime(String(v));
+  const s = typeof v === "number" ? v.toLocaleString(undefined, { useGrouping: false }) : shownTime(String(v));
   return s.length > 40 ? `${s.slice(0, 39)}…` : s;
 }
 

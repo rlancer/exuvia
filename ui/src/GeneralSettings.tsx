@@ -100,6 +100,7 @@ export function GeneralSettings(props: {
         <TextArea
           label="Description"
           isOptional
+          description="Without one, the hub's home page shows how the README starts."
           rows={3}
           placeholder="What the project is for, in a sentence or two"
           value={description}

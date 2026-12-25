@@ -269,7 +269,7 @@ export default async function film(s, { stage }) {
     await s.click(top("Timeline"), { dx: 0.3, on: "it stays off" });
     await posts().first().waitFor();
     if (await posts().filter({ hasText: "by hand" }).count()) throw new Error("the post of the run by hand shows on the timeline without being asked for");
-    await s.click(filters().getByText("Runs started by someone too", { exact: true }), { on: "tick this box" });
+    await s.click(filters().getByText("Include runs people started", { exact: true }), { on: "tick this box" });
     const mine = posts().filter({ hasText: "by hand" }).first();
     await mine.waitFor();
     await s.hover(mine.getByText(/by hand/).first(), 1.5, { dx: 0.4 });

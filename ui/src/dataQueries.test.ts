@@ -40,6 +40,7 @@ describe("dataQueries", () => {
 
   it("shows a column's least and greatest as a person reads them", () => {
     expect(shownValue(null)).toBe("–");
+    expect(shownValue(2026)).toBe("2026");
     expect(shownValue("2025-01-02T00:00:00")).toBe("2025-01-02");
     expect(shownValue("2025-01-02T13:45:10.000Z")).toBe("2025-01-02 13:45:10");
     expect(shownValue("2025-01-02T13:45:10+02:00")).toBe("2025-01-02T13:45:10+02:00");

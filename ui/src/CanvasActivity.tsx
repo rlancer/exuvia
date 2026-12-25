@@ -10,6 +10,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import type { GraphNode } from "./api";
 import { activity } from "./canvasGraph";
+import { cronWords } from "./cron";
 import { ago, until } from "./util";
 import { formatRunProgress } from "./runProgress";
 import { IconActivity, IconClose } from "./icons";
@@ -127,7 +128,7 @@ export function ActivityPanel(props: {
           {section("Failed", a.failed.map((n) => row(n, n.reason || n.parse_error || n.state)))}
           {section(
             "Next on the schedule",
-            a.next.map((n) => row(n, `${until(n.schedule?.next)} · ${n.schedule?.cron}`)),
+            a.next.map((n) => row(n, `${until(n.schedule?.next)} · ${cronWords(n.schedule?.cron ?? "") ?? n.schedule?.cron}`)),
           )}
           {section(
             "Finished in the last hour",
@@ -149,7 +150,7 @@ const styles = stylex.create({
     display: "flex",
     flexDirection: "column",
     width: "300px",
-    maxHeight: "min(520px, 60vh)",
+    maxHeight: "min(520px, 60vh, 100cqh - 30px)",
     backgroundColor: colorVars["--color-background-surface"],
     borderWidth: "1px",
     borderStyle: "solid",

@@ -53,24 +53,24 @@ export function useParamChange(
   );
 }
 
-/** The run parameters, one control each. A value other than the default is marked, and has a way back to it. */
-export function ParamBar(props: { specs: ProjectParam[]; overrides: Params; onChange: (p: Params) => Promise<ParamsState> }) {
+/** The run parameters, one control each: in a row that wraps, or (`isStacked`) one under the other with the controls lined up. A value other than the default is marked, and has a way back to it. */
+export function ParamBar(props: { specs: ProjectParam[]; overrides: Params; isStacked?: boolean; onChange: (p: Params) => Promise<ParamsState> }) {
   return (
-    <div {...stylex.props(styles.params)}>
+    <div {...stylex.props(styles.params, props.isStacked && styles.stacked)}>
       {props.specs.map((p) => (
-        <Param key={p.name} spec={p} custom={Object.prototype.hasOwnProperty.call(props.overrides, p.name)} onChange={props.onChange} />
+        <Param key={p.name} spec={p} isStacked={props.isStacked} custom={Object.prototype.hasOwnProperty.call(props.overrides, p.name)} onChange={props.onChange} />
       ))}
     </div>
   );
 }
 
-function Param(props: { spec: ProjectParam; custom: boolean; onChange: (p: Params) => Promise<ParamsState> }) {
+function Param(props: { spec: ProjectParam; isStacked?: boolean; custom: boolean; onChange: (p: Params) => Promise<ParamsState> }) {
   const { spec: p, custom } = props;
   const v = p.value;
   const set = (value: unknown) => props.onChange({ [p.name]: value }).catch(() => {});
   const field = { label: p.name, isLabelHidden: true, size: "sm", controlXstyle: custom && styles.custom } as const;
   return (
-    <span {...stylex.props(styles.param)}>
+    <span {...stylex.props(styles.param, props.isStacked && styles.line)}>
       <Tooltip content={p.description} isEnabled={!!p.description}>
         <Text type="code" color={custom ? "accent" : "secondary"}>
           {p.name}
@@ -119,6 +119,8 @@ const styles = stylex.create({
   params: { display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: spacingVars["--spacing-4"], rowGap: spacingVars["--spacing-2"] },
   // A parameter's name, its control and the way back to its default stay together when the row wraps.
   param: { display: "inline-flex", alignItems: "center", gap: spacingVars["--spacing-1-5"], flexShrink: 0, whiteSpace: "nowrap" },
+  stacked: { display: "grid", gridTemplateColumns: "auto auto minmax(0, 1fr)", justifyItems: "start" },
+  line: { display: "grid", gridColumn: "1 / -1", gridTemplateColumns: "subgrid", columnGap: spacingVars["--spacing-3"], justifyItems: "start" },
   // A parameter set to something other than its default.
   custom: { backgroundColor: colorVars["--color-accent-muted"], borderColor: colorVars["--color-accent"] },
   contents: { display: "contents" },

@@ -289,7 +289,7 @@ async function app() {
   }
   await page.goto(base);
   await page.getByRole("tab", { name: /^Timeline/ }).click();
-  const manualToggle = page.getByLabel("Runs started by someone too");
+  const manualToggle = page.getByLabel("Include runs people started");
   if ((await manualToggle.count()) && !(await manualToggle.isChecked())) await manualToggle.check();
   await page.getByText("annualized vol", { exact: false }).first().waitFor({ timeout: 30_000 });
   const pinnedFrame = page.locator("iframe").filter({ visible: true }).first();
@@ -730,7 +730,7 @@ async function showcase() {
     async "show-timeline"() {
       await open();
       await page.getByRole("tab", { name: /^Timeline/ }).click();
-      const manual = page.getByLabel("Runs started by someone too");
+      const manual = page.getByLabel("Include runs people started");
       if ((await manual.count()) && !(await manual.isChecked())) await manual.check();
       await page.getByText("biggest World Cup upset").first().waitFor();
       await rest(24_000);

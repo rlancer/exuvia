@@ -181,11 +181,11 @@ export function TimelinePage(props: {
       )}
       <div {...stylex.props(styles.byHand)}>
         <CheckboxInput
-          label="Runs started by someone too"
+          label="Include runs people started"
           value={byHand}
           onChange={setByHand}
           size="sm"
-          description={hidden ?? "Posts from scheduled, cascade, live and replay runs always show."}
+          description={hidden ?? "By hand, the agent or the API. Posts from schedules, cascades, live refreshes and replays always show."}
         />
       </div>
     </aside>

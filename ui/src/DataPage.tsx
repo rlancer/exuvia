@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -494,7 +495,13 @@ function TablePane(props: {
 }) {
   const { table, nodes } = props;
   const { node, part } = table;
-  const [columns, setColumns] = usePersisted<Kept>("exuvia-data-columns", "open", KEPT);
+  // The columns' panel, kept as it was left: open beside the rows where both fit, folded at first where it would take
+  // the rows' room (under them on a narrow window, or beside them on a small one). Each has its own choice.
+  const roomy = useMediaQuery("(min-width: 1400px)");
+  const stacked = useMediaQuery("(max-width: 1100px)");
+  const [wide, setWide] = usePersisted<Kept>("exuvia-data-columns", "open", KEPT);
+  const [small, setSmall] = usePersisted<Kept>("exuvia-data-columns-small", "closed", KEPT);
+  const [columns, setColumns] = roomy ? [wide, setWide] : [small, setSmall];
   // The node's JSON output open over the page, if one is.
   const [json, setJson] = useState<string | null>(null);
   const from = node.deps;
@@ -579,7 +586,7 @@ function TablePane(props: {
           </HStack>
         )}
       </div>
-      <div {...stylex.props(styles.body)}>
+      <div {...stylex.props(styles.body, !!node.chart && styles.bodyCharted)}>
         <div {...stylex.props(styles.rows)}>
           <DataTab node={node} dark={props.dark} canPrompt={props.canPrompt} output={output} />
         </div>
@@ -587,7 +594,11 @@ function TablePane(props: {
           <ColumnsPanel node={node} part={part} onClose={() => setColumns("closed")} />
         ) : (
           <div {...stylex.props(styles.rail)}>
-            <IconButton size="sm" variant="ghost" label="Show the columns" tooltip="Show the columns" icon={<span {...stylex.props(styles.turn)}><IconChevronLeft /></span>} onClick={() => setColumns("open")} />
+            {stacked ? (
+              <Button size="sm" variant="ghost" label="Columns" tooltip="Each column's type, range and missing values" icon={<span {...stylex.props(styles.turn)}><IconChevronLeft /></span>} onClick={() => setColumns("open")} />
+            ) : (
+              <IconButton size="sm" variant="ghost" label="Show the columns" tooltip="Show the columns" icon={<IconChevronLeft />} onClick={() => setColumns("open")} />
+            )}
           </div>
         )}
       </div>
@@ -690,7 +701,7 @@ const styles = stylex.create({
     flexDirection: "column",
     gap: spacingVars["--spacing-3"],
     minHeight: 0,
-    maxHeight: { default: "none", [NARROW]: "220px" },
+    maxHeight: { default: "none", [NARROW]: "min(220px, 22dvh)" },
     overflow: "auto",
     padding: spacingVars["--spacing-2"],
     backgroundColor: colorVars["--color-background-surface"],
@@ -714,7 +725,8 @@ const styles = stylex.create({
   },
   listNote: { paddingInline: spacingVars["--spacing-2"] },
   main: { display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 },
-  pane: { display: "flex", flexDirection: "column", flexGrow: 1, minWidth: 0, minHeight: 0 },
+  // On a narrow window it scrolls once its rows are down to their least height.
+  pane: { display: "flex", flexDirection: "column", flexGrow: 1, minWidth: 0, minHeight: 0, overflowY: { default: "visible", [NARROW]: "auto" } },
   head: {
     display: "flex",
     alignItems: "center",
@@ -737,8 +749,11 @@ const styles = stylex.create({
     gridTemplateRows: { default: "minmax(0, 1fr)", [NARROW]: "minmax(0, 1fr) auto" },
     flexGrow: 1,
     minWidth: 0,
-    minHeight: 0,
+    // Stacked, the rows keep a height to be read at, and the pane scrolls.
+    minHeight: { default: 0, [NARROW]: "420px" },
   },
+  // With a chart over them.
+  bodyCharted: { minHeight: { default: 0, [NARROW]: "680px" } },
   rows: { display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 },
   panel: {
     display: "flex",
@@ -798,7 +813,7 @@ const styles = stylex.create({
   query: {
     display: "flex",
     flexDirection: "column",
-    height: "180px",
+    height: { default: "180px", [NARROW]: "112px" },
     minHeight: "64px",
     maxHeight: "60vh",
     overflow: "hidden",

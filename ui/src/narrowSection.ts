@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useCallback, useContext, useRef, useState } from "react";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 
 /**
@@ -20,4 +20,24 @@ export function useNarrowSection(): boolean {
   const measured = useContext(NarrowSection);
   const phone = useMediaQuery("(max-width: 800px)");
   return measured ?? phone;
+}
+
+/** A ref for a section, and how wide (px) it is: `null` until measured. */
+export function useMeasuredWidth(): [(el: HTMLElement | null) => void, number | null] {
+  const [width, setWidth] = useState<number | null>(null);
+  const sized = useRef<ResizeObserver | null>(null);
+  const measure = useCallback((el: HTMLElement | null) => {
+    sized.current?.disconnect();
+    sized.current = null;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    sized.current = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    sized.current.observe(el);
+  }, []);
+  return [measure, width];
+}
+
+/** A ref for a section, and whether it is too narrow for its tables' wide layouts (`null` until measured). */
+export function useMeasuredNarrow(): [(el: HTMLElement | null) => void, boolean | null] {
+  const [measure, width] = useMeasuredWidth();
+  return [measure, width === null ? null : width < WIDE_SECTION];
 }

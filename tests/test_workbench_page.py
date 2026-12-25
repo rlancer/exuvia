@@ -154,6 +154,40 @@ def test_a_node_picked_in_the_menu_comes_into_view(page):
     wait_for(page, in_view % "n01")
 
 
+@pytest.mark.parametrize("width, height, shown", [(1600, 900, True), (760, 760, False)])
+def test_what_floats_on_a_small_canvas_is_in_nobodys_way(chrome, workbench, monkeypatch, width, height, shown):  # noqa: F811 - the fixture
+    """The map lies on the nodes of a small canvas and takes their clicks (#822): it shows where there is room."""
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    with Browser(chrome) as b:
+        p = render._Page(b, width, height, 1)
+        try:
+            p.cmd("Page.navigate", {"url": workbench})
+            wait_for(p, "document.querySelectorAll('.react-flow__node-card').length > 0")
+            wait_for(p, f"!!document.querySelector('.react-flow__minimap') === {json.dumps(shown)}")
+        finally:
+            p.close()
+
+
+def test_on_a_phone_contents_and_activity_take_turns(chrome, workbench, monkeypatch):  # noqa: F811 - the fixture
+    """Activity's button lay on Contents' way to close: the open one has a slim canvas to itself, and fits in it."""
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    with Browser(chrome) as b:
+        p = render._Page(b, 390, 844, 1)
+        try:
+            p.cmd("Page.navigate", {"url": workbench})
+            button = "[...document.querySelectorAll('.react-flow button')].find(b => b.textContent.trim() === '{}')".format
+            wait_for(p, f"!!{button('Contents')} && !!{button('Activity')}")
+            p.eval(f"{button('Contents')}.click()")
+            wait_for(p, f"!{button('Contents')} && !{button('Activity')}")
+            assert p.eval(
+                "(() => { const c = document.querySelector('.react-flow').getBoundingClientRect(),"
+                " p = document.querySelector('.react-flow__panel.top.left').getBoundingClientRect();"
+                " return p.bottom <= c.bottom; })()"
+            )
+        finally:
+            p.close()
+
+
 def test_the_gear_opens_the_settings_and_closing_them_goes_back(page):
     """Settings is a page of its own, opened from the app bar; Schedule leads back to it, and closing it to where you were."""
     labelled = "document.querySelector('button[aria-label=\"%s\"]')"

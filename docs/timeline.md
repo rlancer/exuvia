@@ -47,7 +47,7 @@ def vol_alerts(rolling_vol, sector_summary):  # every node vol_board reads: it r
   its view (the newest shown, the others on **Show**; **Current version**
   opens the view as it is now). The filters pick a node or a stage. Posts
   from runs someone asked for (by hand, the agent, `exuvia run`, the API)
-  are kept but hidden unless **Runs started by someone too** is ticked, so
+  are kept but hidden unless **Include runs people started** is ticked, so
   trying a node out doesn't post to everyone; those from a schedule, a
   cascade, a live refresh or a replay (a backfill) always show. A cascade
   set off by someone's run posts as that run does: hidden, under its
