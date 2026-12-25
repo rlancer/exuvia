@@ -20,6 +20,8 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
+import { Token } from "@astryxdesign/core/Token";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
@@ -42,10 +44,11 @@ import { useMe } from "./useMe";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark, useBrandName } from "./Brand";
 import { AppDialog } from "./ui/AppDialog";
-import { IconFolder, IconKey, IconMoon, IconPencil, IconPlus, IconShare, IconSpark, IconSun, IconTrash } from "./icons";
+import { IconFolder, IconKey, IconMoon, IconPencil, IconPlus, IconSearch, IconShare, IconSpark, IconSun, IconTrash } from "./icons";
 import { HubNav } from "./HubNav";
 import { adminProjects, workbenchUrl as workbench } from "./hubUrls";
-import { isProjectSort, recentWork, SORT_LABEL, sortProjects, type ProjectSort } from "./projectOrder";
+import { hasTags, tagCounts } from "./projectInfo";
+import { isProjectSort, matches, recentWork, SORT_LABEL, sortProjects, type ProjectSort } from "./projectOrder";
 import { RenameDialog } from "./RenameDialog";
 import { ago } from "./util";
 import { WindowedRows, type RowPlace } from "./ui/WindowedRows";
@@ -56,6 +59,11 @@ export const toProjectId = (s: string) =>
     .replace(/[^A-Za-z0-9_-]+/g, "-")
     .replace(/^[-_]+/, "")
     .slice(0, 64);
+
+/** A list longer than this has a field to find a project in; one with tags has it whatever its length. */
+const FIND_OVER = 5;
+/** How many tags the page offers to pick from, the most used first. The field finds the rest. */
+const TAGS_SHOWN = 12;
 
 /** The id a project name suggests: "Market research" → "market-research". */
 export const idFromName = (name: string) => toProjectId(name.trim().toLowerCase()).replace(/[-_]+$/, "");
@@ -110,6 +118,9 @@ export default function Hub() {
   const [renaming, setRenaming] = useState<HubProject | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<ProjectSort>(keptSort);
+  // What the lists are narrowed to: words, and tags a project must have all of.
+  const [typed, setTyped] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [connecting, setConnecting] = useState(false);
   const [dataKeys, setDataKeys] = useState(false);
   // The group open on its page: from a row, or `/?group=<id>` (the Environment dialog's link).
@@ -218,23 +229,30 @@ export default function Hub() {
   // People and roles exist where people sign in; a token hub shares by link only.
   const people = !!listing?.sharing?.people && !!uid;
   const mine = (p: HubProject) => !!uid && p.owner?.id === uid;
-  const projects = sortProjects(!people || filter === "all" ? named : named.filter((p) => (filter === "mine" ? mine(p) : !mine(p))), sort);
+  const finding = !!typed.trim() || tags.length > 0;
+  const found = (p: HubProject) => matches(p, typed.trim()) && hasTags(p, tags);
+  const projects = sortProjects(named.filter((p) => found(p) && (!people || filter === "all" || (filter === "mine") === mine(p))), sort);
+  const others = sortProjects(everyones.filter(found), sort);
+  // The tags to pick from; a picked one stays, however little used.
+  const allTags = tagCounts(all);
+  const offeredTags = allTags.filter((t, i) => i < TAGS_SHOWN || tags.includes(t.tag));
+  const canFind = all.length > FIND_OVER || allTags.length > 0 || finding;
   // What you created or changed lately, above the list: only when the list has more than that.
   const recent = recentWork(all);
-  const showRecent = recent.length > 0 && all.length > recent.length;
+  const showRecent = !finding && recent.length > 0 && all.length > recent.length;
   // What is open to everyone, in its own list: an admin's too, who finds every other project on the admin page.
-  const showEveryone = everyones.length > 0 && (
+  const showEveryone = others.length > 0 && (
     <VStack gap={3}>
       <div {...stylex.props(styles.title)}>
         <Heading level={2}>Everyone on this hub</Heading>
         <Text color="secondary" hasTabularNumbers>
-          {everyones.length}
+          {others.length}
         </Text>
       </div>
       <Text type="supporting" color="secondary">
         Projects their owners opened to everyone who signs in.
       </Text>
-      <ProjectRows projects={sortProjects(everyones, sort)} row={(p, place) => row(p, listWhen(p), place)} scroller={scroller} />
+      <ProjectRows projects={others} row={(p, place) => row(p, listWhen(p), place)} scroller={scroller} />
     </VStack>
   );
   const adminHint = isAdmin && people && (
@@ -298,6 +316,14 @@ export default function Hub() {
           <Text weight="semibold" maxLines={1}>
             {p.name || p.id}
           </Text>
+          {p.tags?.slice(0, compact ? 1 : 3).map((t) => <Token key={t} size="sm" label={t} />)}
+          {(p.tags?.length ?? 0) > (compact ? 1 : 3) && (
+            <Tooltip content={p.tags!.join(", ")}>
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                +{p.tags!.length - (compact ? 1 : 3)}
+              </Text>
+            </Tooltip>
+          )}
           {working[p.id] ? <AgentWorkingBadge working={working[p.id]} /> : null}
           {p.requests ? (
             <Tooltip content="People asking for access: open Share to answer">
@@ -307,7 +333,7 @@ export default function Hub() {
         </HStack>
       }
       description={
-        // What it is for, from its README, over the id, size and who has it.
+        // What it is for, from its settings or its README, over the id, size and who has it.
         <VStack gap={0}>
           {p.description ? (
             <Text type="supporting" maxLines={1}>
@@ -479,6 +505,27 @@ export default function Hub() {
                   <Button label="New group" icon={<IconPlus />} onClick={() => setNewGroup(true)} />
                   <Button variant="primary" label="New project" icon={<IconPlus />} onClick={() => setNewIn("")} />
                 </HStack>
+                {canFind && (
+                  <VStack gap={2}>
+                    <TextInput
+                      label="Find a project"
+                      isLabelHidden
+                      startIcon={<IconSearch />}
+                      placeholder="Find a project or a tag"
+                      autoComplete="off"
+                      hasClear
+                      value={typed}
+                      onChange={setTyped}
+                    />
+                    {offeredTags.length > 0 && (
+                      <ToggleButtonGroup type="multiple" label="Tags" size="sm" value={tags} onChange={setTags} xstyle={styles.tags}>
+                        {offeredTags.map((t) => (
+                          <ToggleButton key={t.tag} value={t.tag} label={t.tag} tooltip={`${t.count} project${t.count === 1 ? "" : "s"}`} />
+                        ))}
+                      </ToggleButtonGroup>
+                    )}
+                  </VStack>
+                )}
                 {showRecent && (
                   <VStack gap={2}>
                     <Heading level={2}>Recently worked on</Heading>
@@ -517,7 +564,7 @@ export default function Hub() {
                   </HStack>
                 </VStack>
                 {projects.length === 0 ? (
-                  <Text color="secondary">{named.length ? "No projects here." : "Nothing of yours yet: what you create or someone shares with you is listed here."}</Text>
+                  <Text color="secondary">{finding ? (others.length ? "None of yours matches." : "No project matches.") : named.length ? "No projects here." : "Nothing of yours yet: what you create or someone shares with you is listed here."}</Text>
                 ) : (
                   <ProjectRows projects={projects} row={(p, place) => row(p, listWhen(p), place)} scroller={scroller} />
                 )}
@@ -1072,6 +1119,7 @@ const styles = stylex.create({
     borderColor: colorVars["--color-border"],
     borderRadius: radiusVars["--radius-container"],
   },
+  tags: { flexWrap: "wrap" },
   slot: { width: sizeVars["--size-element-sm"], flexShrink: 0 },
   mono: { fontFamily: typographyVars["--font-family-code"] },
 });

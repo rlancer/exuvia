@@ -57,8 +57,14 @@ describe("recently worked on", () => {
   });
 });
 
-describe("finding a project on the admin page", () => {
+describe("finding a project", () => {
   const salary = p("salary_model", { name: "Salary model", group: { id: "g1", name: "People ops" }, owner: { id: "u1", name: "grace", email: "grace@example.com" } as HubProject["owner"] });
+
+  it("matches what it is about and its tags", () => {
+    const risk = p("risk", { description: "Limits for the desk", tags: ["daily", "compliance"] });
+    expect(matches(risk, "desk daily")).toBe(true);
+    expect(matches(risk, "weekly")).toBe(false);
+  });
 
   it("matches every word typed, in its name, id, group or owner", () => {
     expect(matches(salary, "")).toBe(true);

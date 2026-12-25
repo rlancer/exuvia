@@ -35,6 +35,7 @@ import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
 import { HostActions, HostHome } from "./HostLinks";
 import { HelpMenu } from "./Help";
+import { tagCounts } from "./projectInfo";
 import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
 import { adminProjects } from "./hubUrls";
@@ -760,6 +761,7 @@ export function Workbench() {
     hubAsked.current = true;
     loadHubListing();
   }, [menuOpen, loadHubListing]);
+  const knownTags = useMemo(() => tagCounts(hubListing?.projects ?? []).map((t) => t.tag), [hubListing]);
   // This project as the hub lists it: its group, and whether this person owns it.
   // An admin here with their admin access owns it, whatever their own listing says (which may not have it).
   const asAdmin = acc?.admin === "on";
@@ -1101,6 +1103,13 @@ export function Workbench() {
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
                   <ProjectSettings
                     canEdit={canEdit}
+                    project={project}
+                    knownTags={knownTags}
+                    onDescribe={async (change) => {
+                      await api.describe(change);
+                      await refresh();
+                      if (HUB_PROJECT) loadHubListing();
+                    }}
                     pkgs={pkgs}
                     onPkgs={setPkgs}
                     env={env}

@@ -359,11 +359,24 @@ def test_rename_project(tmp_path):
     assert ok and json.loads(text)["name"] == "wf" and "name" not in agent.ws.project.config
 
 
+def test_describe_project(tmp_path):
+    agent = Agent(Workspace(tmp_path / "wf"))
+    ok, text, _ = call(agent, "describe_project", {"description": " Limits\n for the desk. ", "tags": ["#Risk", "daily", "risk"]})
+    assert ok and json.loads(text) == {"description": "Limits for the desk.", "tags": ["risk", "daily"]}
+    assert "## What this project is about\nLimits for the desk.\nTags: risk, daily" in agent.instructions()
+    ok, text, _ = call(agent, "describe_project", {"tags": []})  # only what is given changes
+    assert ok and json.loads(text) == {"description": "Limits for the desk.", "tags": []}
+    ok, text, _ = call(agent, "describe_project", {"tags": ["x" * 31]})
+    assert not ok and "at most 30" in text
+    ok, text, _ = call(agent, "describe_project", {})
+    assert not ok and "`description`, `tags`" in text
+
+
 def test_viewers_get_the_new_read_tools():
     from exuvia.agent import READ_TOOLS
 
     assert {"list_runs", "read_run", "list_packages", "docs", "version"} <= READ_TOOLS
-    assert "delete_param" not in READ_TOOLS and "rename_project" not in READ_TOOLS
+    assert "delete_param" not in READ_TOOLS and "rename_project" not in READ_TOOLS and "describe_project" not in READ_TOOLS
 
 
 def test_every_tool_is_one_entry_with_a_handler_and_a_read_only_flag():

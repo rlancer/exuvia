@@ -2,8 +2,8 @@
 
 `exuvia hub <dir>` serves every project under one directory, each with the
 full API under its own prefix and the web UI at `/p/<project>/`. `/` is the
-hub's home page: it lists the projects (each with the first paragraph of
-its README.md under its name, when it has one), creates one (from a template, when
+hub's home page: it lists the projects (each with
+[what it is about](#describing-and-tagging-a-project) under its name), creates one (from a template, when
 the hub has any) and opens its workbench, renames one and deletes one. Every page of
 the hub, the workbench included, has the hub's left nav: **Home**, then
 **Projects** as a tree, each [group](#groups-shared-access-and-secrets) you
@@ -279,8 +279,9 @@ A project has an id and a name. The id is fixed when the project is made:
 it is the project's folder, its address (`/p/<id>/`), and what its sharing,
 group, outputs, run history, links in mail and agents' settings point to.
 The name is what the lists, the app bar and the browser's tab show, and it
-can change: **Rename** (the pencil on its row on the home page, beside its
-name in the workbench, or Ctrl+K) asks for a new one. Anyone who can edit
+can change: **Rename** (the pencil on its row on the home page, in the menu
+beside its name in the workbench, or Ctrl+K) asks for a new one, and it is
+in **General** on the project's Settings page. Anyone who can edit
 the project can rename it. A name is one line of at most 100 characters;
 left empty, the project shows its id. The name is kept in `exuvia.json`, so
 a rename is a save in its code history like any other, and the
@@ -289,6 +290,33 @@ agent can do it too (`rename_project`). Over HTTP it is
 
 To give a project another id, [make a copy](#copying-a-project) under the
 new id and delete the original: the copy takes the code, not its runs.
+
+## Describing and tagging a project
+
+**General**, first on a project's Settings page (the gear in the app bar),
+holds its name, a description and its tags, so that people can find it.
+Anyone who can edit the project can change them.
+
+- **The description** is a sentence or two, at most 500 characters. The
+  home page shows it under the project's name. Left empty, the first
+  paragraph of the project's `README.md` stands there instead.
+- **Tags** are up to 12 short labels of at most 30 characters each, kept in
+  lower case (`risk`, `daily`, `put selling`). While you type one, the tags of
+  the other projects you can open are offered.
+- **Finding a project.** The home page has a field that searches names, ids,
+  descriptions, tags, groups and owners, and under it the tags in use: pick
+  one or more to see the projects that have all of them. Ctrl+K and the admin
+  page's project list search them too.
+
+Both are kept in `exuvia.json` (`description`, `tags`), so a change is a save
+in the code history, and a copy of the project has them too. The agent sees
+them and, when asked, sets them (`describe_project`); an agent connected to
+the hub reads them in its list of projects. Over HTTP it is `PATCH
+/api/project` with `description` and `tags` (the whole list).
+
+As with every change to `exuvia.json`, a rename included, a schedule that
+[runs as the person who authorized it](deploying.md#connecting-external-services-delegated-schedules-and-run-identity) asks to be authorized
+again after one.
 
 ## Copying a project
 

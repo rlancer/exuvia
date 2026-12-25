@@ -27,8 +27,8 @@ instead of a file on someone's laptop that drifts from the graph.
   after the views), with the same **+**. A viewer of a shared project
   reads them and can't edit.
 - **The README comes first in the Notebook layout**, above the first stage,
-  and the hub's home page shows its first paragraph under the project's
-  name.
+  and the hub's home page shows its first paragraph under the name of a
+  project without a [description](hub.md#describing-and-tagging-a-project).
 - **Links to the graph:** `[[node:risk_model]]`, `[[view:status_board]]` and
   `[[doc:plan]]` in a document open that node (selected, in the inspector),
   view or document; `[[node:risk_model|the risk model]]` shows other words.

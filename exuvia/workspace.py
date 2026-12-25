@@ -83,7 +83,7 @@ from .locks import Lock
 from .partitioned import PartitionError, sort_values
 from .pushing import SchemaViolation, UnreadablePush, save_pushed, validate_push_schema
 from .project import (
-    Graph, Node, Project, _hash, _validate_cron, check_stage, clean_name, coerce_action_args,
+    Graph, Node, Project, _hash, _validate_cron, check_stage, clean_description, clean_name, clean_tags, coerce_action_args,
     doc_links, doc_name, doc_path, doc_title, same_code,
 )
 from .sharing import at_least
@@ -855,11 +855,19 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             }
             self.bus.publish({"type": "env"})
 
-    def set_settings(self, *, name: str | None = None, timezone: str | None = None) -> None:
-        """Rename the project (``name``; empty goes back to its id) or set its
+    def set_settings(
+        self, *, name: str | None = None, timezone: str | None = None,
+        description: str | None = None, tags: list[str] | None = None,
+    ) -> None:
+        """Rename the project (``name``; empty goes back to its id), say what it
+        is about (``description``, ``tags``; empty takes them out) or set its
         timezone (empty: the host's). The id, its folder and URL, stays."""
         if name is not None:
             name = clean_name(name)
+        if description is not None:
+            description = clean_description(description)
+        if tags is not None:
+            tags = clean_tags(tags)
         if timezone:
             from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -873,6 +881,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 cfg["name"] = name
             elif name is not None:
                 cfg.pop("name", None)
+            for key, value in (("description", description), ("tags", tags)):
+                if value:
+                    cfg[key] = value
+                elif value is not None:
+                    cfg.pop(key, None)
             if timezone is not None:
                 if timezone:
                     cfg["timezone"] = timezone
@@ -1040,6 +1053,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             # The id (its folder; on a hub, its URL) is what stays when the project is renamed.
             "id": self.project.root.name,
             "name": self.project.name,
+            "description": self.project.description,
+            "tags": self.project.tags,
             "root": str(self.project.root),
             "timezone": self.project.config.get("timezone"),
             "params": [{"name": n, **spec, "value": resolved.get(n)} for n, spec in self.project.params.items()],

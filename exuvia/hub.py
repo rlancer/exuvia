@@ -207,7 +207,9 @@ class Hub:
                 "name": project.name,
                 "nodes": len(project.node_files()),
                 "loaded": ctx is not None,
-                "description": project.readme_summary(),
+                # What its settings say it is about, else how its README begins.
+                "description": project.description or project.readme_summary(),
+                "tags": project.tags,
                 # An outside agent working in it now (agentwork.py): only a loaded project can have one.
                 "working": ctx.ws.agent_work.busy() if ctx else None,
             })
@@ -959,10 +961,10 @@ class Hub:
         files, views, ``exuvia.json`` and notes are replaced by the template's,
         and node files and views the template does not have are removed (a
         view is replaced as a whole folder, so no stale file of an old version
-        lingers). The project keeps its name, run history and stored outputs,
-        and every removed file stays restorable from its code revisions. For
-        projects whose code is maintained somewhere else (a host that ships it
-        as a template)."""
+        lingers). The project keeps its name, its description and tags (when it
+        has any), run history and stored outputs, and every removed file stays
+        restorable from its code revisions. For projects whose code is
+        maintained somewhere else (a host that ships it as a template)."""
         if template not in self.templates():
             raise ValueError(f"unknown template {template!r}")
         if not self.exists(project_id):
@@ -972,7 +974,8 @@ class Hub:
         target = self.root / project_id
         async with self._lock, self._project_lock(project_id):
             await self._unload(project_id)
-            name = Project(target).name
+            before = Project(target)
+            own = {"name": before.name, "description": before.description, "tags": before.tags}
             source_nodes = source / "nodes"
             keep = {p.name for p in source_nodes.iterdir() if p.is_file()} if source_nodes.is_dir() else set()
             for path in (target / "nodes").iterdir():
@@ -983,7 +986,7 @@ class Hub:
             shutil.copytree(
                 source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", ".exuvia")
             )
-            Project(target).update_config(lambda cfg: cfg.__setitem__("name", name))
+            Project(target).update_config(lambda cfg: cfg.update({k: v for k, v in own.items() if v}))
             self._load_origin[project_id] = "template"
             self._structural += 1
 

@@ -38,6 +38,12 @@ PARAM_TYPES = ("date", "string", "number", "boolean")
 # show. Its id (the folder, the URL) never changes; the name can.
 NAME_MAX = 100
 _NAME_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")  # controls, line breaks, bidi overrides
+# What a project is about, for the people who look for one on the hub's home
+# page: a sentence or two (exuvia.json `description`) and its tags (`tags`),
+# kept in lower case so that "Risk" and "risk" are one.
+DESCRIPTION_MAX = 500
+TAG_MAX = 30
+TAGS_MAX = 12
 HELPER_DIR = "lib"
 HELPER_MAX_BYTES = 512 * 1024
 _MODULE_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -407,6 +413,38 @@ def clean_name(name: str) -> str:
     return name
 
 
+def clean_description(text: str) -> str:
+    """A project's description as it is stored: one paragraph, its line breaks
+    and runs of spaces made single spaces. ValueError for one longer than
+    DESCRIPTION_MAX or with a control character in it."""
+    text = " ".join(text.split())
+    if _NAME_BAD.search(text):
+        raise ValueError("a project description is plain text, without control characters")
+    if len(text) > DESCRIPTION_MAX:
+        raise ValueError(f"a project description is at most {DESCRIPTION_MAX} characters (this one is {len(text)})")
+    return text
+
+
+def clean_tags(tags: list[str]) -> list[str]:
+    """A project's tags as they are stored: lower case, without a leading
+    ``#``, each once, in the order given. ValueError for one longer than
+    TAG_MAX or with a comma or control character in it, and for more than
+    TAGS_MAX of them."""
+    out: list[str] = []
+    for raw in tags:
+        tag = " ".join(raw.split()).lstrip("#").strip().lower()
+        if not tag or tag in out:
+            continue
+        if "," in tag or _NAME_BAD.search(tag):
+            raise ValueError("a tag has no commas or control characters")
+        if len(tag) > TAG_MAX:
+            raise ValueError(f"a tag is at most {TAG_MAX} characters ({tag!r} is {len(tag)})")
+        out.append(tag)
+    if len(out) > TAGS_MAX:
+        raise ValueError(f"a project has at most {TAGS_MAX} tags (these are {len(out)})")
+    return out
+
+
 def is_link(path: str | Path) -> bool:
     """Whether ``path`` is a symlink or, on Windows, a junction: a link to a
     folder that anyone may make, and that ``Path.is_symlink`` and the standard
@@ -444,6 +482,28 @@ class Project:
     @property
     def name(self) -> str:
         return self.config.get("name") or self.root.name
+
+    @property
+    def description(self) -> str:
+        """What the project is about, as set in ``exuvia.json``; empty when it
+        is not set, or a hand edit left something that can't be shown."""
+        try:
+            return clean_description(self.config.get("description") or "")
+        except (ValueError, AttributeError):
+            return ""
+
+    @property
+    def tags(self) -> list[str]:
+        """The project's tags (``exuvia.json`` ``tags``), without what a hand
+        edit left there that is not one."""
+        raw = self.config.get("tags")
+        out: list[str] = []
+        for t in raw if isinstance(raw, list) else []:
+            try:
+                out = clean_tags([*out, t])
+            except (ValueError, AttributeError):
+                continue
+        return out
 
     def _load_config(self) -> dict[str, Any]:
         cfg = self.root / "exuvia.json"
