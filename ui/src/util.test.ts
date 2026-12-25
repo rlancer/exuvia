@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtBytes, summary } from "./util";
+import { fmtBytes, fmtCell, summary } from "./util";
 
 describe("summary", () => {
   it("is the first paragraph, on one line", () => {
@@ -50,5 +50,13 @@ describe("fmtBytes", () => {
     expect(fmtBytes(1536)).toBe("1.5 KB");
     expect(fmtBytes(42 * 1024 * 1024)).toBe("42 MB");
     expect(fmtBytes(null)).toBe("");
+  });
+});
+
+describe("fmtCell", () => {
+  it("shows a number without thousands separators: a year is not a count", () => {
+    expect(fmtCell(2024)).toBe("2024");
+    expect(fmtCell(-1080414)).toBe("-1080414");
+    expect(fmtCell(12345.5).replace(",", ".")).toBe("12345.5");
   });
 });

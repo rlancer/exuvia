@@ -22,6 +22,7 @@ import { api, ApiError, type GraphNode, type Post, type RunProgressSnapshot, typ
 import { keepNodeDraft, nodeDraft, nodeSaved } from "./nodeDrafts";
 import { isSaveConflict, names, savedBy, type PresenceSession, type SaveConflict } from "./presence";
 import { useMe } from "./useMe";
+import { cronWords } from "./cron";
 import { ago, dur, fmtNum, until } from "./util";
 import { formatRunProgress, resolveRunProgress } from "./runProgress";
 import { IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
@@ -349,9 +350,17 @@ export function Inspector(props: {
           {node.schedule && (
             <HStack gap={1} vAlign="center">
               <IconClock size={12} />
-              <Text type="code" size="sm" color="secondary">
-                {node.schedule.cron}
-              </Text>
+              {cronWords(node.schedule.cron) ? (
+                <Tooltip content={`cron ${node.schedule.cron}`}>
+                  <Text type="supporting" color="secondary">
+                    {cronWords(node.schedule.cron)}
+                  </Text>
+                </Tooltip>
+              ) : (
+                <Text type="code" size="sm" color="secondary">
+                  {node.schedule.cron}
+                </Text>
+              )}
               <Text type="supporting" color="secondary">
                 {node.schedule.paused ? "(paused)" : node.schedule.next ? `(next ${until(node.schedule.next)})` : ""}
               </Text>

@@ -17,6 +17,8 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { api, type LiveRow, type ScheduleAuthorization, type ScheduleRow, type ScheduleState } from "./api";
 import { useAccess } from "./Access";
 import { IconClock, IconChevronLeft } from "./icons";
+import { cronWords } from "./cron";
+import { useMeasuredWidth } from "./narrowSection";
 import { failed } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
@@ -107,6 +109,8 @@ export function Schedule(props: {
     };
   }, [props.tick]);
 
+  const [measure, width] = useMeasuredWidth();
+  const narrow = width !== null && width < 660;
   const tz = sched?.timezone ?? null;
   const clock = tz ? `${tz} time` : "this server's local time";
   const next = useMemo(() => upcoming(sched?.nodes ?? []), [sched]);
@@ -120,41 +124,48 @@ export function Schedule(props: {
   );
   const stateOf = (state: string | null) => <StateDot state={state} />;
 
-  const columns: TableColumn<ScheduleRow>[] = [
+  /** A node's cron: in words where it has some, and as it is written. */
+  const when = (r: ScheduleRow) => (
+    <VStack gap={0.5}>
+      {cronWords(r.cron) && <Text type={narrow ? "supporting" : "body"} color={narrow ? "secondary" : "primary"}>{cronWords(r.cron)}</Text>}
+      <Text type="code" size="sm" color={cronWords(r.cron) ? "secondary" : undefined}>
+        {r.cron}
+      </Text>
+      {r.source === "config" && (
+        <Tooltip content="Set from the workbench or the API, in exuvia.json; it wins over the node's code">
+          <Text type="supporting" color="secondary">
+            from exuvia.json
+          </Text>
+        </Tooltip>
+      )}
+    </VStack>
+  );
+
+  const allColumns: TableColumn<ScheduleRow>[] = [
     {
       key: "name",
       header: "Node",
-      width: proportional(1.4, { minWidth: 140 }),
+      width: proportional(1.4, { minWidth: narrow ? 110 : 140 }),
       renderCell: (r) => (
-        <HStack gap={1.5} vAlign="center">
-          {stateOf(r.state)}
-          {open(r.name)}
-        </HStack>
+        <VStack gap={0.5}>
+          <HStack gap={1.5} vAlign="center">
+            {stateOf(r.state)}
+            {open(r.name)}
+          </HStack>
+          {narrow && when(r)}
+        </VStack>
       ),
     },
     {
       key: "cron",
       header: "Schedule",
       width: proportional(1.2, { minWidth: 130 }),
-      renderCell: (r) => (
-        <VStack gap={0.5}>
-          <Text type="code" size="sm">
-            {r.cron}
-          </Text>
-          {r.source === "config" && (
-            <Tooltip content="Set from the workbench or the API, in exuvia.json; it wins over the node's code">
-              <Text type="supporting" color="secondary">
-                from exuvia.json
-              </Text>
-            </Tooltip>
-          )}
-        </VStack>
-      ),
+      renderCell: when,
     },
     {
       key: "next",
       header: "Next run",
-      width: proportional(1.3, { minWidth: 140 }),
+      width: proportional(1.3, { minWidth: narrow ? 90 : 140 }),
       renderCell: (r) =>
         r.parse_error ? (
           <Text type="supporting" color="secondary">
@@ -248,7 +259,7 @@ export function Schedule(props: {
           {
             key: "paused",
             header: "",
-            width: pixel(96),
+            width: pixel(narrow ? 80 : 96),
             align: "end",
             renderCell: (r: ScheduleRow) => (
               <Button
@@ -264,16 +275,28 @@ export function Schedule(props: {
       : []),
   ];
 
-  const liveColumns: TableColumn<LiveRow>[] = [
+  // What a run sets off is on the graph too: it goes first where there is little room. Then the cron goes under the
+  // node's name, and the last run is left to the node's dot and its Runs tab.
+  const folded = narrow ? ["cron", "last", "cascades"] : width !== null && width < 840 ? ["cascades"] : [];
+  const columns = allColumns.filter((c) => !folded.includes(c.key));
+
+  const allLiveColumns: TableColumn<LiveRow>[] = [
     {
       key: "name",
       header: "Node",
-      width: proportional(1.4, { minWidth: 140 }),
+      width: proportional(1.4, { minWidth: narrow ? 110 : 140 }),
       renderCell: (r) => (
-        <HStack gap={1.5} vAlign="center">
-          {stateOf(r.state)}
-          {open(r.name)}
-        </HStack>
+        <VStack gap={0.5}>
+          <HStack gap={1.5} vAlign="center">
+            {stateOf(r.state)}
+            {open(r.name)}
+          </HStack>
+          {narrow && (
+            <Text type="supporting" color="secondary" maxLines={2}>
+              {r.views.length ? `for ${r.views.join(", ")}` : "no view reads it yet"}
+            </Text>
+          )}
+        </VStack>
       ),
     },
     {
@@ -304,6 +327,8 @@ export function Schedule(props: {
     },
   ];
 
+  const liveColumns = narrow ? allLiveColumns.filter((c) => !["views", "last"].includes(c.key)) : allLiveColumns;
+
   const nothing = sched && sched.nodes.length === 0 && sched.live.length === 0;
 
   return (
@@ -319,7 +344,7 @@ export function Schedule(props: {
         </Text>
         <span {...stylex.props(styles.grow)} />
       </div>
-      <div {...stylex.props(styles.body)}>
+      <div ref={measure} {...stylex.props(styles.body)}>
         {err && <Banner status="error" title={`Couldn't read the schedule: ${err}`} />}
         {sched?.scheduler === "external" && (
           <Banner

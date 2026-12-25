@@ -51,8 +51,8 @@ describe("rowsSource", () => {
     expect(src.total).toBe(2);
     expect(src.row(1)).toEqual(["a-much-longer-name", 1234567]);
     expect(src.row(2)).toBeUndefined();
-    // The header's own text counts, and a number as the grid writes it ("1,234,567").
-    expect(src.chars).toEqual([18, 9]);
+    // The header's own text counts, and a number as the grid writes it (1234567).
+    expect(src.chars).toEqual([18, 7]);
   });
 });
 

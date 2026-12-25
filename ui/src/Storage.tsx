@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { useMeasuredNarrow } from "./narrowSection";
 import { colorVars, radiusVars, spacingVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -106,10 +107,8 @@ function nodeStatusBadge(n: StorageNode, s3On: boolean) {
       </Text>
     );
   }
-  if (!s3On) {
-    if (n.unaccounted_files > 0) return <Badge variant="error" label="Missing" />;
-    return <Badge variant="warning" label="Local-only" />;
-  }
+  // With no S3 every output is on this disk alone, which the page says once: only a missing one is news.
+  if (!s3On) return n.unaccounted_files > 0 ? <Badge variant="error" label="Missing" /> : null;
   if (n.failed_files > 0) return <Badge variant="error" label={`Failed (${fmtNum(n.failed_files)})`} />;
   if (n.unaccounted_files > 0) return <Badge variant="error" label={`Unaccounted (${fmtNum(n.unaccounted_files)})`} />;
   if (n.pending_files > 0) return <Badge variant="warning" label={`Pending (${fmtNum(n.pending_files)})`} />;
@@ -240,6 +239,8 @@ export function Storage(props: {
       </Tooltip>
     );
 
+  const [measure, measured] = useMeasuredNarrow();
+  const narrow = measured ?? false;
   const s3On = Boolean(data?.remote.configured);
   const durable = data?.remote.durable;
   const uploads = data?.uploads;
@@ -252,6 +253,17 @@ export function Storage(props: {
   const otherTotal = data ? Math.max(data.other_local.reduce((a, b) => a + b.bytes, 0), 1) : 1;
   const total = data ? Math.max(data.total_bytes, 1) : 1;
 
+  // In a narrow section a table keeps the columns that say how much, and folds the counts into its first one.
+  const folded = (cols: TableColumn<StorageNode>[], keep: string[]) => (narrow ? cols.filter((c) => keep.includes(c.key)) : cols);
+  const about = (n: StorageNode, ...more: string[]) => {
+    const facts = [n.partitioned ? "partitioned" : "", ...(narrow ? [`${fmtNum(n.runs)} run${n.runs === 1 ? "" : "s"}`, ...more] : [])].filter(Boolean);
+    return facts.length ? (
+      <Text type="supporting" color="secondary" hasTabularNumbers>
+        {facts.join(" · ")}
+      </Text>
+    ) : null;
+  };
+
   const makePlaceColumns = (maxBytes: number): TableColumn<Place>[] => [
     {
       key: "label",
@@ -263,7 +275,7 @@ export function Storage(props: {
             <Text>{p.label}</Text>
             {p.rebuildable && <Badge variant="neutral" label="Rebuildable" />}
           </HStack>
-          <Text type="supporting" color="secondary" maxLines={1}>
+          <Text type="supporting" color="secondary" maxLines={narrow ? 3 : 1}>
             {p.hint}
           </Text>
         </VStack>
@@ -276,32 +288,36 @@ export function Storage(props: {
       align: "end",
       renderCell: (p) => <Text hasTabularNumbers>{fmtBytes(p.bytes)}</Text>,
     },
-    {
-      key: "files",
-      header: "Files",
-      width: pixel(96),
-      align: "end",
-      renderCell: (p) => (
-        <Text type="supporting" color="secondary" hasTabularNumbers>
-          {fmtNum(p.files)}
-        </Text>
-      ),
-    },
-    {
-      key: "share",
-      header: "Share",
-      width: proportional(1, { minWidth: 120 }),
-      renderCell: (p) => (
-        <ProgressBar label={`${p.label}: share`} isLabelHidden value={p.bytes} max={maxBytes} variant="neutral" />
-      ),
-    },
+    ...(narrow
+      ? []
+      : ([
+          {
+            key: "files",
+            header: "Files",
+            width: pixel(96),
+            align: "end",
+            renderCell: (p) => (
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                {fmtNum(p.files)}
+              </Text>
+            ),
+          },
+          {
+            key: "share",
+            header: "Share",
+            width: proportional(1, { minWidth: 120 }),
+            renderCell: (p) => (
+              <ProgressBar label={`${p.label}: share`} isLabelHidden value={p.bytes} max={maxBytes} variant="neutral" />
+            ),
+          },
+        ] satisfies TableColumn<Place>[])),
   ];
 
   const s3NodeColumns: TableColumn<StorageNode>[] = [
     {
       key: "name",
       header: "Node",
-      width: proportional(1.6, { minWidth: 170 }),
+      width: proportional(1.6, { minWidth: narrow ? 110 : 170 }),
       renderCell: (n) => {
         const isExpanded = expandedNode === n.name;
         return (
@@ -318,11 +334,7 @@ export function Storage(props: {
             )}
             <VStack gap={0.5} xstyle={styles.grow}>
               {open(n)}
-              {n.partitioned && (
-                <Text type="supporting" color="secondary">
-                  partitioned
-                </Text>
-              )}
+              {about(n)}
             </VStack>
             {n.prefix_uri && (
               <CopyUriButton text={n.prefix_uri} label={`Copy S3 prefix for ${n.name}`} tooltip={`Copy ${n.prefix_uri}`} />
@@ -334,7 +346,7 @@ export function Storage(props: {
     {
       key: "durable",
       header: "Durable (S3)",
-      width: proportional(1.1, { minWidth: 120 }),
+      width: proportional(1.1, { minWidth: narrow ? 72 : 120 }),
       align: "end",
       renderCell: (n) =>
         n.durable_files ? (
@@ -439,22 +451,18 @@ export function Storage(props: {
     {
       key: "name",
       header: "Node",
-      width: proportional(1.4, { minWidth: 140 }),
+      width: proportional(1.4, { minWidth: narrow ? 120 : 140 }),
       renderCell: (n) => (
         <VStack gap={0.5}>
           {open(n)}
-          {n.partitioned && (
-            <Text type="supporting" color="secondary">
-              partitioned
-            </Text>
-          )}
+          {about(n, ratio(n.uncompressed_bytes, n.compressed_bytes))}
         </VStack>
       ),
     },
     {
       key: "bytes",
-      header: "On disk (primary)",
-      width: proportional(1, { minWidth: 120 }),
+      header: "On disk",
+      width: proportional(1, { minWidth: narrow ? 86 : 120 }),
       align: "end",
       renderCell: (n) =>
         n.files ? (
@@ -473,7 +481,7 @@ export function Storage(props: {
     {
       key: "current",
       header: "Current output",
-      width: proportional(1, { minWidth: 120 }),
+      width: proportional(1, { minWidth: narrow ? 86 : 120 }),
       align: "end",
       renderCell: (n) =>
         n.current_files ? (
@@ -528,13 +536,9 @@ export function Storage(props: {
           </Text>
         ),
     },
-    {
-      key: "status",
-      header: "Copy",
-      width: pixel(108),
-      align: "end",
-      renderCell: (n) => nodeStatusBadge(n, false),
-    },
+    ...(data?.nodes.some((n) => n.unaccounted_files > 0)
+      ? ([{ key: "status", header: "Status", width: pixel(96), align: "end", renderCell: (n) => nodeStatusBadge(n, false) }] satisfies TableColumn<StorageNode>[])
+      : []),
     {
       key: "runs",
       header: "Runs",
@@ -797,7 +801,7 @@ export function Storage(props: {
         )}
         <Button size="sm" variant="ghost" label="Refresh" tooltip="Measure again" isLoading={busy} onClick={() => void load()} />
       </div>
-      <div {...stylex.props(styles.body)}>
+      <div ref={measure} {...stylex.props(styles.body)}>
         {err && <Banner status="error" title={`Couldn't measure the project: ${err}`} />}
         {verifyErr && <Banner status="error" title={`S3 verification request failed: ${verifyErr}`} />}
 
@@ -865,11 +869,11 @@ export function Storage(props: {
             {s3On ? (
               <>
                 <VStack gap={2}>
-                  <HStack gap={2} vAlign="center">
+                  <HStack gap={2} vAlign="center" wrap="wrap">
                     <Heading level={5} accessibilityLevel={3}>
                       S3 storage
                     </Heading>
-                    {data.remote.direct_read && <Badge variant="info" label="Direct S3 reads" />}
+                    {data.remote.direct_read && <Badge variant="info" label="Direct S3 reads" xstyle={styles.whole} />}
                     <Text type="supporting" color="secondary">
                       Durable outputs recorded as uploaded. Evicting the local cache leaves these totals unchanged.
                     </Text>
@@ -906,7 +910,7 @@ export function Storage(props: {
                 </VStack>
 
                 <VStack gap={2}>
-                  <HStack gap={2} vAlign="center">
+                  <HStack gap={2} vAlign="center" wrap="wrap">
                     <Heading level={5} accessibilityLevel={3}>
                       Upload status
                     </Heading>
@@ -951,7 +955,7 @@ export function Storage(props: {
                 </VStack>
 
                 <VStack gap={2}>
-                  <HStack gap={2} vAlign="center">
+                  <HStack gap={2} vAlign="center" wrap="wrap">
                     <Heading level={5} accessibilityLevel={3}>
                       Local output cache
                     </Heading>
@@ -989,7 +993,7 @@ export function Storage(props: {
 
                 {showMemory && (
                   <VStack gap={2}>
-                    <HStack gap={2} vAlign="center">
+                    <HStack gap={2} vAlign="center" wrap="wrap">
                       <Heading level={5} accessibilityLevel={3}>
                         In-memory caches
                       </Heading>
@@ -1014,7 +1018,7 @@ export function Storage(props: {
                 )}
 
                 <VStack gap={2}>
-                  <HStack gap={2} vAlign="center">
+                  <HStack gap={2} vAlign="center" wrap="wrap">
                     <Heading level={5} accessibilityLevel={3}>
                       Other local files
                     </Heading>
@@ -1034,10 +1038,7 @@ export function Storage(props: {
               <>
                 <MetadataList columns="multi">
                   <MetadataListItem label="Primary store">
-                    <HStack gap={1} vAlign="center">
-                      <Text>Local disk</Text>
-                      <Badge variant="warning" label="Local-only" />
-                    </HStack>
+                    <Text>Local disk, the only copy</Text>
                   </MetadataListItem>
                   <MetadataListItem label="On disk">
                     <Text hasTabularNumbers>{fmtBytes(data.total_bytes)}</Text>
@@ -1082,19 +1083,19 @@ export function Storage(props: {
             )}
 
             <VStack gap={2}>
-              <HStack gap={2} vAlign="center">
+              <HStack gap={2} vAlign="center" wrap="wrap">
                 <Heading level={5} accessibilityLevel={3}>
                   Outputs by node
                 </Heading>
                 <Text type="supporting" color="secondary">
                   {s3On
                     ? "Durable totals do not double-count cached copies. Expand a node to inspect object URIs and cache state."
-                    : "Largest first. Every run's output is kept on local disk (only copy)."}
+                    : "Largest first. Earlier runs' outputs are counted too."}
                 </Text>
               </HStack>
               <Table<StorageNode>
                 data={data.nodes}
-                columns={s3On ? s3NodeColumns : localNodeColumns}
+                columns={s3On ? folded(s3NodeColumns, ["name", "durable", "status"]) : folded(localNodeColumns, ["name", "bytes", "current", "status"])}
                 idKey="name"
                 density="compact"
               />
@@ -1169,7 +1170,7 @@ export function Storage(props: {
 
             {data.partitioned.length > 0 && (
               <VStack gap={2}>
-                <HStack gap={2} vAlign="center">
+                <HStack gap={2} vAlign="center" wrap="wrap">
                   <Heading level={5} accessibilityLevel={3}>
                     Compaction
                   </Heading>
@@ -1487,6 +1488,7 @@ const styles = stylex.create({
   },
   hint: { display: { default: "block", "@media (max-width: 1100px)": "none" } },
   grow: { flexGrow: 1, minWidth: 0 },
+  whole: { flexShrink: 0 },
   body: {
     display: "flex",
     flexDirection: "column",

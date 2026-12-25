@@ -212,7 +212,7 @@ const styles = stylex.create({
   // Over the canvas, as the Activity panel is.
   floating: {
     width: "260px",
-    maxHeight: "min(560px, 60vh)",
+    maxHeight: "min(560px, 60vh, 100cqh - 30px)",
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: colorVars["--color-border"],

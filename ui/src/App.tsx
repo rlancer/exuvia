@@ -913,7 +913,7 @@ export function Workbench() {
           </Brand>
           <HStack gap={1} vAlign="center">
             <AgentBusyDot work={agentWork} busy={agentBusy} compact={compact} />
-            <PresenceFaces others={present} />
+            <PresenceFaces others={present} most={phone ? 1 : undefined} />
             {canShare && (
               <Button
                 label="Share"

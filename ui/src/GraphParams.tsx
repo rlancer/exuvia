@@ -57,7 +57,7 @@ export function GraphParams(props: {
                 The graph is shown and run at these values: its states, Run stale, a node's Run and its data.
               </Text>
             </VStack>
-            <ParamBar specs={specs} overrides={overrides} onChange={props.onChange} />
+            <ParamBar isStacked specs={specs} overrides={overrides} onChange={props.onChange} />
             {backfill && <BackfillProgress backfill={backfill} canEdit={props.canEdit} />}
             {props.canEdit && (
               <HStack>

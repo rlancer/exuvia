@@ -43,12 +43,17 @@ export function fmtBytes(n?: number | null): string {
   return `${i === 0 ? v : v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 1 : 0 })} ${units[i]}`;
 }
 
+/**
+ * A value as a table's cell shows it. A number has no thousands separators:
+ * a year, an id or a code is not a count, and what is copied from a cell is
+ * the number itself (fmtNum is for counts).
+ */
 export function fmtCell(v: unknown): string {
   if (v == null) return "∅";
   if (typeof v === "number") {
-    if (Number.isInteger(v)) return v.toLocaleString();
+    if (Number.isInteger(v)) return v.toLocaleString(undefined, { useGrouping: false });
     const a = Math.abs(v);
-    return a !== 0 && (a < 1e-3 || a >= 1e9) ? v.toExponential(3) : v.toLocaleString(undefined, { maximumFractionDigits: 6 });
+    return a !== 0 && (a < 1e-3 || a >= 1e9) ? v.toExponential(3) : v.toLocaleString(undefined, { maximumFractionDigits: 6, useGrouping: false });
   }
   if (typeof v === "string" && /^\d{4}-\d\d-\d\dT00:00:00$/.test(v)) return v.slice(0, 10);
   if (typeof v === "object") return JSON.stringify(v);

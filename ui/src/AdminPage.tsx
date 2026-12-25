@@ -86,7 +86,7 @@ import {
   IconUser,
   IconWindow,
 } from "./icons";
-import { NarrowSection, useNarrowSection, WIDE_SECTION } from "./narrowSection";
+import { NarrowSection, useMeasuredNarrow, useNarrowSection } from "./narrowSection";
 
 /** The admin page's sections, in the order the admin panel's nav lists them. */
 export type AdminSection = "overview" | "users" | "audit" | "projects" | "storage" | "keys" | "apps" | "databases" | "variables" | "secrets" | "isolation" | "integrations" | "mcp" | "git" | "backup" | "server";
@@ -174,15 +174,7 @@ export default function AdminPage() {
   // The section scrolls on its own, beside the hub's left nav and the panel's nav.
   const scroller = useRef<HTMLDivElement>(null);
   // Whether the section is too narrow for its tables' wide layouts, measured: the navs beside it take a width the viewport doesn't tell.
-  const [narrow, setNarrow] = useState<boolean | null>(null);
-  const sized = useRef<ResizeObserver | null>(null);
-  const measure = useCallback((el: HTMLElement | null) => {
-    sized.current?.disconnect();
-    sized.current = null;
-    if (!el) return;
-    sized.current = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < WIDE_SECTION));
-    sized.current.observe(el);
-  }, []);
+  const [measure, narrow] = useMeasuredNarrow();
 
   const load = useCallback(
     () =>
