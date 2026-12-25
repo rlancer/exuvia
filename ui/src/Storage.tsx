@@ -62,7 +62,7 @@ export function fmtDurable(bytes: number | null, complete: boolean, unknownFiles
 type Place = { key: string; label: string; hint: string; bytes: number; files: number; rebuildable?: boolean };
 
 const HINTS: Record<string, string> = {
-  artifacts: "Every output a run stored, current and earlier: exuvia never deletes one.",
+  artifacts: "Every output a run stored, current and earlier. Earlier ones are kept unless a retention policy expires them.",
   parts: "Outputs with several parts, unpacked to be read. Rebuilt automatically when missing.",
   packages: "The Python packages your nodes import, installed for this project. Rebuilt when missing.",
   npm: "Modules views import, fetched once and kept. Rebuilt when missing.",

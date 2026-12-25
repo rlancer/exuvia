@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Link } from "@astryxdesign/core/Link";
 import { Text } from "@astryxdesign/core/Text";
 import type { MarkdownComponents, MarkdownProps } from "@astryxdesign/core/Markdown";
@@ -10,6 +11,9 @@ import type { MarkdownComponents, MarkdownProps } from "@astryxdesign/core/Markd
  * costs nothing. `Markdown` below shows the text as written until it is here.
  */
 const AstryxMarkdown = lazy(() => import("@astryxdesign/core/Markdown").then((m) => ({ default: m.Markdown })));
+
+/** Its code block, which comes with it. */
+const LazyCode = lazy(() => import("@astryxdesign/core/CodeBlock").then((m) => ({ default: m.CodeBlock })));
 
 /** KaTeX, fetched only once a text actually has maths in it. */
 const LazyMath = lazy(() => import("./Math"));
@@ -52,7 +56,21 @@ const image: NonNullable<MarkdownComponents["image"]> = ({ src, alt }) => {
   return <>{alt}</>;
 };
 
+/**
+ * Code scrolls sideways where it is wider than its block. Astryx wraps it at
+ * any letter, which in the agent's narrow chat reads as other code: the 400
+ * of a formula became "40" and, on the next line, "0".
+ */
+const code: NonNullable<MarkdownComponents["code"]> = ({ code: text, language }) => (
+  <div {...stylex.props(styles.code)}>
+    <Suspense fallback={<Text type="code">{text}</Text>}>
+      <LazyCode code={text} language={language || "plaintext"} isCollapsible width="100%" />
+    </Suspense>
+  </div>
+);
+
 const styles = stylex.create({
+  code: { maxWidth: "100%", whiteSpace: "pre-wrap", marginBlock: spacingVars["--spacing-2"] },
   image: { maxWidth: "100%" },
   plain: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
   width: (w: number | string) => ({ maxWidth: w }),
@@ -79,7 +97,7 @@ export function Markdown({ plain, ...props }: MarkdownProps & { plain?: string }
         </Text>
       }
     >
-      <AstryxMarkdown {...props} components={{ math, image, ...props.components }} />
+      <AstryxMarkdown {...props} components={{ math, image, code, ...props.components }} />
     </Suspense>
   );
 }

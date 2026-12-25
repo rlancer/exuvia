@@ -354,6 +354,45 @@ describe("agentSession (#735)", () => {
     expect(h.stream).toHaveBeenCalledTimes(1);
   });
 
+  it("says where a turn was stopped, once, and only when one was running", async () => {
+    const h = harness();
+    h.session.mount();
+    await h.session.restoreIfNeeded();
+    h.session.stop();
+    expect(h.items).toEqual([]);
+
+    const over = deferred<void>();
+    h.stream.mockImplementation(async (_body, onEvent) => {
+      onEvent({ type: "session", session_id: "s1" });
+      onEvent({ type: "text", text: "The away team's" });
+      await over.promise;
+    });
+    const turn = h.session.send("Explain it");
+    h.session.stop();
+    h.session.stop();
+    expect(h.cancel).toHaveBeenCalledWith("s1");
+    expect(h.items).toEqual([{ kind: "user", text: "Explain it" }, { kind: "ai", text: "The away team's" }, { kind: "stopped" }]);
+    over.resolve();
+    await turn;
+    expect(h.busy).toBe(false);
+  });
+
+  it("is thinking between a tool's answer and the next step, not while the tool runs", async () => {
+    const h = harness();
+    h.session.mount();
+    await h.session.restoreIfNeeded();
+    const states: boolean[] = [];
+    h.stream.mockImplementation(async (_body, onEvent) => {
+      onEvent({ type: "tool_start", id: "t1", name: "run_node" });
+      onEvent({ type: "tool", id: "t1", name: "run_node", input: { name: "prices" } });
+      states.push(h.thinking);
+      onEvent({ type: "tool_result", id: "t1", name: "run_node", ok: true, summary: "{}" });
+      states.push(h.thinking);
+    });
+    await h.session.send("Run it");
+    expect(states).toEqual([false, true]);
+  });
+
   it("merges queued prompts into existing drafts without duplicating identical text", () => {
     expect(mergeDraft("", "hello")).toBe("hello");
     expect(mergeDraft("  ", "hello")).toBe("hello");

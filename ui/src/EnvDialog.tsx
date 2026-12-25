@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
@@ -39,6 +39,12 @@ const styles = stylex.create({
 export const asker = (origin: string) =>
   origin === "agent" ? "The agent" : origin === "mcp" ? "Your coding agent" : origin === "api" ? "An API client" : origin;
 
+/** The reason an agent gave, as a sentence with another one after it. */
+const because = (reason: string | null | undefined) => {
+  const text = reason?.trim();
+  return text ? `${text}${/[.!?]$/.test(text) ? "" : "."} ` : "";
+};
+
 /** A request's title: who asks for which variable; a copy's (origin `fork`) is a variable the original had. */
 export const requestTitle = (r: { name: string; origin: string }) =>
   r.origin === "fork" ? `Set ${r.name} for this copy` : `${asker(r.origin)} asks you to set ${r.name}`;
@@ -57,7 +63,7 @@ export function ChangeDescription({ change: c }: { change: EnvChange }) {
         {c.source ? ` (now from the ${c.source}: approving sets the project's own value, which replaces it)` : ""}.
       </Text>
       <Text type="supporting" color="secondary">
-        {c.reason ? `${c.reason}. ` : ""}Nothing changes until you approve it.
+        {because(c.reason)}Nothing changes until you approve it.
       </Text>
     </VStack>
   );
@@ -308,6 +314,17 @@ export function EnvEditor(props: {
     setDraft(EMPTY);
   };
 
+  // Fills in the form for one variable and goes to its value, the one thing left to type.
+  const valueField = useRef<HTMLTextAreaElement>(null);
+  const fill = (d: typeof EMPTY) => {
+    setErr(null);
+    setFile(null);
+    setDraft(d);
+    setTimeout(() => valueField.current?.focus());
+  };
+  const change = (v: EnvVar) =>
+    fill({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, locked: Boolean(v.locked), editing: v });
+
   const loadFile = async (picked: File | File[] | null) => {
     const f = Array.isArray(picked) ? (picked[0] ?? null) : picked;
     setFile(f);
@@ -328,8 +345,8 @@ export function EnvEditor(props: {
       .then((s) => {
         setState(s);
         const v = initialName ? s.variables.find((x) => x.name === initialName) : undefined;
-        if (v) setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, locked: Boolean(v.locked), editing: v });
-        else if (initialName) setDraft({ ...EMPTY, name: initialName });
+        if (v) change(v);
+        else if (initialName) fill({ ...EMPTY, name: initialName });
       })
       .catch((e: Error) => setErr(e.message));
   }, []);
@@ -407,11 +424,7 @@ export function EnvEditor(props: {
             label="Change"
             tooltip={v.secret ? `Replace ${v.name}'s value` : `Change ${v.name}`}
             isDisabled={!!busy}
-            onClick={() => {
-              setErr(null);
-              setFile(null);
-              setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, locked: Boolean(v.locked), editing: v });
-            }}
+            onClick={() => change(v)}
           />
           <IconButton
             variant="ghost"
@@ -444,12 +457,12 @@ export function EnvEditor(props: {
             title={requestTitle(r)}
             description={
               r.origin === "agent" || r.origin === "mcp"
-                ? `${r.reason ? `${r.reason}. ` : ""}You enter the value here; it never passes through the agent.`
+                ? `${because(r.reason)}You enter the value here; it never passes through the agent.`
                 : r.reason || undefined
             }
             endContent={
               <HStack gap={1}>
-                <Button size="sm" label="Set it" isDisabled={!!busy} onClick={() => { setErr(null); setFile(null); setDraft({ ...EMPTY, name: r.name }); }} />
+                <Button size="sm" label="Set it" isDisabled={!!busy} onClick={() => fill({ ...EMPTY, name: r.name })} />
                 {client.dismiss && (
                   <Button variant="ghost" size="sm" label="Dismiss" isDisabled={!!busy} onClick={() => act(`dismiss${r.name}`, () => client.dismiss!(r.name))} />
                 )}
@@ -510,6 +523,7 @@ export function EnvEditor(props: {
             />
           )}
           <TextArea
+            ref={valueField}
             label="Value"
             description={
               editing?.secret

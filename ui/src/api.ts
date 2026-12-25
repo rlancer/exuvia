@@ -2691,6 +2691,7 @@ export type AgentEvent =
   | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string }
   | ({ type: "usage" } & Usage)
   | { type: "error"; error: string }
+  | { type: "stopped" }
   | { type: "done" };
 
 /** POST + read an SSE body (EventSource only does GET). */

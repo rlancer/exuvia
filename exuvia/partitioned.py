@@ -31,7 +31,8 @@ that file without the day.
 
 The control plane is the only writer. Every version of a manifest stays in
 the records database (``store.py``), so an older run's output stays
-readable; chunks are never deleted (exuvia never deletes outputs).
+readable; a chunk is deleted only when a retention policy expires every run
+that used it (``retention.py``).
 """
 
 from __future__ import annotations

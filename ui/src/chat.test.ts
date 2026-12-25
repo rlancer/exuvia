@@ -11,7 +11,8 @@ describe("itemsOf", () => {
         { type: "tool", id: "c1", name: "write_node", input: { name: "nums" } },
         { type: "tool_result", id: "c1", name: "write_node", ok: true, summary: "{}", node: "nums" },
         { type: "tool", id: "c2", name: "run_node", input: { name: "nums" } },
-        { type: "error", error: "Stopped." },
+        { type: "error", error: "Overloaded" },
+        { type: "stopped" },
         { type: "user", text: "again" },
       ]),
     ).toEqual([
@@ -19,7 +20,8 @@ describe("itemsOf", () => {
       { kind: "ai", text: "On it." },
       { kind: "tool", id: "c1", name: "write_node", input: { name: "nums" }, ok: true, summary: "{}", node: "nums" },
       { kind: "tool", id: "c2", name: "run_node", input: { name: "nums" } },
-      { kind: "error", text: "Stopped." },
+      { kind: "error", text: "Overloaded" },
+      { kind: "stopped" },
       { kind: "user", text: "again" },
     ]);
   });

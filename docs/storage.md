@@ -16,11 +16,14 @@ copies results somewhere they can be queried.
   the bytes, so a file never changes once written, and a run that returns
   the same rows in the same order writes the same file: nothing new is
   stored, and nothing downstream runs again (see "Execution model").
-- **Nothing is overwritten, and exuvia never deletes an output.** A new
-  run's output is a new file beside the last, and every earlier one stays
-  readable: `?run_id=` on `GET /api/nodes/{name}/data` and `/export`, a
-  run's Download in the Runs tab, or the file itself (below). Outputs go
-  only when their project is deleted.
+- **Nothing is overwritten, and every output is kept unless you say
+  otherwise.** A new run's output is a new file beside the last, and every
+  earlier one stays readable: `?run_id=` on `GET /api/nodes/{name}/data`
+  and `/export`, a run's Download in the Runs tab, or the file itself
+  (below). Outputs go only when their project is deleted, or when its
+  owner or a hub admin sets a retention policy and applies it, which
+  expires earlier outputs and never the current one (see [Output retention
+  and expiration](#output-retention-and-expiration)).
 - **Each output knows its code.** A run records the hash of the code it ran
   and the outputs it read, and every saved version of the code is kept
   under the same hash, so any number in any output can be traced to the

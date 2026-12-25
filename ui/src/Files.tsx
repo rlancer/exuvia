@@ -338,7 +338,9 @@ const styles = stylex.create({
     userSelect: "none",
     color: colorVars["--color-text-primary"],
     backgroundColor: { default: "transparent", ":hover": colorVars["--color-background-muted"] },
-    outlineStyle: { default: "none", ":focus-visible": focusVars["--focus-outline-style"] },
+    // Never `default: "none"`: StyleX would write that class into the app's layer, over Astryx's, where the
+    // same class is what a list's row falls back to, and no row in the app would show the keyboard's focus.
+    outlineStyle: { default: null, ":focus-visible": focusVars["--focus-outline-style"] },
     outlineWidth: focusVars["--focus-outline-width"],
     outlineColor: focusVars["--focus-outline-color"],
     outlineOffset: `calc(-1 * ${focusVars["--focus-outline-width"]})`,

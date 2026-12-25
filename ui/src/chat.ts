@@ -8,7 +8,9 @@ export type Item =
   | { kind: "user"; text: string }
   | { kind: "ai"; text: string }
   | { kind: "tool"; id: string; name: string; input?: Record<string, unknown>; ok?: boolean; summary?: string; node?: string }
-  | { kind: "error"; text: string };
+  | { kind: "error"; text: string }
+  /** Where a person stopped a turn: what is above it was cut short. */
+  | { kind: "stopped" };
 
 /** What the model read and wrote for a conversation so far, as the provider counted it. */
 export interface Usage {
@@ -28,7 +30,8 @@ export type SavedEvent =
   | { type: "tool"; id: string; name: string; input?: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; summary?: string; node?: string }
   | ({ type: "usage" } & Usage)
-  | { type: "error"; error: string };
+  | { type: "error"; error: string }
+  | { type: "stopped" };
 
 /** The chat a saved transcript draws. Events of a kind it does not know are skipped. */
 export function itemsOf(events: SavedEvent[]): Item[] {
@@ -56,6 +59,9 @@ export function itemsOf(events: SavedEvent[]): Item[] {
       }
       case "error":
         out.push({ kind: "error", text: e.error });
+        break;
+      case "stopped":
+        out.push({ kind: "stopped" });
         break;
     }
   }

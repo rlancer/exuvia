@@ -23,7 +23,7 @@ export const platform = [
   },
   {
     id: "ai", image: ai, crop: [484, 84, 710, 490], phone: [866, 84, 330, 290],
-    alt: "An agent asked which teams spent the most days at number one: it added a node, ran it and drew a bar chart, with England first at 11,963 days",
+    alt: "An agent asked which teams spent the most days at number one: it added a node, ran it and drew a bar chart of the years each has had there, England first with almost 33",
     summary: "Ask an agent to add a calculation, run it and check the result in the browser. Work in exuvia or connect the coding agent you already use.",
     docs: "mcp", action: "Connect your agent",
   },

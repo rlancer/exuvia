@@ -21,6 +21,7 @@ import { createChatSession, mergeDraft, type ChatSessionDeps, type PendingPrompt
 import { STARTERS, chatKey, usageText, type Item, type Usage } from "./chat";
 import { AgentMcpDialog } from "./AgentMcp";
 import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSpark } from "./icons";
+import { stepDetail, toolLabel, type ToolStep } from "./toolWords";
 import { ago } from "./util";
 import { Markdown } from "./ui/Markdown";
 
@@ -99,64 +100,8 @@ function keepChat(id: string | null) {
 /** What the side panel shows: the agent's chat, the project's files or its code history. */
 export type SideTab = "agent" | "files" | "history";
 
-function toolLabel(it: Extract<Item, { kind: "tool" }>): string {
-  const i = it.input ?? {};
-  switch (it.name) {
-    case "list_nodes":
-      return "looked at the graph";
-    case "read_node":
-      return `read ${i.name ?? ""}`;
-    case "write_node":
-      return `wrote ${i.name ?? "…"}${i.lines ? ` · ${i.lines} lines` : ""}`;
-    case "edit_node":
-      return `edited ${i.name ?? "…"}`;
-    case "delete_node":
-      return `deleted ${i.name ?? ""}`;
-    case "run_node": {
-      let extra = "";
-      if (it.summary) {
-        try {
-          const s = JSON.parse(it.summary);
-          if (s.rows != null) extra = ` · ${Number(s.rows).toLocaleString()} rows`;
-        } catch {
-          /* summary may be truncated JSON */
-          const m = it.summary.match(/"rows":\s*(\d+)/);
-          if (m) extra = ` · ${Number(m[1]).toLocaleString()} rows`;
-        }
-      }
-      return `ran ${i.name ?? ""}${it.ok === false ? " · failed" : extra}`;
-    }
-    case "query_data":
-      return `query: ${String(i.sql ?? "").replace(/\s+/g, " ").slice(0, 80)}`;
-    case "read_data_file":
-      return i.path ? `looked into ${i.path}` : "looked at the data files";
-    case "list_files":
-      return "looked at the helper files";
-    case "read_file":
-      return `read ${i.path ?? ""}`;
-    case "write_file":
-      return `wrote ${i.path ?? "…"}${i.lines ? ` · ${i.lines} lines` : ""}`;
-    case "edit_file":
-      return `edited ${i.path ?? "…"}`;
-    case "delete_file":
-      return `deleted ${i.path ?? ""}`;
-    case "docs":
-      return i.topic ? `read the docs: ${i.topic}` : i.query ? `searched the docs: ${i.query}` : "looked at the docs";
-    case "version":
-      return "checked the exuvia version";
-    case "report_issue":
-      return `drafted an issue report: ${String(i.title ?? "").slice(0, 80)}`;
-    default: {
-      // An outside MCP server's tool (exuvia/agent_mcp.py): <server>__<tool>.
-      const cut = it.name.indexOf("__");
-      return cut > 0 ? `${it.name.slice(0, cut)}: ${it.name.slice(cut + 2)}` : it.name;
-    }
-  }
-}
-
 /** A run of the agent's steps, one after the other, as Astryx's list of tool calls. */
-type Tool = Extract<Item, { kind: "tool" }>;
-type Block = Exclude<Item, Tool> | { kind: "tools"; tools: Tool[] };
+type Block = Exclude<Item, ToolStep> | { kind: "tools"; tools: ToolStep[] };
 
 function blocks(items: Item[]): Block[] {
   const out: Block[] = [];
@@ -220,6 +165,7 @@ export function SidePanel({
   agent = true,
   pendingPrompt,
   onPromptTaken,
+  takeFocus,
 }: {
   enabled: boolean;
   model: string;
@@ -240,6 +186,8 @@ export function SidePanel({
   /** A prompt queued from elsewhere (Ctrl+K, StartPanel, Inspector), sent once the panel is ready. */
   pendingPrompt?: PendingPrompt | null;
   onPromptTaken?: (id: number) => void;
+  /** Opened by a button that is gone now: the focus goes to the panel, not to the top of the page. */
+  takeFocus?: boolean;
 }) {
   const [items, setItems] = useState<Item[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
@@ -254,6 +202,15 @@ export function SidePanel({
   const [recent, setRecent] = useState<AgentChat[]>([]);
 
   useEffect(() => setUseCtx(true), [selected?.name]);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!takeFocus) return;
+    // The agent is opened to be asked something; on a touch screen that would bring up the keyboard over it.
+    const box = window.matchMedia("(pointer: fine)").matches ? panel.current?.querySelector<HTMLElement>("[role=textbox]") : null;
+    (tab === "agent" && box ? box : panel.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]"))?.focus();
+    // Once, as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // How much of the chat was on screen when another tab took over: more since then shows a dot on the Agent tab.
   const seen = useRef(0);
   if (tab === "agent") seen.current = items.length;
@@ -336,18 +293,18 @@ export function SidePanel({
         ];
 
   /** A step that touched a node opens that node, from the step's detail. */
-  const call = (it: Tool, i: number): ChatToolCallItem => ({
+  const call = (it: ToolStep, i: number): ChatToolCallItem => ({
     key: it.id || String(i),
     name: toolLabel(it),
-    status: it.ok === undefined ? "running" : it.ok ? "complete" : "error",
-    node: it.node,
-    errorMessage: it.ok === false ? it.summary : undefined,
+    // A turn that was stopped leaves its last step without an answer: it is not running any more.
+    status: it.ok !== undefined ? (it.ok ? "complete" : "error") : busy ? "running" : "pending",
+    errorMessage: it.ok === false ? stepDetail(it) : undefined,
     resultDetail:
       it.node || it.summary ? (
         <VStack gap={2} hAlign="start">
           {it.summary && (
-            <Text type="code" color="secondary" wordBreak="break-word">
-              {it.summary}
+            <Text type="code" color="secondary" wordBreak="break-word" xstyle={styles.detail}>
+              {stepDetail(it)}
             </Text>
           )}
           {it.node && <Button size="sm" label={`Open ${it.node}`} onClick={() => onSelect(it.node!)} />}
@@ -356,7 +313,7 @@ export function SidePanel({
   });
 
   return (
-    <aside {...stylex.props(styles.panel, sheet && styles.sheet)} aria-label="Side panel">
+    <aside ref={panel} {...stylex.props(styles.panel, sheet && styles.sheet)} aria-label="Side panel">
       <div {...stylex.props(styles.head)}>
         <TabList role="tablist" value={tab} onChange={(t) => onTab(t as SideTab)} xstyle={styles.tabs}>
           {agent && (
@@ -479,6 +436,7 @@ export function SidePanel({
                         <ChatMessageBubble>{b.text}</ChatMessageBubble>
                       </ChatMessage>
                     );
+                  if (b.kind === "stopped") return <ChatSystemMessage key={i}>Stopped</ChatSystemMessage>;
                   if (b.kind === "error") return <Banner key={i} status="error" title={b.text} />;
                   if (b.kind === "ai")
                     return (
@@ -517,14 +475,23 @@ export function SideRail(props: {
   agent: boolean;
   bar?: boolean;
   onOpen: (tab: SideTab) => void;
+  /** The tab of the panel that was just closed from inside: its button here takes the focus. */
+  takeFocus?: SideTab | null;
 }) {
+  const rail = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const at = tabs.findIndex((t) => t.tab === props.takeFocus);
+    if (at >= 0) rail.current?.querySelectorAll<HTMLElement>("button")[at]?.focus();
+    // Once, as it takes the panel's place.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const tabs: { tab: SideTab; label: string; tip: string; icon: ReactNode }[] = [
     ...(props.agent ? [{ tab: "agent" as const, label: "Agent", tip: "Open the agent", icon: <IconSpark /> }] : []),
     { tab: "files", label: "Files", tip: "Open the files of the graph and the views", icon: <IconFolder /> },
     { tab: "history", label: "History", tip: "Open the code's history", icon: <IconClock /> },
   ];
   return (
-    <div {...stylex.props(styles.rail, props.bar && styles.railBar)} role="group" aria-label="Side panel">
+    <div ref={rail} {...stylex.props(styles.rail, props.bar && styles.railBar)} role="group" aria-label="Side panel">
       {tabs.map((t) =>
         props.bar ? (
           <Button key={t.tab} variant="ghost" label={t.label} icon={t.icon} onClick={() => props.onOpen(t.tab)} />
@@ -589,6 +556,8 @@ const styles = stylex.create({
     },
   },
   hidden: { display: "none" },
+  // Code and logs keep their lines.
+  detail: { whiteSpace: "pre-wrap" },
   rail: {
     display: "flex",
     flexDirection: "column",

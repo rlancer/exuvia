@@ -593,6 +593,19 @@ export function Workbench() {
     setSideTab(t);
     setAgentOpen(true);
   };
+  // The panel and its rail take each other's place: the button that was pressed goes with the one, so the other takes the focus.
+  const sideFocus = useRef(false);
+  useEffect(() => {
+    sideFocus.current = false; // whichever came has taken it: one shown for another reason leaves the focus alone
+  }, [agentOpen]);
+  const railTo = (t: SideTab) => {
+    sideFocus.current = true;
+    openSide(t);
+  };
+  const collapseSide = () => {
+    sideFocus.current = true;
+    setAgentOpen(false);
+  };
   const toGraph = () => setMode("graph");
   /** The project's settings: a gear in the app bar (in the project's bar when embedded), with what waits there beside it. */
   const waitingThere = asked ? <Badge variant="info" label={asked} /> : pkgsFailed ? <StatusDot variant="error" label="Packages failed to install" /> : null;
@@ -1237,7 +1250,8 @@ export function Workbench() {
                 hasNodes={nodes.length > 0}
                 onTouch={touch}
                 onSelect={openNode}
-                onCollapse={() => setAgentOpen(false)}
+                onCollapse={collapseSide}
+                takeFocus={sideFocus.current}
                 tab={sideTab}
                 onTab={setSideTab}
                 pendingPrompt={pendingPrompt}
@@ -1258,7 +1272,7 @@ export function Workbench() {
               />
               </div>
             ) : (
-              <SideRail agent={canEdit} bar={sheet} onOpen={openSide} />
+              <SideRail agent={canEdit} bar={sheet} onOpen={railTo} takeFocus={sideFocus.current ? sideTab : null} />
             )}
           </div>
         </div>
