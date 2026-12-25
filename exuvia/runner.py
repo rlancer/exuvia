@@ -1196,8 +1196,9 @@ def _import_project_from_source(root: Path) -> None:
         return finder(entry)
 
     sys.path_hooks.insert(0, hook)
-    for entry in [e for e in sys.path_importer_cache if ours(e)]:
-        del sys.path_importer_cache[entry]  # found before the hook (the warm imports scan the cwd)
+    for entry in list(sys.path_importer_cache):
+        if ours(entry):
+            sys.path_importer_cache.pop(entry, None)  # found before the hook (the warm imports scan the cwd)
 
 
 def _load_python_node(root: Path, path: Path, name: str):
