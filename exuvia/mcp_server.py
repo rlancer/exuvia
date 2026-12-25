@@ -772,6 +772,8 @@ def hub_instructions(
             if integs:
                 meta += f"; integrations: {', '.join(integs)}"
             desc = f": {p['description']}" if p.get("description") else ""
+            if p.get("tags"):
+                meta += f"; tags: {', '.join(p['tags'])}"
             return f"- {p['id']}: {p['name']} ({meta}){desc}"
 
         rows = "\n".join(_row(p) for p in projects)

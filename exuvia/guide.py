@@ -135,7 +135,7 @@ TOPICS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
         ("files", "python", "descriptions", "outputs", "decorator", "helpers", "llm", "example", "inspect", "runs", "charts", "careful"),
         ("list_nodes", "read_node", "write_node", "edit_node", "delete_node", "run_node", "query_data", "read_data_file", "list_runs",
          "read_run", "cancel_run", "list_files", "read_file", "write_file", "edit_file", "delete_file",
-         "list_packages", "request_packages", "rename_project"),
+         "list_packages", "request_packages", "rename_project", "describe_project"),
     ),
     "sql": (
         "SQL nodes: their settings, other databases, large tables",

@@ -707,6 +707,9 @@ export interface Project {
   /** Its folder, and on a hub its URL: what stays when it is renamed. What this browser keeps for the project goes by it. */
   id: string;
   name: string;
+  /** What it is about, as its settings say; empty when they don't. */
+  description?: string;
+  tags?: string[];
   root: string;
   params: ProjectParam[];
   nodes: GraphNode[];
@@ -1164,6 +1167,8 @@ export const api = {
   projectPoll,
   /** Rename the project (its display name; empty: its id). */
   rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
+  /** Change its name, its description or its tags (the whole list): only what is given. */
+  describe: (change: { name?: string; description?: string; tags?: string[] }) => req<Project>("PATCH", "/api/project", change),
   externalLinks: () => req<ExternalLinksPolicy>("GET", "/api/project/external-links"),
   setExternalLinks: (body: { domains: string[]; allow_direct_urls?: boolean }) =>
     req<ExternalLinksPolicy>("PUT", "/api/project/external-links", body),
@@ -1836,8 +1841,9 @@ export interface HubProject {
   name: string;
   nodes: number;
   loaded: boolean;
-  /** The first paragraph of its README.md, as plain text; empty without one. */
+  /** What its settings say it is about, else the first paragraph of its README.md, as plain text; empty without either. */
   description?: string;
+  tags?: string[];
   /** With sharing on: the caller's role, the owner, general access, and whether it is shared by name or link. */
   access?: Role;
   /** Whether it is the caller's own or shared with them (by name, through its group or by a link); false: only open to everyone signed in. */

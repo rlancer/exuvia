@@ -243,6 +243,15 @@ def test_the_hub_lists_a_project_with_its_readme_summary(tmp_path):
     text = hub_instructions("http://hub", list(listed.values()))
     assert "- desk: desk (0 nodes): Risk signals for the desk." in text
 
+    # What its settings say comes first; what a hand edit left that is no tag is passed over.
+    (tmp_path / "desk" / "exuvia.json").write_text('{"description": "Limits.", "tags": ["Risk", 3, "a,b"]}', encoding="utf-8")
+    (tmp_path / "bare" / "exuvia.json").write_text('{"description": 7, "tags": "risk"}', encoding="utf-8")
+    listed = {p["id"]: p for p in Hub(tmp_path).list()}
+    assert (listed["desk"]["description"], listed["desk"]["tags"]) == ("Limits.", ["risk"])
+    assert (listed["bare"]["description"], listed["bare"]["tags"]) == ("", [])
+    text = hub_instructions("http://hub", list(listed.values()))
+    assert "- desk: desk (0 nodes; tags: risk): Limits." in text
+
 
 # -- the file watcher ----------------------------------------------------------
 def test_hand_edits_to_root_files_and_docs_are_seen_as_made(tmp_path):

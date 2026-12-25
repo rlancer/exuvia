@@ -96,6 +96,28 @@ def test_rename_keeps_the_id(hub):
     assert hub.post("/api/projects/wf/fork", json={"id": "copy", "name": "x" * 101}).status_code == 400
 
 
+def test_a_description_and_tags_say_what_a_project_is_about(hub):
+    hub.post("/api/projects", json={"id": "wf", "name": "Put selling", "template": "dated"})
+    snap = hub.get("/p/wf/api/project").json()
+    assert snap["description"] == "" and snap["tags"] == []
+    r = hub.patch("/p/wf/api/project", json={"description": "Limits\nfor the desk", "tags": ["#Risk", " put  Selling", "risk", ""]})
+    assert r.status_code == 200 and r.json()["name"] == "Put selling"  # what is not sent stays
+    snap = hub.get("/p/wf/api/project").json()
+    assert snap["description"] == "Limits for the desk" and snap["tags"] == ["risk", "put selling"]
+    [listed] = hub.get("/api/projects").json()["projects"]
+    assert listed["description"] == "Limits for the desk" and listed["tags"] == ["risk", "put selling"]
+    for bad in ({"description": "x" * 501}, {"description": "a\u202eb"}, {"tags": ["x" * 31]}, {"tags": ["a,b"]}, {"tags": [f"t{i}" for i in range(13)]}):
+        assert hub.patch("/p/wf/api/project", json=bad).status_code == 400, bad
+    # A copy is about the same thing; applying a template leaves both as they are.
+    hub.post("/api/projects/wf/fork", json={"id": "copy"})
+    assert hub.get("/p/copy/api/project").json()["tags"] == ["risk", "put selling"]
+    assert hub.put("/api/projects/copy/template", json={"template": "dated"}).status_code == 200
+    copy = hub.get("/p/copy/api/project").json()
+    assert copy["description"] == "Limits for the desk" and copy["tags"] == ["risk", "put selling"]
+    assert hub.patch("/p/wf/api/project", json={"description": "", "tags": []}).json()["tags"] == []
+    assert hub.get("/p/wf/api/project").json()["description"] == ""
+
+
 def test_apply_template_replaces_code_and_keeps_history(tmp_path, hub):
     hub.post("/api/projects", json={"id": "wf", "name": "Kept name", "template": "dated"})
     base = "/p/wf/api"

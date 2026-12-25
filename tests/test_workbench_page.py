@@ -172,6 +172,22 @@ def test_the_gear_opens_the_settings_and_closing_them_goes_back(page):
     at(page, "#data")
 
 
+def test_the_settings_say_what_the_project_is(page):
+    """Its name, description and tags are edited on the Settings page and saved together."""
+    field = "[...document.querySelectorAll('label')].find((l) => l.innerText.trim().startsWith(%s)).control"
+    page.eval("location.hash = '#settings'")
+    wait_for(page, f"!!{button('Save')}")
+    for name, text in (("Name", "Put selling"), ("Description", "Limits for the desk"), ("Tags", "#Risk")):
+        page.eval(f"{field % json.dumps(name)}.focus()")
+        page.cmd("Input.insertText", {"text": text})
+    wait_for(page, f"!{button('Save')}.ariaDisabled")
+    page.eval(f"{button('Save')}.click()")  # a tag still being typed is saved too
+    wait_for(page, "fetch('api/project').then((r) => r.json()).then((p) => p.name === 'Put selling')")
+    got = page.eval("fetch('api/project').then((r) => r.json()).then((p) => JSON.stringify([p.description, p.tags]))")
+    assert json.loads(got) == ["Limits for the desk", ["risk"]]
+    wait_for(page, f"document.querySelector('header').innerText.includes('Put selling') && {button('Save')}.ariaDisabled === 'true'")
+
+
 def test_the_gear_counts_what_waits_for_a_person(page):
     """What an agent asks for is answered on the Settings page, so the gear says how much of it waits there."""
     gear = "document.querySelector('header button[aria-label^=\"Settings\"]')"

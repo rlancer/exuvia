@@ -13,12 +13,13 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { api, type EnvState, type ExternalLinksPolicy, type GraphNode, type PackagesState, type StorageState } from "./api";
+import { api, type EnvState, type ExternalLinksPolicy, type GraphNode, type PackagesState, type Project, type StorageState } from "./api";
+import { GeneralSettings, type GeneralChange } from "./GeneralSettings";
 import { useDataSources } from "./DataSources";
 import { asker, EnvChangeBanner, requestTitle } from "./EnvDialog";
 import { STATUS } from "./PackagesDialog";
 import { places } from "./Storage";
-import { IconClock, IconClose, IconDisk, IconGear, IconKey, IconLayers, IconLink, IconPackage } from "./icons";
+import { IconClock, IconClose, IconDisk, IconDoc, IconGear, IconKey, IconLayers, IconLink, IconPackage } from "./icons";
 import { StateDot } from "./ui/state";
 import { failed } from "./toast";
 import { fmtBytes, until } from "./util";
@@ -27,8 +28,9 @@ import { fmtBytes, until } from "./util";
 const SHOWN = 6;
 
 /**
- * The Settings page (`#settings`, the gear in the app bar): how the project
- * runs and what it keeps. Its packages, data sources, environment, schedule,
+ * The Settings page (`#settings`, the gear in the app bar): what the project
+ * is called and is about (its name, description and tags), how it runs and
+ * what it keeps. Its packages, data sources, environment, schedule,
  * external links and storage, one section each. What the agent asks for (a
  * package, a secret) is answered here; the whole of a section is its dialog
  * (Packages, Environment) or its own page (Data sources, Schedule, Storage).
@@ -36,6 +38,11 @@ const SHOWN = 6;
  */
 export function ProjectSettings(props: {
   canEdit: boolean;
+  project: Project | null;
+  /** Tags the hub's other projects have, to offer. */
+  knownTags: string[];
+  /** Save the project's name, description or tags. */
+  onDescribe: (change: GeneralChange) => Promise<void>;
   pkgs: PackagesState | null;
   onPkgs: (s: PackagesState) => void;
   env: EnvState | null;
@@ -64,13 +71,18 @@ export function ProjectSettings(props: {
           Settings
         </Heading>
         <Text type="supporting" color="secondary" maxLines={1} xstyle={styles.hint}>
-          How the project runs and what it keeps.
+          What the project is, how it runs and what it keeps.
         </Text>
         <span {...stylex.props(styles.grow)} />
         <IconButton variant="ghost" size="sm" label="Close the settings" tooltip="Close and go back" icon={<IconClose />} onClick={props.onClose} />
       </div>
       <div {...stylex.props(styles.scroll)}>
         <div {...stylex.props(styles.sections)}>
+          {props.project && (
+            <Section icon={<IconDoc />} label="General" about="What the project is called and what it is for: how people find it.">
+              <GeneralSettings project={props.project} canEdit={canEdit} known={props.knownTags} save={props.onDescribe} />
+            </Section>
+          )}
           {canEdit && <PackagesSection pkgs={props.pkgs} onPkgs={props.onPkgs} onManage={props.onPackages} />}
           <DataSourcesSection refreshKey={props.env} onOpen={props.onSources} />
           {canEdit && <EnvSection env={props.env} onEnv={props.onEnv} onManage={props.onEnvironment} />}

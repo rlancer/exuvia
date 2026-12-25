@@ -94,8 +94,9 @@ const styles = stylex.create({
 - **Settings** is a page of its own (`#settings`, `src/ProjectSettings.tsx`),
   opened from the gear in the app bar (in the project's bar when embedded),
   with a count on it of what waits for a person (the agent's requests),
-  which is answered there. It is how the project runs and what it keeps
-  (packages, data sources, environment, schedule, external links, storage):
+  which is answered there. It is what the project is (General: its name,
+  description and tags, `src/GeneralSettings.tsx`, which the hub's home page
+  lists and searches), how it runs and what it keeps (packages, data sources, environment, schedule, external links, storage):
   a section each, the whole of which is a dialog (Packages, Environment) or
   a page of its own (Schedule and Storage, which lead back to Settings).
 - **A project with nothing in it** (no node, no view) shows

@@ -71,6 +71,8 @@ class ParamReq(BaseModel):
 class SettingsReq(BaseModel):
     name: str | None = None
     timezone: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
 
 
 class PackagesEdit(BaseModel):
@@ -300,7 +302,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.patch("/project")
     def settings(body: SettingsReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         try:
-            ctx.ws.set_settings(name=body.name, timezone=body.timezone)
+            ctx.ws.set_settings(name=body.name, timezone=body.timezone, description=body.description, tags=body.tags)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return _with_project_instance(ctx.ws, ctx.ws.snapshot())

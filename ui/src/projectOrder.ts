@@ -48,8 +48,8 @@ export function recentWork(projects: HubProject[], now = Date.now() / 1000): Hub
     .slice(0, RECENT_MAX);
 }
 
-/** Whether a project has all of what was typed: in its name, id, group, or its owner's name or email. */
+/** Whether a project has all of what was typed: in its name, id, description, tags, group, or its owner's name or email. */
 export function matches(p: HubProject, typed: string): boolean {
-  const has = [p.name, p.id, p.group?.name, p.owner?.name, p.owner?.email].filter(Boolean).join(" ").toLowerCase();
+  const has = [p.name, p.id, p.description, ...(p.tags ?? []), p.group?.name, p.owner?.name, p.owner?.email].filter(Boolean).join(" ").toLowerCase();
   return typed.toLowerCase().split(/\s+/).every((word) => has.includes(word));
 }

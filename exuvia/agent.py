@@ -744,6 +744,23 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "describe_project",
+        "read_only": False,
+        "handler": "_tool_describe_project",
+        "description": (
+            "Set what the project is about, shown and searched in the hub's project list (only when asked). "
+            "Pass `description`, `tags` (the whole list) or both; empty removes."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "description": {"type": "string", "minLength": 0, "description": "a sentence or two, max 500 chars"},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "max 12, short, lower case"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "list_runs",
         "read_only": True,
         "handler": "_tool_list_runs",
@@ -1925,6 +1942,16 @@ class Agent:
             return False, str(e), {}
         return True, json.dumps({"id": ws.project.root.name, "name": ws.project.name, "was": before}), {}
 
+    def _tool_describe_project(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        if "description" not in args and "tags" not in args:
+            return False, "pass `description`, `tags` or both", {}
+        try:
+            ws.set_settings(description=args.get("description"), tags=args.get("tags"))
+        except ValueError as e:
+            return False, str(e), {}
+        return True, json.dumps({"description": ws.project.description, "tags": ws.project.tags}), {}
+
     def _tool_read_timeline(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
         node = args.get("node")
@@ -2640,6 +2667,7 @@ class Agent:
         return (
             f"## Project environment\n{self._packages_text()}\n{self._view_packages_text()}\n\n"
             f"## Run parameters\n{self._params_text()}"
+            + self._about_note()
             + (f"\n\n## Project notes\n{notes}" if notes else "")
             + self._run_identity_note()
             + self._integrations_note()
@@ -2763,6 +2791,13 @@ class Agent:
             "everything, run nodes, cancel runs and query outputs. When a change is asked for, say where the "
             "code comes from and describe the change to make there."
         )
+
+    def _about_note(self) -> str:
+        """What the project's settings say it is about."""
+        project = self.ws.project
+        about = [project.description, f"Tags: {', '.join(project.tags)}" if project.tags else ""]
+        text = "\n".join(a for a in about if a)
+        return f"\n\n## What this project is about\n{text}" if text else ""
 
     def _docs_note(self) -> str:
         """The project's README and the list of its documents, for the end of

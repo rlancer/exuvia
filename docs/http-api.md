@@ -7,7 +7,7 @@ headlessly or iframe the UI:
 |---|---|
 | `GET /api/project` | graph + per-node status, and every view with its state (`?params={...}` for one parameter set) |
 | `GET /api/config` | `{ai_enabled, model, project, executor, scheduler, version}`: whether the agent has a model and which, the project's name, the executor's kind and the scheduler (`internal` or `external`) |
-| `PATCH /api/project` | rename (`name`: one line, at most 100 characters; empty goes back to the id), set the timezone |
+| `PATCH /api/project` | rename (`name`: one line, at most 100 characters; empty goes back to the id), say what it is about (`description`: at most 500 characters; `tags`: the whole list, at most 12 of 30 characters; empty takes them out), set the timezone |
 | `GET /api/params`, `PUT/DELETE /api/params/{name}` | run parameters and the values that have run |
 | `GET /api/env` | the project's environment variables, the requests to set one and the proposed changes waiting for approval (`{variables: [{name, secret, value, readable, updated_at, updated_by}], requests: [{name, reason, origin, at}], changes: [{name, value, current, source?, reason, origin, at}]}`); a secret's `value` is always `null`, and `readable` is false for one the server cannot decrypt |
 | `DELETE /api/env/requests/{name}` | dismiss a request to set `name` (the agent's `request_secret`); `GET /api/env` lists them under `requests` |

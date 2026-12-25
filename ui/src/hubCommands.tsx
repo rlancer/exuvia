@@ -73,7 +73,7 @@ export function hubCommands(
         group: "Projects",
         // Its id where its name differs (two projects can share a name), and its group.
         detail: [p.name && p.name !== p.id ? p.id : "", p.group ? `in ${p.group.name}` : ""].filter(Boolean).join(" · ") || undefined,
-        keywords: [p.id, p.group?.name ?? "", p.owner?.name ?? "", p.description ?? "", "project", "switch"],
+        keywords: [p.id, p.group?.name ?? "", p.owner?.name ?? "", p.description ?? "", ...(p.tags ?? []), "project", "switch"],
         icon: <IconGraph />,
         // What is only open to everyone on the hub waits to be asked for.
         isTypedOnly: p.named === false || (opts.recent !== undefined && i >= opts.recent),

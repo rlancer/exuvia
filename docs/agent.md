@@ -29,7 +29,7 @@ the run id of a run still going), `list_runs`, `read_run` (run history: what
 a schedule or a cascade ran, with each run's error and log, or the log so far
 of one still going) and `cancel_run`, `read_timeline` (what the nodes
 posted, see "Timeline"), `define_param` /
-`delete_param`, `rename_project` (its display name; see [Renaming a project](hub.md#renaming-a-project)), `backfill` (replay a date range or list of a parameter's
+`delete_param`, `rename_project` (its display name; see [Renaming a project](hub.md#renaming-a-project)), `describe_project` (its description and tags; see [Describing and tagging a project](hub.md#describing-and-tagging-a-project)), `backfill` (replay a date range or list of a parameter's
 values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
 `read_data_file` (a CSV, TSV or Parquet file in the project, or JSON under
 `data/`: its columns, the values in each and how often, values that are one
