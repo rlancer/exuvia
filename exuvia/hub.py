@@ -38,7 +38,7 @@ from .db import HUB_STORES, database_url, shared_database
 from .executor import Executor, NoExecutor, RemoteExecutor
 from .pool import WarmPool
 from .sources import SourcePool
-from .project import VIEW_DIR, Project, clean_name, is_link
+from .project import ACTION_DIR, VIEW_DIR, Project, clean_name, is_link
 from .store import Store, project_scope, stored_paths_at
 
 PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -979,6 +979,7 @@ class Hub:
                 if path.is_file() and path.name not in keep:
                     path.unlink()
             await _remove_tree(target / VIEW_DIR)
+            await _remove_tree(target / ACTION_DIR)
             shutil.copytree(
                 source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", ".exuvia")
             )

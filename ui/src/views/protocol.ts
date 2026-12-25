@@ -78,7 +78,7 @@ export interface ViewBundle {
   /** The project documents it may read (`useDoc`), by short name; absent: none. */
   docs?: string[];
   /** What it may ask the page to do (`actions` in view.json); absent: nothing. */
-  actions?: ActionKind[];
+  actions?: ViewActionEntry[];
   /** Pre-compiled CJS bundle, CSS, line map and Tier-1 npm modules. */
   bundle: CompiledBundle;
 }
@@ -97,6 +97,7 @@ export type Method =
   | "fileBytes"
   | "fileDownload"
   | "integrations"
+  | "action"
   | ActionKind;
 
 /**
@@ -107,6 +108,19 @@ export type Method =
  */
 export type ActionKind = "copyLink" | "share" | "run" | "openExternal" | "connect";
 export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run", "openExternal", "connect"];
+/** An entry in `view.json`'s `actions` list: a built-in page action or `"action:<name>"` for a declared project action. */
+export type ViewActionEntry = ActionKind | `action:${string}`;
+
+/** Outcome of invoking a declared project action (`@exuvia.action`) from a view. */
+export type ActionOutcome = "ran" | "declined";
+
+/** Result of `action(name, args)` once the person confirms (or declines) in trusted host UI. */
+export interface ActionResult<T = unknown> {
+  outcome: ActionOutcome;
+  action: string;
+  result?: T;
+  refreshed?: string[];
+}
 
 /** Safe hub OAuth integration status exposed to views that declare the `connect` action (never tokens or emails). */
 export interface ViewIntegration {
@@ -375,6 +389,8 @@ export interface RequestArgs {
   integrations: Record<string, never>;
   /** Start an OAuth integration connect/reconnect flow in trusted host UI after a click (requires `"connect"` in `actions`). */
   connect: { id: string };
+  /** Invoke a declared project action (`actions/<name>.py`) after trusted host confirmation (requires `"action:<name>"` in `actions`). */
+  action: { name: string; args?: Record<string, unknown> };
 }
 
 export interface ParamsState {
@@ -406,6 +422,7 @@ export interface ResultOf {
   openExternal: ExternalLinkResult;
   integrations: ViewIntegration[];
   connect: ConnectResult;
+  action: ActionResult;
 }
 
 /** Where a view failed: compiling its files, or while running. */
@@ -509,6 +526,7 @@ const METHODS: ReadonlySet<string> = new Set<Method>([
   "fileBytes",
   "fileDownload",
   "integrations",
+  "action",
   ...ACTION_KINDS,
 ]);
 

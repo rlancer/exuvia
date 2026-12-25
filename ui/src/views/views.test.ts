@@ -4,7 +4,7 @@ import { ViewError, evaluateBundle } from "./loader";
 import { CHANNEL, NO_ACTIONS, isToFrame, isToHost, openTarget, type RunRequest, type ViewSession } from "./protocol";
 import { ViewBridge, actionRefusal, docOf, frameDocument, refusal, resolveOutput, selectNodesToRun, splitOutput, type BridgeOptions, type PageRunRequest } from "./host";
 import { ViewRunTracker, refreshScope, runConfirmCopy } from "./runTracker";
-import { actionUnavailable, displayName, overridesOf, viewSession } from "./frame";
+import { actionUnavailable, displayName, formatActionConfirm, overridesOf, viewSession } from "./frame";
 import { accessState, FULL_ACCESS } from "../Access";
 import { api } from "../api";
 import type { PageEvent } from "../pageEvents";
@@ -1122,6 +1122,61 @@ describe("view integrations & connect", () => {
     expect(by[2]).toMatchObject({ ok: false, error: expect.stringMatching(/needs a click/) });
     expect(by[3]).toMatchObject({ ok: true, result: { outcome: "connected", id: "schwab" } });
     expect(connected).toEqual(["schwab"]);
+  });
+
+  it("gates declared project actions behind manifest entry and user click, and formats confirm text", async () => {
+    expect(formatActionConfirm("start_combo", "Start {contracts} contracts (${max_risk_usd} max)?", { contracts: 5, max_risk_usd: 25 }))
+      .toContain("Start 5 contracts ($25 max)?");
+    expect(formatActionConfirm("start_combo", null, { contracts: 5 })).toContain("Run action start_combo");
+    expect(formatActionConfirm("stop_combo", null, {})).toBe("Run project action stop_combo?");
+
+    const sent: { id: number; ok: boolean; result?: unknown; error?: string }[] = [];
+    const frameWindow = { postMessage: (m: never) => sent.push(m) };
+    const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+    const calls: { name: string; args: Record<string, unknown> }[] = [];
+    let isActive = true;
+    const view = { name: "control", reads: [], actions: ["action:start_combo"], outputs: [] } as never;
+    const b = new ViewBridge(
+      frame,
+      view,
+      { params: {}, specs: [] },
+      false,
+      opts({
+        activated: () => isActive,
+        act: {
+          copyLink: async () => SESSION.address,
+          share: async () => {},
+          run: async () => ({ outcome: "already_fresh", started: [], requestId: null, params: {} }),
+          action: async (req) => {
+            calls.push(req);
+            return { outcome: "ran", action: req.name, result: { queued: true }, refreshed: ["status"] };
+          },
+        },
+      }),
+    );
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    const stop = b.start();
+    const ask = (id: number, method: string, args: unknown) =>
+      page.dispatchEvent(Object.assign(new Event("message"), { source: frameWindow, data: { channel: CHANNEL, type: "request", id, method, args } }));
+
+    // Undeclared action is refused.
+    ask(1, "action", { name: "other_action", args: {} });
+    // Declared action without click is refused.
+    isActive = false;
+    ask(2, "action", { name: "start_combo", args: { contracts: 5 } });
+    // Declared action with click succeeds.
+    isActive = true;
+    ask(3, "action", { name: "start_combo", args: { contracts: 5 } });
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    stop();
+    vi.unstubAllGlobals();
+
+    const by = Object.fromEntries(sent.map((m) => [m.id, m]));
+    expect(by[1]).toMatchObject({ ok: false, error: expect.stringMatching(/does not declare "action:other_action"/) });
+    expect(by[2]).toMatchObject({ ok: false, error: expect.stringMatching(/needs a click/) });
+    expect(by[3]).toMatchObject({ ok: true, result: { outcome: "ran", action: "start_combo", result: { queued: true }, refreshed: ["status"] } });
+    expect(calls).toEqual([{ name: "start_combo", args: { contracts: 5 } }]);
   });
 });
 

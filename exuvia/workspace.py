@@ -72,7 +72,7 @@ from .executor import (
     CappedLog, ExecRequest, ExecResult, Executor, LocalExecutor, NoExecutor, RemoteExecutor, make_executor,
 )
 from .isolation import Pool, Refused
-from .pool import WarmPool
+from .pool import WarmPool, kill as kill_proc, node_environ
 from .notify import failure_webhook, payload, reports, send
 from .node_outputs import NodeOutputsMixin
 from .publishing import PublishMixin
@@ -83,7 +83,7 @@ from .locks import Lock
 from .partitioned import PartitionError, sort_values
 from .pushing import SchemaViolation, UnreadablePush, save_pushed, validate_push_schema
 from .project import (
-    Graph, Node, Project, _hash, _validate_cron, check_stage, clean_name,
+    Graph, Node, Project, _hash, _validate_cron, check_stage, clean_name, coerce_action_args,
     doc_links, doc_name, doc_path, doc_title, same_code,
 )
 from .sharing import at_least
@@ -1048,6 +1048,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 {**n.to_dict(), **st.get(n.name, {}), "posted": posted.get(n.name)} for n in self.graph.nodes.values()
             ],
             "views": [self._view_dict(v, st) for v in self.graph.views.values()],
+            "actions": [a.to_dict() for a in self.graph.actions.values()],
             "stages": [g.to_dict() for g in self.graph.stages.values()],
         }
 
@@ -1066,6 +1067,117 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             snap = self.snapshot(resolved)
             self._snapshot = (key, time.monotonic(), snap)
             return snap
+
+    async def run_action(self, name: str, raw_args: Any = None) -> dict[str, Any]:
+        """Run a declared ``@exuvia.action`` under ``actions/<name>.py`` in an
+        isolated subprocess, with project/group/hub variables and fresh OAuth
+        integration tokens. Refreshes declared ``refreshes`` nodes on success.
+
+        Raises ``KeyError`` if the action does not exist, ``ValueError`` for
+        invalid arguments or a broken action file, ``TimeoutError`` if it
+        exceeds its timeout, and ``RuntimeError`` if the action fails."""
+        self.graph = self.project.load()
+        act = self.graph.actions.get(name)
+        if act is None:
+            raise KeyError(name)
+        if act.parse_error:
+            raise ValueError(f"Action `{name}` cannot run: {act.parse_error}")
+        args = coerce_action_args(act, raw_args)
+        env_rows, secret_rows = await asyncio.to_thread(self._run_rows)
+        redact = envvars.Redactor(secret_rows)
+        env = envvars.run_env(env_rows)
+
+        outcome = await asyncio.to_thread(
+            self._exec_action_sync,
+            act.name,
+            act.path,
+            args,
+            env,
+            act.timeout,
+        )
+        if outcome.get("timed_out"):
+            raise TimeoutError(f"Action `{name}` timed out after {act.timeout:g}s.")
+        if not outcome.get("ok"):
+            err = redact(str(outcome.get("error") or "Action failed.")) or "Action failed."
+            raise RuntimeError(err)
+
+        refreshed: list[str] = []
+        if act.refreshes:
+            targets = [n for n in act.refreshes if n in self.graph.nodes]
+            if targets:
+                refreshed = targets
+                self.spawn(self.run(targets, force=set(targets), trigger="action"))
+        return {"ok": True, "action": name, "result": outcome.get("result"), "refreshed": refreshed}
+
+    def _exec_action_sync(
+        self,
+        name: str,
+        rel_path: str,
+        args: dict[str, Any],
+        env: dict[str, str],
+        timeout: float,
+    ) -> dict[str, Any]:
+        import subprocess
+        import tempfile
+        from . import packages as packages_mod
+        from . import winjob
+
+        site_dir: Path | None = None
+        pkgs = getattr(self.executor, "packages", None)
+        if pkgs is not None:
+            site_dir = pkgs.ensure_for_run(lambda _line: None)
+        else:
+            pkgs_dir = getattr(self.executor, "packages_dir", None)
+            site_dir = packages_mod.ensure(
+                self.project.root,
+                pkgs_dir or self.project.root / ".exuvia" / "packages",
+                lambda _line: None,
+                shared=pkgs_dir is not None,
+            )
+
+        with tempfile.TemporaryDirectory(prefix="exuvia-action-", ignore_cleanup_errors=True) as tmp:
+            result_path = Path(tmp) / "result.json"
+            spec = {
+                "kind": "action",
+                "root": str(self.project.root),
+                "site": str(site_dir) if site_dir else None,
+                "action": name,
+                "path": rel_path,
+                "args": args,
+                "env": env,
+                "result_path": str(result_path),
+            }
+            spec_path = Path(tmp) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            proc_env = {**node_environ(), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+            flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            popen = winjob.popen if sys.platform == "win32" else subprocess.Popen
+            proc = popen(
+                [sys.executable, "-m", "exuvia.runner", str(spec_path)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                cwd=self.project.root,
+                env=proc_env,
+                creationflags=flags,
+                start_new_session=sys.platform != "win32",
+            )
+            try:
+                out_bytes, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                kill_proc(proc)
+                with suppress(Exception):
+                    proc.communicate(timeout=5)
+                return {"ok": False, "timed_out": True}
+            if result_path.is_file():
+                try:
+                    data = json.loads(result_path.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        return data
+                except ValueError:
+                    pass
+            tail = (out_bytes or b"").decode("utf-8", errors="replace").strip()[-500:]
+            return {"ok": False, "error": tail or f"Action exited with status {proc.returncode}."}
 
     # -- helper files ------------------------------------------------------
     def helper_users(self, rel: str) -> list[str]:

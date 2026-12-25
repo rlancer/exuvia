@@ -1,6 +1,6 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
 import type { SavedEvent, Usage } from "./chat";
-import type { ActionKind, CompiledBundle, RequestSeen, StepResult, ViewStep } from "./views/protocol";
+import type { CompiledBundle, RequestSeen, StepResult, ViewActionEntry, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
 import { runAllowed } from "./runGate";
@@ -576,8 +576,8 @@ export interface ProjectView {
   reads: string[];
   /** The project documents it shows the text of (`useDoc`), by short name: `README`, `plan`. */
   docs?: string[];
-  /** What it may ask the page to do (`copyLink`, `share`, `run`): `actions` in its view.json. */
-  actions?: ActionKind[];
+  /** What it may ask the page to do (`copyLink`, `share`, `run`, `openExternal`, `connect`, or `action:<name>`): `actions` in its view.json. */
+  actions?: ViewActionEntry[];
   /** Pinned on the canvas, rendered live in a card this size; null: a small card under what it reads. */
   canvas?: { width: number; height: number } | null;
   files: string[];
@@ -590,6 +590,26 @@ export interface ProjectView {
   live: string[];
   /** What a browser saw rendering this version (`api.reportView`); null: no page has rendered it yet. */
   browser?: { phase: ViewReport["phase"]; error: string | null; file: string | null; line?: number | null; at: number } | null;
+}
+
+export interface ProjectActionParam {
+  name: string;
+  type: string;
+  required: boolean;
+  default: unknown;
+}
+
+export interface ProjectAction {
+  name: string;
+  path: string;
+  description: string;
+  params: ProjectActionParam[];
+  confirm: string | null;
+  human_only: boolean;
+  refreshes: string[];
+  timeout: number;
+  parse_error: string | null;
+  line: number;
 }
 
 /** A replay of the graph over one parameter's values (`GET /api/backfill`, `backfill` events). */
@@ -691,6 +711,7 @@ export interface Project {
   params: ProjectParam[];
   nodes: GraphNode[];
   views: ProjectView[];
+  actions?: ProjectAction[];
   stages?: NodeStage[];
 }
 
@@ -746,7 +767,7 @@ export interface ViewBundleResponse extends CompiledBundle {
   entry: string;
   reads: string[];
   docs?: string[];
-  actions?: ActionKind[];
+  actions?: ViewActionEntry[];
   hash: string;
 }
 
@@ -759,7 +780,7 @@ export interface PostView {
   entry: string;
   reads: string[];
   docs?: string[];
-  actions?: ActionKind[];
+  actions?: ViewActionEntry[];
   hash: string;
   outputs: (ViewOutput & { run_id: string | null })[];
   params: Record<string, unknown>;
@@ -1292,6 +1313,13 @@ export const api = {
       ...(opts?.forceUpstream ? { force_upstream: true } : {}),
       params: Object.keys(params).length ? params : null,
     }),
+  /** Run a declared project action (`POST /api/actions/{name}`). */
+  runAction: (name: string, args: Record<string, unknown> = {}) =>
+    req<{ ok: boolean; action: string; result: unknown; refreshed: string[] }>(
+      "POST",
+      `/api/actions/${encodeURIComponent(name)}`,
+      { args },
+    ),
   /** Run every stale, new or failed node, at the graph's parameters. */
   runStale: () => runReq<RunBatchResponse>("POST", "/api/run", { force: false, params: graphParamsBody() }),
   /** Run every node, fresh ones too, at the graph's parameters. */

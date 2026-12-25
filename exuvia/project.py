@@ -89,8 +89,24 @@ VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs
 VIEW_CARD_SUFFIXES = (".png", ".jpg", ".jpeg")
 # What a view may ask the page to do (`actions` in view.json), by the name of
 # the `exuvia` function that asks. The page does each in its own UI, after a
-# click in the view, and only for someone allowed to.
+# click in the view, and only for someone allowed to. A project action declared
+# under ``actions/<name>.py`` is allowed by listing ``"action:<name>"``.
 VIEW_ACTIONS = ("copyLink", "share", "run", "openExternal", "connect")
+ACTION_DIR = "actions"
+ACTION_PREFIX = "action:"
+ACTION_TIMEOUT_MAX = 300.0
+ACTION_CONFIRM_MAX = 300
+
+
+def is_view_action(entry: Any) -> bool:
+    """Whether ``entry`` is a valid ``actions`` entry in ``view.json``."""
+    if not isinstance(entry, str):
+        return False
+    if entry in VIEW_ACTIONS:
+        return True
+    if entry.startswith(ACTION_PREFIX):
+        return bool(NODE_NAME.match(entry[len(ACTION_PREFIX) :]))
+    return False
 # A view pinned on the canvas (``"canvas": true`` or ``{"width", "height"}``)
 # renders live in a card of this size, in pixels, unless it names its own.
 VIEW_CANVAS_DEFAULT = {"width": 560, "height": 360}
@@ -232,10 +248,43 @@ class Stage:
 
 
 @dataclass
+class ActionParam:
+    """One argument of a declared project action (``actions/<name>.py``)."""
+
+    name: str
+    type: str = "any"  # "string" | "integer" | "number" | "boolean" | "object" | "array" | "any"
+    required: bool = True
+    default: Any = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Action:
+    """A declared project action under ``actions/<name>.py``."""
+
+    name: str
+    path: str
+    description: str = ""
+    params: list[ActionParam] = field(default_factory=list)
+    confirm: str | None = None
+    human_only: bool = True
+    refreshes: list[str] = field(default_factory=list)
+    timeout: float = 30.0
+    parse_error: str | None = None
+    line: int = 1
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class Graph:
     nodes: dict[str, Node]
     views: dict[str, View] = field(default_factory=dict)
     stages: dict[str, Stage] = field(default_factory=dict)
+    actions: dict[str, Action] = field(default_factory=dict)
     # Built on first use: a graph's nodes and their deps do not change once
     # Project.load returns it (a change loads a new Graph). Without them,
     # downstream() scanned every node and effective_params() walked every
@@ -377,6 +426,7 @@ class Project:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
         self.nodes_dir = self.root / "nodes"
+        self.actions_dir = self.root / ACTION_DIR
         self.lib_dir = self.root / HELPER_DIR
         self.views_dir = self.root / VIEW_DIR
         self.docs_dir = self.root / DOC_DIR
@@ -504,6 +554,10 @@ class Project:
         with suppress(OSError), os.scandir(self.nodes_dir) as it:
             for e in it:
                 add(e.path)
+        add(str(self.actions_dir))
+        with suppress(OSError), os.scandir(self.actions_dir) as it:
+            for e in it:
+                add(e.path)
         for base, skip_top in ((self.lib_dir, False), (self.views_dir, True)):
             for dirpath, dirnames, filenames in os.walk(base):
                 top = skip_top and dirpath == str(base)
@@ -599,7 +653,18 @@ class Project:
                     except ValueError as e:
                         n.parse_error = str(e)
         graph.stages = self.parse_stages(graph.nodes)
-        graph.views = {v.name: v for v in (self.parse_view(name, names) for name in self.view_names())}
+        graph.actions = {}
+        for path in self.action_files():
+            act = parse_action(path, self.root)
+            if act.parse_error is None and act.refreshes:
+                unknown_ref = [r for r in act.refreshes if r not in names]
+                if unknown_ref:
+                    act.parse_error = f"Refreshes unknown node(s): {', '.join(unknown_ref)}."
+            graph.actions[act.name] = act
+        action_names = set(graph.actions)
+        graph.views = {
+            v.name: v for v in (self.parse_view(name, names, action_names) for name in self.view_names())
+        }
         return graph
 
     def parse_stages(self, nodes: dict[str, Node]) -> dict[str, Stage]:
@@ -831,7 +896,18 @@ class Project:
         """``(view name, project-relative path)`` for every file of every view."""
         return [(name, f"{VIEW_DIR}/{name}/{rel}") for name in self.view_names() for rel in self.view_files(name)]
 
-    def parse_view(self, name: str, nodes: set[str]) -> View:
+    def action_files(self) -> list[Path]:
+        """Declared action Python files under ``actions/``."""
+        if not self.actions_dir.is_dir() or is_link(self.actions_dir):
+            return []
+        files = []
+        for p in sorted(self.actions_dir.iterdir()):
+            if p.suffix != ".py" or p.name.startswith(".") or p.name.startswith("_") or is_link(p) or not p.is_file():
+                continue
+            files.append(p)
+        return files
+
+    def parse_view(self, name: str, nodes: set[str], actions: set[str] | None = None) -> View:
         """Read one view folder statically. A missing or broken manifest, a
         missing entry file or a read of a node that does not exist is an error
         on the view; the view is listed all the same."""
@@ -882,6 +958,14 @@ class Project:
         unknown = [r for r in view.reads if r not in nodes]
         if unknown:
             errors.append(f"Reads unknown node(s): {', '.join(unknown)}.")
+        if actions is not None:
+            unknown_actions = [
+                a[len(ACTION_PREFIX) :]
+                for a in view.actions
+                if a.startswith(ACTION_PREFIX) and a[len(ACTION_PREFIX) :] not in actions
+            ]
+            if unknown_actions:
+                errors.append(f"Declares unknown action(s): {', '.join(unknown_actions)}.")
         view.parse_error = " ".join(errors) or None
         return view
 
@@ -1787,10 +1871,12 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
             )
     actions = raw.get("actions")
     if actions is not None:
-        if isinstance(actions, list) and all(a in VIEW_ACTIONS for a in actions):
+        if isinstance(actions, list) and all(is_view_action(a) for a in actions):
             clean["actions"] = list(dict.fromkeys(actions))
         else:
-            problems.append(f"`actions` must be a list of what the view may ask the page to do: {', '.join(VIEW_ACTIONS)}.")
+            problems.append(
+                f"`actions` must be a list of {', '.join(VIEW_ACTIONS)}, or \"action:<name>\" for a declared project action."
+            )
     canvas = raw.get("canvas")
     if canvas is not None:
         try:
@@ -1963,3 +2049,192 @@ def coerce_param(name: str, ptype: str, value: Any, today: Callable[[], str]) ->
         return str(value)
     except (TypeError, ValueError) as e:
         raise ValueError(f"parameter `{name}` expects a {ptype}, got {value!r}") from e
+
+
+def _is_action_decorator(dec: ast.expr) -> ast.Call | bool:
+    target = dec.func if isinstance(dec, ast.Call) else dec
+    is_action = (isinstance(target, ast.Attribute) and target.attr == "action") or (
+        isinstance(target, ast.Name) and target.id == "action"
+    )
+    if not is_action:
+        return False
+    return dec if isinstance(dec, ast.Call) else True
+
+
+def _annotation_type(ann: ast.expr | None) -> str:
+    """Map a Python type annotation AST to a JSON-friendly ActionParam type."""
+    if ann is None:
+        return "any"
+    # Unwrap `T | None` / `Optional[T]`
+    if isinstance(ann, ast.BinOp) and isinstance(ann.op, ast.BitOr):
+        parts = [p for p in (ann.left, ann.right) if not (isinstance(p, ast.Constant) and p.value is None)]
+        if len(parts) == 1:
+            return _annotation_type(parts[0])
+        return "any"
+    if isinstance(ann, ast.Subscript):
+        base = ann.value.id if isinstance(ann.value, ast.Name) else (
+            ann.value.attr if isinstance(ann.value, ast.Attribute) else ""
+        )
+        if base == "Optional":
+            return _annotation_type(ann.slice)
+        if base in ("dict", "Dict", "Mapping"):
+            return "object"
+        if base in ("list", "List", "Sequence", "tuple", "Tuple"):
+            return "array"
+        return "any"
+    if isinstance(ann, ast.Name):
+        return {
+            "str": "string",
+            "int": "integer",
+            "float": "number",
+            "bool": "boolean",
+            "dict": "object",
+            "list": "array",
+        }.get(ann.id, "any")
+    return "any"
+
+
+def parse_action(path: Path, root: Path) -> Action:
+    """Read one ``actions/<name>.py`` file statically via AST."""
+    act = Action(name=path.stem, path=path.relative_to(root).as_posix())
+    if not NODE_NAME.match(act.name):
+        act.parse_error = "Action file name must be a snake_case identifier."
+        return act
+    try:
+        text = path.read_text(encoding="utf-8")
+        tree = ast.parse(text.replace("\r\n", "\n").replace("\r", "\n"))
+    except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as e:
+        act.parse_error = f"Could not parse action: {e}"
+        return act
+    fn: ast.FunctionDef | None = None
+    call: ast.Call | bool = False
+    for item in tree.body:
+        if isinstance(item, ast.FunctionDef):
+            for dec in item.decorator_list:
+                found = _is_action_decorator(dec)
+                if found:
+                    fn, call = item, found
+                    break
+        if fn:
+            break
+    if fn is None:
+        act.parse_error = "No function decorated with @exuvia.action found."
+        return act
+    act.line = fn.lineno
+    act.description = (ast.get_docstring(fn) or ast.get_docstring(tree) or "").strip()
+    if fn.args.vararg is not None or fn.args.kwarg is not None:
+        act.parse_error = "@exuvia.action functions must declare explicit parameters (no *args or **kwargs)."
+        return act
+    pos_args = list(fn.args.posonlyargs) + list(fn.args.args)
+    pos_defaults = [None] * (len(pos_args) - len(fn.args.defaults)) + list(fn.args.defaults)
+    params: list[ActionParam] = []
+    for arg, default_node in list(zip(pos_args, pos_defaults, strict=True)) + list(
+        zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True)
+    ):
+        has_default = default_node is not None
+        default_val: Any = None
+        if has_default:
+            try:
+                default_val = ast.literal_eval(default_node)
+            except (ValueError, TypeError):
+                act.parse_error = f"Default for parameter `{arg.arg}` must be a literal."
+                return act
+        params.append(
+            ActionParam(
+                name=arg.arg,
+                type=_annotation_type(arg.annotation),
+                required=not has_default,
+                default=default_val,
+            )
+        )
+    act.params = params
+    if isinstance(call, ast.Call):
+        for kw in call.keywords:
+            if kw.arg is None:
+                act.parse_error = "@exuvia.action arguments must be literal keyword arguments."
+                return act
+            try:
+                val = ast.literal_eval(kw.value)
+            except (ValueError, TypeError):
+                act.parse_error = f"@exuvia.action({kw.arg}=...) must be a literal."
+                return act
+            if kw.arg == "confirm":
+                if val is not None and (not isinstance(val, str) or len(val.strip()) > ACTION_CONFIRM_MAX):
+                    act.parse_error = f"confirm must be a string of at most {ACTION_CONFIRM_MAX} characters."
+                    return act
+                act.confirm = val.strip() if isinstance(val, str) and val.strip() else None
+            elif kw.arg == "human_only":
+                if not isinstance(val, bool):
+                    act.parse_error = "human_only must be a boolean."
+                    return act
+                act.human_only = val
+            elif kw.arg == "refreshes":
+                if val is not None:
+                    if not isinstance(val, list) or not all(isinstance(r, str) and NODE_NAME.match(r) for r in val):
+                        act.parse_error = "refreshes must be a list of node names."
+                        return act
+                    act.refreshes = list(dict.fromkeys(val))
+            elif kw.arg == "timeout":
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 1 or val > ACTION_TIMEOUT_MAX:
+                    act.parse_error = f"timeout must be between 1 and {int(ACTION_TIMEOUT_MAX)} seconds."
+                    return act
+                act.timeout = float(val)
+            else:
+                act.parse_error = f"Unknown @exuvia.action option: {kw.arg!r}."
+                return act
+    return act
+
+
+def coerce_action_args(action: Action, raw_args: Any) -> dict[str, Any]:
+    """Validate and normalize ``raw_args`` against ``action.params``."""
+    import math
+
+    if raw_args is None:
+        raw_args = {}
+    if not isinstance(raw_args, dict):
+        raise ValueError("Action arguments must be a JSON object.")
+    by_name = {p.name: p for p in action.params}
+    unknown = sorted(set(raw_args) - set(by_name))
+    if unknown:
+        raise ValueError(f"Unknown argument(s) for action `{action.name}`: {', '.join(unknown)}.")
+    out: dict[str, Any] = {}
+    for p in action.params:
+        if p.name not in raw_args:
+            if p.required:
+                raise ValueError(f"Missing required argument `{p.name}` for action `{action.name}`.")
+            out[p.name] = p.default
+            continue
+        val = raw_args[p.name]
+        if val is None:
+            if p.required and p.type != "any":
+                raise ValueError(f"Argument `{p.name}` cannot be null.")
+            out[p.name] = None
+            continue
+        if p.type == "string":
+            if not isinstance(val, str):
+                raise ValueError(f"Argument `{p.name}` expects a string.")
+            out[p.name] = val
+        elif p.type == "boolean":
+            if not isinstance(val, bool):
+                raise ValueError(f"Argument `{p.name}` expects a boolean.")
+            out[p.name] = val
+        elif p.type == "integer":
+            if isinstance(val, bool) or not isinstance(val, int):
+                raise ValueError(f"Argument `{p.name}` expects an integer.")
+            out[p.name] = val
+        elif p.type == "number":
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+                raise ValueError(f"Argument `{p.name}` expects a finite number.")
+            out[p.name] = float(val) if isinstance(val, float) else val
+        elif p.type == "object":
+            if not isinstance(val, dict):
+                raise ValueError(f"Argument `{p.name}` expects an object.")
+            out[p.name] = val
+        elif p.type == "array":
+            if not isinstance(val, list):
+                raise ValueError(f"Argument `{p.name}` expects an array.")
+            out[p.name] = val
+        else:
+            out[p.name] = val
+    return out
+

@@ -1196,8 +1196,9 @@ def _import_project_from_source(root: Path) -> None:
         return finder(entry)
 
     sys.path_hooks.insert(0, hook)
-    for entry in [e for e in sys.path_importer_cache if ours(e)]:
-        del sys.path_importer_cache[entry]  # found before the hook (the warm imports scan the cwd)
+    for entry in list(sys.path_importer_cache):
+        if ours(entry):
+            sys.path_importer_cache.pop(entry, None)  # found before the hook (the warm imports scan the cwd)
 
 
 def _load_python_node(root: Path, path: Path, name: str):
@@ -1213,6 +1214,43 @@ def _load_python_node(root: Path, path: Path, name: str):
         if callable(value) and hasattr(value, "__exuvia__") and getattr(value, "__module__", None) == module.__name__:
             return value
     raise RuntimeError("No function decorated with @exuvia.node found in module.")
+
+
+def _load_python_action(root: Path, path: Path, name: str):
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    _import_project_from_source(root)
+    mod = f"exuvia_actions.{name}"
+    spec = importlib.util.spec_from_file_location(mod, path, loader=_FromSource(mod, str(path)))
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for value in vars(module).values():
+        if callable(value) and hasattr(value, "__exuvia_action__") and getattr(value, "__module__", None) == module.__name__:
+            return value
+    raise RuntimeError("No function decorated with @exuvia.action found in module.")
+
+
+def execute_action(spec: dict[str, Any]) -> dict[str, Any]:
+    """Run one declared ``@exuvia.action`` function in this isolated subprocess."""
+    root = Path(spec["root"])
+    os.chdir(root)
+    if spec.get("site"):
+        import site
+
+        site.addsitedir(spec["site"])
+    os.environ.update(spec.get("env") or {})
+    fn = _load_python_action(root, root / spec["path"], spec["action"])
+    args = spec.get("args") or {}
+    raw = fn(**args)
+    if raw is None:
+        raw = {"ok": True}
+    # Verify JSON-serializability inside the runner so the parent gets a clean error.
+    try:
+        json.dumps(raw, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        raise TypeError(f"Action `{spec['action']}` must return a JSON-serializable value: {e}") from e
+    return {"result": raw}
 
 
 def execute(spec: dict[str, Any]) -> dict[str, Any]:
@@ -1604,14 +1642,24 @@ def main() -> None:
         else:
             spec_path = sys.argv[1]
         spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
-        doing(f"running the node {spec['node']}")
-        try:
-            result = {"ok": True, **execute(spec)}
-        except BaseException as e:  # noqa: BLE001 — report everything to the parent
-            tb = _node_traceback(e)
-            sys.stdout.flush()  # what the node printed comes first in the log
-            sys.stderr.write(tb)
-            result = {"ok": False, "error": f"{type(e).__name__}: {e}", "traceback": tb}
+        if spec.get("kind") == "action":
+            doing(f"running the action {spec['action']}")
+            try:
+                result = {"ok": True, **execute_action(spec)}
+            except BaseException as e:  # noqa: BLE001 — report everything to the parent
+                tb = _node_traceback(e)
+                sys.stdout.flush()
+                sys.stderr.write(tb)
+                result = {"ok": False, "error": f"{type(e).__name__}: {e}", "traceback": tb}
+        else:
+            doing(f"running the node {spec['node']}")
+            try:
+                result = {"ok": True, **execute(spec)}
+            except BaseException as e:  # noqa: BLE001 — report everything to the parent
+                tb = _node_traceback(e)
+                sys.stdout.flush()  # what the node printed comes first in the log
+                sys.stderr.write(tb)
+                result = {"ok": False, "error": f"{type(e).__name__}: {e}", "traceback": tb}
         peak = _peak_rss_mb()
         if peak is not None:
             result["peak_rss_mb"] = peak

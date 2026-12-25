@@ -90,6 +90,10 @@ class AgentReq(BaseModel):
     selected: str | None = None
 
 
+class ActionReq(BaseModel):
+    args: dict[str, Any] = {}
+
+
 def _sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
@@ -314,6 +318,47 @@ def project_router(
         ctx.agent.cancel(session_id)
         ctx.agent.reset(session_id)
         return {"ok": True}
+
+    @r.post("/actions/{name}")
+    async def run_project_action(
+        name: str,
+        body: ActionReq,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Run a declared ``@exuvia.action`` under ``actions/<name>.py``.
+        When ``human_only=True`` (the default), refuses agent tokens, API keys,
+        share links, and non-interactive callers (requires a browser session)."""
+        if not NODE_NAME.match(name):
+            raise HTTPException(400, "Invalid action name.")
+        ws = ctx.ws
+        ws.graph = ws.project.load()
+        act = ws.graph.actions.get(name)
+        if act is None:
+            raise HTTPException(404, f"Unknown action: {name}")
+        if act.human_only:
+            ident = auth.current()
+            if ident is not None:
+                if ident.method not in ("headers", "oidc"):
+                    raise HTTPException(
+                        403,
+                        f"Action '{name}' requires an interactive browser session (human_only=True).",
+                    )
+            elif request.headers.get("authorization"):
+                raise HTTPException(
+                    403,
+                    f"Action '{name}' requires an interactive browser session (human_only=True).",
+                )
+        try:
+            return await ws.run_action(name, body.args)
+        except KeyError:
+            raise HTTPException(404, f"Unknown action: {name}") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except TimeoutError as e:
+            raise HTTPException(504, str(e)) from e
+        except RuntimeError as e:
+            raise HTTPException(500, str(e)) from e
 
     return r
 

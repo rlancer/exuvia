@@ -18,7 +18,7 @@ import { Token } from "@astryxdesign/core/Token";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { api, HUB_PROJECT, type GraphNode, type Project, type ProjectParam, type ProjectView } from "./api";
+import { api, HUB_PROJECT, type GraphNode, type Project, type ProjectAction, type ProjectParam, type ProjectView } from "./api";
 import { appUrl } from "./appMode";
 import { fileOrder, missingNpmPackage } from "./views/files";
 import type { FrameError, FrameStatus } from "./views/host";
@@ -207,6 +207,7 @@ export function Views(props: {
             key={view.name}
             view={view}
             nodes={props.nodes}
+            actions={at?.actions ?? project?.actions}
             params={state}
             specs={at?.params ?? []}
             overrides={overrides}
@@ -254,6 +255,7 @@ function Placeholder(props: { children: ReactNode }) {
 function ViewPane(props: {
   view: ProjectView;
   nodes: GraphNode[];
+  actions?: ProjectAction[];
   params: ParamsState;
   specs: ProjectParam[];
   overrides: Params;
@@ -480,6 +482,7 @@ function ViewPane(props: {
             key={view.hash}
             view={view}
             nodes={props.nodes}
+            actions={props.actions}
             params={params}
             dark={dark}
             hidden={pane !== "view"}
