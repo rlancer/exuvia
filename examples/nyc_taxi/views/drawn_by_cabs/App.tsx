@@ -328,7 +328,7 @@ export default function App() {
                 <circle cx="12.5" cy="8" r="2" />
                 <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
               </svg>
-              Open project
+              Workbench
             </a>
           )}
           {f && !exploring && (
@@ -462,7 +462,7 @@ export default function App() {
                     <circle cx="12.5" cy="8" r="2" />
                     <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
                   </svg>
-                  Open the project
+                  Open the workbench
                 </a>
               )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/nyc_taxi">Read the source</a>
