@@ -416,19 +416,21 @@ function ExternalCitationsSection() {
     }
   };
 
+  const hubAllowsAny = pol?.hub_domains.length === 1 && pol.hub_domains[0] === "*";
+
   return (
     <Collapsible
       xstyle={styles.section}
       trigger={
         <Trigger
           icon={<IconLink />}
-          label="External citations"
+          label="External links"
           end={
             pol?.domains.length ? (
               <Badge variant="info" label={pol.domains.length} />
             ) : (
               <Text type="supporting" color="secondary">
-                Closed
+                Off
               </Text>
             )
           }
@@ -437,27 +439,36 @@ function ExternalCitationsSection() {
     >
       <VStack gap={3} xstyle={styles.body}>
         <Text type="supporting" color="secondary">
-          Views cannot open external links by default. Opt in to approved HTTPS citation domains under hub policy.
+          Lets views open approved HTTPS websites in a new tab when a reader clicks a link (after confirmation). Does not give views background network access or change what Python nodes can reach.
         </Text>
         {pol && !pol.hub_enabled && (
           <Banner
             status="info"
-            title="Disabled by hub policy"
-            description="Set EXUVIA_EXTERNAL_LINK_DOMAINS on the server to allow project owners to opt in to HTTPS citation domains."
+            title="Disabled on this server"
+            description="External links from views are off by default. Set EXUVIA_EXTERNAL_LINK_DOMAINS on the server to a comma-separated list of hosts (e.g. example.org, *.nih.gov), or * to let project owners approve specific public HTTPS domains."
           />
         )}
         {pol?.hub_enabled && (
           <Text type="supporting" color="secondary">
-            Hub allows: <Code>{pol.hub_domains.join(", ")}</Code>
+            {hubAllowsAny ? (
+              <>
+                Server allows any public HTTPS domain (<Code>*</Code>). List the specific domains this project may link to below.
+              </>
+            ) : (
+              <>
+                Server allows: <Code>{pol.hub_domains.join(", ")}</Code>
+              </>
+            )}
           </Text>
         )}
         {err && <Banner status="error" title={err} />}
-        {saved && <Banner status="success" title="External citation policy saved" />}
+        {saved && <Banner status="success" title="External link policy saved" />}
         {pol?.can_manage ? (
           <VStack gap={2}>
             <TextInput
               size="sm"
               label="Approved HTTPS domains"
+              description="Comma-separated hostnames or *.subdomain patterns. A bare * is only supported on the server variable, not per project."
               placeholder="example.org, *.nih.gov"
               value={domainsText}
               isDisabled={busy || !pol.hub_enabled}
@@ -465,7 +476,8 @@ function ExternalCitationsSection() {
             />
             <CheckboxInput
               size="sm"
-              label="Allow direct URLs (not verified in a read output)"
+              label="Allow links not in a node output"
+              description="By default, a view can only open an exact URL found in a node output it reads. Turn this on to allow any HTTPS URL on the approved domains above."
               value={allowDirect}
               isDisabled={busy || !pol.hub_enabled}
               onChange={setAllowDirect}

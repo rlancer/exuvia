@@ -282,7 +282,7 @@ def check_external_link(
     if not hub_domains:
         return {
             "allowed": False, "url": url, "origin": origin, "host": host,
-            "reason": f"external citations are disabled by hub policy ({ENV_EXTERNAL_LINK_DOMAINS} is not set)",
+            "reason": f"external links from views are disabled by hub policy ({ENV_EXTERNAL_LINK_DOMAINS} is not set on the server)",
             "verified_from_output": False,
         }
     if not host_matches(host, hub_domains):
@@ -297,7 +297,7 @@ def check_external_link(
     if not proj_domains:
         return {
             "allowed": False, "url": url, "origin": origin, "host": host,
-            "reason": "this project has not opted in to external citation domains",
+            "reason": "this project has not approved any external link domains in Settings -> External links",
             "verified_from_output": False,
         }
     if not host_matches(host, proj_domains):
@@ -352,7 +352,7 @@ def check_external_link(
     elif not proj_pol.get("allow_direct_urls", False):
         return {
             "allowed": False, "url": url, "origin": origin, "host": host,
-            "reason": "external citations must reference a URL field in a declared output (or enable allow_direct_urls in project settings)",
+            "reason": "external links must match a URL field in a declared read output (or enable allow_direct_urls in Settings -> External links)",
             "verified_from_output": False,
         }
 
