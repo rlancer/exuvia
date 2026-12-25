@@ -5,6 +5,7 @@ import {
   type SimpleIcon,
 } from "simple-icons";
 
+import alpaca from "../assets/connectors/alpaca.svg";
 import amazonS3 from "../assets/connectors/amazons3.svg";
 import codex from "../assets/connectors/codex.svg";
 import dataApi from "../assets/connectors/data-api.svg";
@@ -12,6 +13,7 @@ import desktop from "../assets/connectors/desktop.svg";
 import ducklake from "../assets/connectors/ducklake.svg";
 import email from "../assets/connectors/email.svg";
 import iceberg from "../assets/connectors/iceberg.svg";
+import kalshi from "../assets/connectors/kalshi.svg";
 import kerberos from "../assets/connectors/kerberos.jpg";
 import lobster from "../assets/connectors/lobster.svg";
 import moomoo from "../assets/connectors/moomoo.svg";
@@ -20,12 +22,41 @@ import oauth from "../assets/connectors/oauth.svg";
 import openAI from "../assets/connectors/openai.svg";
 import oracle from "../assets/connectors/oracle.svg";
 import portkey from "../assets/connectors/portkey.png";
+import publicData from "../assets/connectors/public-data.svg";
+import schwab from "../assets/connectors/schwab.svg";
 import slack from "../assets/connectors/slack.svg";
 import sso from "../assets/connectors/sso.svg";
+import { catalogs, mcpPresets, plugins } from "./manifests";
 
 export type ConnectorIcon = SimpleIcon | ImageMetadata;
+/** `docs` is a docs page, or a path of the site when it starts with a slash. */
 type Entry = [name: string, method: string, description: string, docs: string, icon: ConnectorIcon];
 const oauthDocs = "deploying/#admin-configured-integrations-oauth-20";
+
+/** The mark of each thing exuvia bundles, by its manifest's ID, and the name to show where the mark's own is better. */
+const MARKS: Record<string, [icon: ConnectorIcon, name?: string]> = {
+  alpaca: [alpaca],
+  bigquery_public: [siGooglebigquery, "Google BigQuery"],
+  clickhouse: [siClickhouse],
+  huggingface: [siHuggingface],
+  iceberg_rest: [iceberg, "Apache Iceberg"],
+  kalshi: [kalshi],
+  moomoo: [moomoo],
+  public_s3: [publicData],
+  schwab: [schwab],
+};
+function bundled(id: string, name: string, method: string, description: string, docs: string): Entry {
+  const mark = MARKS[id];
+  if (!mark) throw new Error(`exuvia bundles ${id}, which has no mark for the connectors page: add one to MARKS in src/lib/connectors.ts.`);
+  return [mark[1] ?? name, method, description, docs, mark[0]];
+}
+const bundledCatalogs = catalogs.map((c) =>
+  bundled(c.id, c.name, c.integration_id ? "Catalog + OAuth" : "Catalog plugin", c.description, c.id === "public_s3" ? "/datasets/" : "data-sources/#bundled-data-catalogs"));
+// A plugin that is a catalog's sign-in is in that catalog's entry.
+const bundledPlugins = plugins
+  .filter((p) => !catalogs.some((c) => c.integration_id === p.id))
+  .map((p) => bundled(p.id, p.name, "OAuth plugin", p.description, p.id === "alpaca" ? "data-sources/#alpaca-market-data" : oauthDocs));
+const bundledServers = mcpPresets.map((m) => bundled(m.name, m.title, "MCP server", m.description, "agent"));
 export const catalog: { title: string; entries: Entry[] }[] = [
   {
     title: "Databases and lakes",
@@ -34,22 +65,20 @@ export const catalog: { title: string; entries: Entry[] }[] = [
       ["PostgreSQL", "Hub connection", "Run a read-only query in Postgres with a project grant. The hub keeps the credentials.", "hub/#project-grants-for-secrets-and-databases", siPostgresql],
       ["Oracle", "Hub connection", "Grant a project access to an Oracle account and run native SQL on the database.", "hub/#grant-and-test-an-oracle-connection", oracle],
       ["ClickHouse", "Hub connection", "Run a read-only query in ClickHouse with a project grant. The hub keeps the credentials.", "hub/#project-grants-for-secrets-and-databases", siClickhouse],
-      ["ClickHouse", "Catalog plugin", "Browse a server's tables and join them in SQL, with filters pushed down.", "data-sources", siClickhouse],
       ["MySQL", "DuckDB extension", "Query an existing MySQL database by alias.", "attach", siMysql],
       ["SQLite", "DuckDB extension", "Attach a local database file to a SQL node.", "attach", siSqlite],
       ["DuckDB", "Built in", "Query saved outputs or attach another DuckDB file.", "attach", siDuckdb],
       ["MotherDuck", "DuckDB extension", "Use an md: connection to query a hosted database.", "attach", motherduck],
       ["DuckLake", "DuckDB extension", "Read tables from a DuckLake catalog.", "attach", ducklake],
-      ["Apache Iceberg", "Catalog plugin", "Attach any Iceberg REST catalog (R2 Data Catalog, Polaris, Lakekeeper, Tabular) with iceberg_rest or by endpoint.", "data-sources", iceberg],
-      ["Google BigQuery", "Catalog + OAuth", "Browse and query bigquery-public-data or your own GCP datasets with the bundled OAuth plugin and dry-run byte caps.", "data-sources", siGooglebigquery],
-      ["Hugging Face Datasets", "Catalog plugin", "Stream public or gated Parquet, CSV and JSONL datasets over hf:// directly in SQL nodes.", "data-sources", siHuggingface],
       ["Lobster", "Built in", "Configure the Iceberg lake with project secrets and attach it by name.", "attach", lobster],
+      ...bundledCatalogs,
     ],
   },
   {
     title: "APIs and accounts",
     entries: [
-      ["Moomoo", "Bundled plugin", "Install the read-only OAuth plugin to fetch quotes, option chains and positions.", oauthDocs, moomoo],
+      ...bundledPlugins,
+      ...bundledServers,
       ["OAuth 2.0", "Hub configuration", "Configure a provider or install a plugin so editors connect accounts in Data → Connections & OAuth.", oauthDocs, oauth],
       ["REST APIs", "Python package", "Install a client library and fetch records in a Python node.", "packages", siPython],
       ["Desktop sources", "Push nodes", "Send data from a licensed terminal to the hub without moving the client.", "push-nodes", desktop],

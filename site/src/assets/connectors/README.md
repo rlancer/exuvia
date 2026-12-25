@@ -16,4 +16,5 @@ the dark theme's foreground color. Brand marks belong to their respective owners
 | MotherDuck | Footprints from the [header logo](https://motherduck.com/) |
 | Portkey | [Portkey site icon](https://framerusercontent.com/images/pkFK3AGXHirogqiN67JGtlnMVM.png) |
 
-The desktop, email, Data API and SSO symbols are drawn for this site.
+The desktop, email, Data API, SSO, public data, Alpaca, Schwab and Kalshi
+symbols are drawn for this site; the last three stand in for the brands' marks.

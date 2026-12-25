@@ -15,6 +15,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type GraphNode, type Project } from "./api";
+import { NO_FIND, type Dataset } from "./dataCatalog";
 import { InstallCatalogDialog, SourceExplorerPane, SourcesOverviewPane, useDataSources } from "./DataSources";
 import { DataTab } from "./Inspector";
 import { RowsTable, useAskedRows, useTableStatsRead, type OutputPart } from "./NodeOutput";
@@ -66,6 +67,9 @@ export default function DataPage(props: {
   const tables = useMemo(() => dataTables(project.nodes), [project.nodes]);
   const ds = useDataSources(props.envRefreshKey, props.onEnvChanged);
   const [installing, setInstalling] = useState(false);
+  // Kept here, so that Back from a dataset is to the search it was found in.
+  const [find, setFind] = useState(NO_FIND);
+  const [opened, setOpened] = useState<{ source: string; at: Dataset["at"] } | null>(null);
 
   // The queries are this browser's, for this project: each person keeps their own.
   const [queries, setQueries] = usePersisted<SavedQuery[]>(`exuvia-data-queries:${project.id}`, [], acceptQueries);
@@ -81,6 +85,12 @@ export default function DataPage(props: {
   const node = source === null && table && !shown ? (project.nodes.find((n) => n.name === table) ?? null) : null;
   const activeSource = source ? (ds.sources.find((s) => s.id === source) ?? null) : null;
 
+  const at = opened && opened.source === activeSource?.id ? opened.at : undefined;
+
+  const openSource = (id: string, dataset?: Dataset["at"]) => {
+    setOpened(dataset ? { source: id, at: dataset } : null);
+    props.onSource(id);
+  };
   const openQuery = (id: string) => {
     setOpenId(id);
     props.onTable(null);
@@ -150,7 +160,7 @@ export default function DataPage(props: {
             <ListItem
               key={s.id}
               isSelected={source === s.id}
-              onClick={() => props.onSource(s.id)}
+              onClick={() => openSource(s.id)}
               startContent={<StateDot state={s.state} label={s.statusLabel} />}
               label={<Text maxLines={1}>{s.name}</Text>}
             />
@@ -175,7 +185,7 @@ export default function DataPage(props: {
             <ListItem
               key={s.id}
               isSelected={source === s.id}
-              onClick={() => props.onSource(s.id)}
+              onClick={() => openSource(s.id)}
               startContent={<StateDot state={s.state} label={s.statusLabel} />}
               label={<Text maxLines={1}>{s.name}</Text>}
             />
@@ -203,8 +213,10 @@ export default function DataPage(props: {
         {source !== null ? (
           activeSource ? (
             <SourceExplorerPane
-              key={activeSource.id}
+              key={[activeSource.id, at?.schema, at?.table].join("|")}
               source={activeSource}
+              at={at}
+              canInstall={ds.offers.can_install}
               canEdit={props.canEdit}
               canConnect={props.canConnect ?? props.canEdit}
               connecting={ds.connecting}
@@ -229,12 +241,15 @@ export default function DataPage(props: {
             <SourcesOverviewPane
               publicSources={ds.publicSources}
               connectedSources={ds.connectedSources}
+              offers={ds.offers}
+              find={find}
+              onFind={setFind}
               invalid={ds.invalid}
               loading={ds.loading}
               canEdit={props.canEdit}
               canConnect={props.canConnect ?? props.canEdit}
               connecting={ds.connecting}
-              onSelect={(id) => props.onSource(id)}
+              onSelect={openSource}
               onConnect={(it) => void ds.connectIntegration(it)}
               onInstall={() => setInstalling(true)}
             />

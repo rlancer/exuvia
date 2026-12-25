@@ -1368,10 +1368,17 @@ Public data catalogs) and let project nodes fetch data on their behalf:
   (`exuvia/plugins/moomoo.json`, OAuth 2.1 + PKCE with automatic RFC 7591
   registration, `MOOMOO_ACCESS_TOKEN` + `MOOMOO_API`) and **Google BigQuery**
   (`exuvia/plugins/bigquery.json`, OAuth 2.0 + PKCE, `BIGQUERY_ACCESS_TOKEN`,
-  paired with `bigquery_public` in **Data → Connections & OAuth**) plugins,
-  and discovers third-party Python packages exposing `exuvia.integrations`
+  paired with `bigquery_public` in **Data → Connections & OAuth**) plugins and
+  a **Charles Schwab** one (`exuvia/plugins/schwab.json`,
+  `SCHWAB_ACCESS_TOKEN` + `SCHWAB_API`), and discovers third-party Python packages exposing `exuvia.integrations`
   (manifests), `exuvia.catalogs` (data catalog manifests), or
   `exuvia.connectors` (SQL `-- attach:` connectors) entry points.
+- **What is not installed is shown too:** a project's
+  [Data sources](data-sources.md#find-a-source-or-a-dataset) page lists the
+  plugins this hub could install and has not, by name and description only, so
+  editors know what to ask for (`GET /api/projects/{id}/integrations/available`).
+  An admin gets **Set up** there. Plugins come from the package, from entry
+  points and from `EXUVIA_PLUGINS`, which replaces one of the same `id`.
 - **Host-provided integrations (`EXUVIA_INTEGRATIONS`):** A host app running
   Exuvia hubs for its users can also declare OAuth 2.0 integrations in the
   `EXUVIA_INTEGRATIONS` environment variable as a JSON array of

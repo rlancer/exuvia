@@ -23,6 +23,7 @@
     {
       "schema": "media",
       "name": "netflix_top_10",
+      "topic": "Media",
       "uri": "s3://us-prd-motherduck-open-datasets/netflix/netflix_daily_top_10.parquet",
       "format": "parquet",
       "description": "Netflix US daily Top 10 titles on public S3 (7,100 rows)."
@@ -30,6 +31,7 @@
     {
       "schema": "nyc_taxi",
       "name": "yellow_2024_01",
+      "topic": "Transport",
       "uri": "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet",
       "format": "parquet",
       "description": "NYC TLC yellow taxi trips for January 2024 (~2.96M rows)."
@@ -37,6 +39,7 @@
     {
       "schema": "nyc_taxi",
       "name": "green_2024_01",
+      "topic": "Transport",
       "uri": "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet",
       "format": "parquet",
       "description": "NYC TLC green taxi trips for January 2024."
@@ -44,6 +47,7 @@
     {
       "schema": "nyc_taxi",
       "name": "zones",
+      "topic": "Transport",
       "uri": "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv",
       "format": "csv",
       "description": "NYC TLC taxi zone lookup table (LocationID, Borough, Zone, service_zone; 265 zones)."
@@ -51,6 +55,7 @@
     {
       "schema": "nyc_taxi",
       "name": "zone_geometries",
+      "topic": "Maps",
       "uri": "https://data.cityofnewyork.us/resource/8meu-9t5y.geojson?$limit=500",
       "format": "geojson",
       "description": "NYC TLC taxi zone boundary polygons in WGS84 (263 zones, GEOMETRY EPSG:4326) from NYC Open Data."
@@ -58,6 +63,7 @@
     {
       "schema": "climate",
       "name": "noaa_tmax_2025",
+      "topic": "Climate",
       "uri": "s3://noaa-ghcn-pds/parquet/by_year/YEAR=2025/ELEMENT=TMAX/*.parquet",
       "format": "parquet",
       "options": {
@@ -68,6 +74,7 @@
     {
       "schema": "climate",
       "name": "noaa_stations",
+      "topic": "Climate",
       "uri": "https://noaa-ghcn-pds.s3.amazonaws.com/ghcnd-stations.txt",
       "format": "csv",
       "options": {
@@ -79,6 +86,7 @@
     {
       "schema": "geo",
       "name": "world_countries",
+      "topic": "Maps",
       "uri": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_admin_0_countries.geojson",
       "format": "geojson",
       "description": "Natural Earth 110m world country boundary polygons in WGS84 (177 countries, GEOMETRY EPSG:4326, public domain)."
@@ -86,6 +94,7 @@
     {
       "schema": "geo",
       "name": "overture_releases",
+      "topic": "Maps",
       "uri": "https://stac.overturemaps.org/catalog.json",
       "format": "json",
       "description": "Overture Maps STAC root catalog listing available public S3 GeoParquet releases."
@@ -95,6 +104,7 @@
     {
       "schema": "nyc_taxi",
       "name": "yellow",
+      "topic": "Transport",
       "uri_template": "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_{year_month}.parquet",
       "params": {
         "year_month": "2024-01"
@@ -105,6 +115,7 @@
     {
       "schema": "nyc_taxi",
       "name": "green",
+      "topic": "Transport",
       "uri_template": "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_{year_month}.parquet",
       "params": {
         "year_month": "2024-01"
@@ -115,6 +126,7 @@
     {
       "schema": "climate",
       "name": "noaa_daily",
+      "topic": "Climate",
       "uri_template": "s3://noaa-ghcn-pds/parquet/by_year/YEAR={year}/ELEMENT={element}/*.parquet",
       "params": {
         "year": "2025",

@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { DataCatalog, InvalidCatalog, ProjectIntegration } from "./api";
+import type { DataCatalog, IntegrationOffer, InvalidCatalog, ProjectIntegration } from "./api";
+import { datasetsOf, findDatasets, NO_FIND, topicsOf, type Find } from "./dataCatalog";
 import { mergeDataSources, SourcesOverviewPane } from "./DataSources";
 
 function catalog(overrides: Partial<DataCatalog>): DataCatalog {
@@ -100,6 +101,9 @@ describe("SourcesOverviewPane", () => {
       createElement(SourcesOverviewPane, {
         publicSources: mergeDataSources([catalog({})], []),
         connectedSources: [],
+        offers: { can_install: false, plugins: [] },
+        find: NO_FIND,
+        onFind: () => {},
         invalid,
         loading: false,
         canEdit: true,
@@ -134,6 +138,9 @@ describe("SourcesOverviewPane", () => {
       createElement(SourcesOverviewPane, {
         publicSources: [],
         connectedSources: mergeDataSources([], [integration({ id: "schwab", name: "Charles Schwab", connected: false })]),
+        offers: { can_install: false, plugins: [] },
+        find: NO_FIND,
+        onFind: () => {},
         invalid: [],
         loading: false,
         canEdit: false,
@@ -147,5 +154,91 @@ describe("SourcesOverviewPane", () => {
     expect(html).toContain("Charles Schwab");
     expect(html).toContain("Connect");
     expect(html).not.toContain("Install catalog");
+  });
+});
+
+const OPEN = catalog({
+  tables: [
+    { schema: "climate", name: "stations", uri: "s3://x/a.csv", format: "csv", description: "Weather stations.", topic: "Climate" },
+    { schema: "main", name: "plain", uri: "s3://x/b.csv", format: "csv" },
+  ],
+  templates: [{ schema: "taxi", name: "yellow", uri_template: "https://x/{month}", params: { month: "2024-01" }, format: "parquet", topic: "Transport" }],
+});
+const HF = catalog({ id: "huggingface", name: "Hugging Face", sample_tables: [{ name: "csv('a/b', 'c.csv')", schema: "a/b", table: "c.csv", topic: "Text" }] });
+const BQ = catalog({
+  id: "bigquery_public",
+  name: "BigQuery Public Data",
+  auth: "oauth",
+  integration_id: "bigquery",
+  ready: false,
+  missing_env: ["BIGQUERY_BILLING_PROJECT"],
+  sample_tables: [{ name: "noaa_gsod.gsod2024", description: "Daily weather.", topic: "Climate" }],
+});
+
+describe("datasetsOf", () => {
+  const all = datasetsOf([BQ, OPEN, HF]);
+
+  it("lists every table, template and example table, with where its catalog's explorer opens on it", () => {
+    expect(all.map((d) => [d.source, d.title, d.at])).toEqual([
+      ["public_s3", "climate.stations", { schema: "climate", table: "stations" }],
+      ["public_s3", "plain", { schema: "main", table: "plain" }],
+      ["public_s3", "taxi.yellow(month)", { schema: "taxi", table: "yellow" }],
+      ["huggingface", "a/b", { schema: "a/b", table: "c.csv" }],
+      // Not set up yet: last, and opened on its dataset, as there are no rows to show.
+      ["bigquery_public", "noaa_gsod.gsod2024", { schema: "noaa_gsod" }],
+    ]);
+    expect(topicsOf(all)).toEqual(["Climate", "Text", "Transport"]);
+  });
+
+  it("finds by topic and by every word typed", () => {
+    const titles = (find: Partial<Find>) => findDatasets(all, { ...NO_FIND, ...find }).map((d) => d.title);
+    expect(titles({ typed: "weather" })).toEqual(["climate.stations", "noaa_gsod.gsod2024"]);
+    expect(titles({ typed: "Weather  bigquery " })).toEqual(["noaa_gsod.gsod2024"]);
+    expect(titles({ topic: "Transport" })).toEqual(["taxi.yellow(month)"]);
+    expect(titles({ topic: "Transport", typed: "weather" })).toEqual([]);
+  });
+});
+
+describe("the catalog", () => {
+  const schwab = { id: "schwab", name: "Charles Schwab", description: "Accounts and quotes." };
+  const bigquery = { id: "bigquery", name: "Google BigQuery", description: "Your own tables." };
+  const drawn = (plugins: IntegrationOffer[], can_install: boolean, find: Partial<Find> = {}) => {
+    const sources = mergeDataSources([OPEN, BQ], [], plugins);
+    return renderToStaticMarkup(
+      createElement(SourcesOverviewPane, {
+        publicSources: sources.filter((s) => s.group === "public"),
+        connectedSources: sources.filter((s) => s.group === "connected"),
+        offers: { can_install, plugins },
+        find: { ...NO_FIND, ...find },
+        onFind: () => {},
+        invalid: [],
+        loading: false,
+        canEdit: true,
+        connecting: null,
+        onSelect: () => {},
+        onConnect: () => {},
+        onInstall: () => {},
+      }),
+    );
+  };
+
+  it("shows a provider the hub has not set up: to an admin with the way to, to others with who to ask", () => {
+    const editor = drawn([schwab], false);
+    expect(editor).toContain("Charles Schwab");
+    expect(editor).toContain("An admin of this hub can set it up");
+    expect(editor).not.toContain("/admin");
+    expect(drawn([schwab], true)).toContain("/admin?section=integrations&amp;install=schwab");
+  });
+
+  it("leaves the sign-in of a catalog to that catalog", () => {
+    expect(drawn([bigquery], true)).not.toContain("Not set up yet");
+    expect(mergeDataSources([BQ], [], [bigquery])[0].offer).toBe(bigquery);
+  });
+
+  it("narrows every section to what is typed", () => {
+    const html = drawn([schwab], false, { typed: "weather" });
+    expect(html).toContain("climate.stations");
+    for (const gone of ["taxi.yellow", "Charles Schwab", "Connections &amp; OAuth"]) expect(html).not.toContain(gone);
+    expect(drawn([schwab], false, { typed: "zzz" })).toContain("Nothing matches “zzz”");
   });
 });

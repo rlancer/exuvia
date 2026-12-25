@@ -17,6 +17,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
+import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
 import { VStack } from "@astryxdesign/core/VStack";
 import {
   api,
@@ -25,9 +26,12 @@ import {
   type CatalogBrowseResult,
   type CatalogList,
   type DataCatalog,
+  type IntegrationOffer,
+  type IntegrationOffers,
   type InvalidCatalog,
   type ProjectIntegration,
 } from "./api";
+import { datasetsOf, findDatasets, has, setUpUrl, topicsOf, type Dataset, type Find } from "./dataCatalog";
 import { IconChevronLeft, IconCopy, IconLayers, IconPlug, IconPlus } from "./icons";
 import { runIntegrationConnect } from "./integrationRunner";
 import { DataTable } from "./NodeOutput";
@@ -43,6 +47,8 @@ interface DataSourceItem {
   group: "public" | "connected";
   catalog?: DataCatalog;
   integration?: ProjectIntegration;
+  /** The sign-in this catalog can use, when the hub has not set it up. */
+  offer?: IntegrationOffer;
   state: "ready" | "failed" | "none";
   statusLabel: string;
   broken: boolean;
@@ -53,7 +59,7 @@ function isIntegrationBroken(it: ProjectIntegration): boolean {
 }
 
 /** For tests: merge project data catalogs and hub OAuth integrations into a unified list without duplicating paired entries. */
-export function mergeDataSources(catalogs: DataCatalog[], integrations: ProjectIntegration[]): DataSourceItem[] {
+export function mergeDataSources(catalogs: DataCatalog[], integrations: ProjectIntegration[], offers: IntegrationOffer[] = []): DataSourceItem[] {
   const byIntegrationId = new Map(integrations.map((it) => [it.id, it]));
   const claimed = new Set<string>();
   const out: DataSourceItem[] = [];
@@ -97,6 +103,7 @@ export function mergeDataSources(catalogs: DataCatalog[], integrations: ProjectI
       group,
       catalog: cat,
       integration: paired,
+      offer: offers.find((o) => o.id === cat.integration_id),
       state,
       statusLabel,
       broken,
@@ -157,12 +164,14 @@ function integrationDetail(it: ProjectIntegration, connectingId: string | null, 
 }
 
 const NO_CATALOGS: CatalogList = { catalogs: [], invalid: [] };
+const NO_OFFERS: IntegrationOffers = { can_install: false, plugins: [] };
 
 /** Shared hook loading both project data catalogs and hub OAuth integrations. */
 export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) {
   const showToast = useToast();
   const [{ catalogs, invalid }, setCatalogs] = useState<CatalogList>(NO_CATALOGS);
   const [integrations, setIntegrations] = useState<ProjectIntegration[]>([]);
+  const [offers, setOffers] = useState<IntegrationOffers>(NO_OFFERS);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState("");
@@ -177,10 +186,12 @@ export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) 
           () => [] as ProjectIntegration[],
         )
       : Promise.resolve([] as ProjectIntegration[]);
-    Promise.all([catReq, intReq]).then(([cats, ints]) => {
+    const offerReq = HUB_PROJECT ? integrationApi.available().catch(() => NO_OFFERS) : Promise.resolve(NO_OFFERS);
+    Promise.all([catReq, intReq, offerReq]).then(([cats, ints, offered]) => {
       if (!alive) return;
       setCatalogs(cats);
       setIntegrations(ints);
+      setOffers(offered);
       setLoading(false);
     });
     return () => {
@@ -190,7 +201,7 @@ export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) 
 
   useEffect(() => reload(), [reload, refreshKey]);
 
-  const sources = useMemo(() => mergeDataSources(catalogs, integrations), [catalogs, integrations]);
+  const sources = useMemo(() => mergeDataSources(catalogs, integrations, offers.plugins), [catalogs, integrations, offers]);
   const publicSources = useMemo(() => sources.filter((s) => s.group === "public"), [sources]);
   const connectedSources = useMemo(() => sources.filter((s) => s.group === "connected"), [sources]);
 
@@ -248,6 +259,7 @@ export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) 
     sources,
     publicSources,
     connectedSources,
+    offers,
     invalid,
     loading,
     connecting,
@@ -354,10 +366,96 @@ function InvalidCatalogs({ files }: { files: InvalidCatalog[] }) {
   );
 }
 
-/** Full-width overview of Public data catalogs and Connected / OAuth sources inside the Data tab. */
+/** What a person who can't set a provider up is told, and the way there for one who can. */
+const askAnAdmin = "An admin of this hub can set it up under Admin → Integrations.";
+const SetUp = ({ offer }: { offer: IntegrationOffer }) => (
+  <Button size="sm" variant="secondary" label={`Set up ${offer.name}`} href={setUpUrl(offer)}>
+    Set up
+  </Button>
+);
+
+const DATASETS_SHOWN = 6;
+
+/** Every dataset the catalogs name, in one list: by topic, and by what is typed in the page's search. */
+function Datasets({ datasets, find, onFind, onOpen }: { datasets: Dataset[]; find: Find; onFind: (find: Find) => void; onOpen: (d: Dataset) => void }) {
+  const found = findDatasets(datasets, find);
+  const topics = topicsOf(datasets);
+  const narrowed = !!find.typed.trim() || !!find.topic;
+  const shown = narrowed || find.all ? found : found.slice(0, DATASETS_SHOWN);
+  return (
+    <VStack gap={2}>
+      <VStack gap={1}>
+        <Heading level={4} accessibilityLevel={2}>
+          Datasets
+        </Heading>
+        <Text type="supporting" color="secondary">
+          The tables these catalogs name. Open one to see its rows and add it to the graph.
+        </Text>
+      </VStack>
+      {topics.length > 1 && (
+        <ToggleButtonGroup
+          label="Topic"
+          size="sm"
+          value={find.topic}
+          onChange={(topic) => onFind({ ...find, topic: typeof topic === "string" ? topic : null })}
+          xstyle={styles.topics}
+        >
+          {topics.map((t) => (
+            <ToggleButton key={t} value={t} label={t} />
+          ))}
+        </ToggleButtonGroup>
+      )}
+      {shown.length > 0 ? (
+        <List hasDividers>
+          {shown.map((d) => (
+            <ListItem
+              key={d.key}
+              onClick={() => onOpen(d)}
+              label={<Code xstyle={styles.wrap}>{d.title}</Code>}
+              description={
+                <VStack gap={0.5}>
+                  {d.description && (
+                    <Text type="supporting" color="secondary">
+                      {d.description}
+                    </Text>
+                  )}
+                  <Text type="supporting" color="secondary">
+                    {[d.sourceName, d.topic, d.missing.length > 0 && `Needs ${d.missing.join(", ")}`].filter(Boolean).join(" · ")}
+                  </Text>
+                </VStack>
+              }
+              endContent={
+                <Button size="sm" variant="secondary" label={`${d.at.table ? "Preview" : "Open"} ${d.title}`} onClick={() => onOpen(d)}>
+                  {d.at.table ? "Preview" : "Open"}
+                </Button>
+              }
+            />
+          ))}
+        </List>
+      ) : (
+        <Text type="supporting" color="secondary">
+          No dataset about {find.topic} matches “{find.typed.trim()}”.
+        </Text>
+      )}
+      {shown.length < found.length && (
+        <HStack>
+          <Button size="sm" variant="ghost" label={`Show all ${found.length} datasets`} onClick={() => onFind({ ...find, all: true })} />
+        </HStack>
+      )}
+    </VStack>
+  );
+}
+
+/**
+ * The catalog of the Data tab: public catalogs, every dataset in them, the project's connections, and the providers
+ * the hub could have and has not set up. The search narrows all of them.
+ */
 export function SourcesOverviewPane({
   publicSources,
   connectedSources,
+  offers,
+  find,
+  onFind,
   invalid,
   loading,
   canEdit,
@@ -369,16 +467,29 @@ export function SourcesOverviewPane({
 }: {
   publicSources: DataSourceItem[];
   connectedSources: DataSourceItem[];
+  offers: IntegrationOffers;
+  find: Find;
+  onFind: (find: Find) => void;
   invalid: InvalidCatalog[];
   loading: boolean;
   canEdit: boolean;
   canConnect?: boolean;
   connecting: string | null;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, at?: Dataset["at"]) => void;
   onConnect: (item: ProjectIntegration) => void;
   onInstall: () => void;
 }) {
   const allowConnect = canConnect ?? canEdit;
+  const typed = find.typed.trim();
+  const all = [...publicSources, ...connectedSources];
+  const matches = (s: { id: string; name: string; description: string }) => has(typed, s.id, s.name, s.description);
+  const publicFound = publicSources.filter(matches);
+  const connectedFound = connectedSources.filter(matches);
+  const datasets = useMemo(() => datasetsOf([...publicSources, ...connectedSources].flatMap((s) => s.catalog ?? [])), [publicSources, connectedSources]);
+  // What a catalog signs in with is on that catalog's page.
+  const offered = offers.plugins.filter((o) => matches(o) && !all.some((s) => s.offer?.id === o.id));
+  const hasDatasets = datasets.length > 0 && (!typed || findDatasets(datasets, { ...find, topic: null }).length > 0);
+  const nothing = !!typed && !publicFound.length && !connectedFound.length && !offered.length && !hasDatasets;
   return (
     <div {...stylex.props(styles.pane)}>
       <div {...stylex.props(styles.head)}>
@@ -387,7 +498,7 @@ export function SourcesOverviewPane({
             Data sources
           </Heading>
           <Text type="supporting" color="secondary">
-            Browse public datasets, connect OAuth accounts, or install custom JSON catalogs — then pull tables into your graph as live views (<Code>-- store: view</Code>) or stored Parquet.
+            Find public datasets, connect accounts and see what else this server can read, then add a table to the graph.
           </Text>
         </VStack>
         {canEdit && <Button size="sm" variant="secondary" icon={<IconPlus />} label="Install catalog" onClick={onInstall} />}
@@ -402,110 +513,163 @@ export function SourcesOverviewPane({
           </HStack>
         ) : (
           <VStack gap={6} xstyle={styles.maxWidth}>
-            <VStack gap={2}>
-              <VStack gap={1}>
-                <Heading level={4} accessibilityLevel={2}>
-                  Public data
-                </Heading>
-                <Text type="supporting" color="secondary">
-                  Open S3, Hugging Face, and custom declarative catalogs ready to browse and attach with zero credentials.
-                </Text>
-              </VStack>
-              {invalid.length > 0 && <InvalidCatalogs files={invalid} />}
-              {publicSources.length > 0 ? (
-                <List hasDividers>
-                  {publicSources.map((s) => (
-                    <ListItem
-                      key={s.id}
-                      onClick={() => onSelect(s.id)}
-                      startContent={<StateDot state={s.state} label={s.statusLabel} />}
-                      label={
-                        <HStack gap={2} vAlign="center" wrap="wrap">
-                          <Text weight="medium">{s.name}</Text>
-                          {s.catalog && <Code>{s.catalog.attach_line}</Code>}
-                        </HStack>
-                      }
-                      description={
-                        <Text type="supporting" color="secondary">
-                          {s.description}
-                        </Text>
-                      }
-                      endContent={
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          label="Browse"
-                          onClick={() => onSelect(s.id)}
-                        />
-                      }
-                    />
-                  ))}
-                </List>
-              ) : (
-                <Text type="supporting" color="secondary">
-                  No public catalogs installed yet.
-                </Text>
-              )}
-            </VStack>
-
-            <VStack gap={2}>
-              <VStack gap={1}>
-                <Heading level={4} accessibilityLevel={2}>
-                  Connections &amp; OAuth
-                </Heading>
-                <Text type="supporting" color="secondary">
-                  Authenticated cloud warehouses, REST catalogs, and OAuth 2.0 accounts shared across this project&apos;s runs.
-                </Text>
-              </VStack>
-              {connectedSources.length > 0 ? (
-                <List hasDividers>
-                  {connectedSources.map((s) => (
-                    <ListItem
-                      key={s.id}
-                      onClick={() => onSelect(s.id)}
-                      startContent={<StateDot state={s.state} label={s.statusLabel} />}
-                      label={
-                        <HStack gap={2} vAlign="center" wrap="wrap">
-                          <Text weight="medium">{s.name}</Text>
+            <TextInput
+              label="Search data sources"
+              isLabelHidden
+              type="search"
+              startIcon="search"
+              placeholder="Search sources and datasets"
+              value={find.typed}
+              onChange={(v) => onFind({ ...find, typed: v })}
+              hasSpellCheck={false}
+              hasClear
+              width="100%"
+            />
+            {nothing && (
+              <EmptyState
+                isCompact
+                title={`Nothing matches “${typed}”`}
+                description="A SQL node can attach any other database or file, and a Python node can call any API."
+              />
+            )}
+            {(!typed || publicFound.length > 0) && (
+              <VStack gap={2}>
+                <VStack gap={1}>
+                  <Heading level={4} accessibilityLevel={2}>
+                    Public data
+                  </Heading>
+                  <Text type="supporting" color="secondary">
+                    Open S3, Hugging Face, and custom declarative catalogs ready to browse and attach with zero credentials.
+                  </Text>
+                </VStack>
+                {invalid.length > 0 && <InvalidCatalogs files={invalid} />}
+                {publicFound.length > 0 ? (
+                  <List hasDividers>
+                    {publicFound.map((s) => (
+                      <ListItem
+                        key={s.id}
+                        onClick={() => onSelect(s.id)}
+                        startContent={<StateDot state={s.state} label={s.statusLabel} />}
+                        label={
+                          <HStack gap={2} vAlign="center" wrap="wrap">
+                            <Text weight="medium">{s.name}</Text>
+                            {s.catalog && <Code>{s.catalog.attach_line}</Code>}
+                          </HStack>
+                        }
+                        description={
                           <Text type="supporting" color="secondary">
-                            {s.statusLabel}
+                            {s.description}
                           </Text>
-                        </HStack>
-                      }
-                      description={
-                        <Text type="supporting" color="secondary">
-                          {s.description}
-                        </Text>
-                      }
-                      endContent={
-                        <HStack gap={1}>
-                          {allowConnect && s.integration && (!s.integration.connected || s.broken) && (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              label={s.broken ? "Reconnect" : "Connect"}
-                              isDisabled={connecting !== null}
-                              isLoading={connecting === s.integration.id}
-                              onClick={() => onConnect(s.integration!)}
-                            />
-                          )}
+                        }
+                        endContent={
                           <Button
                             size="sm"
                             variant="secondary"
-                            label={s.catalog ? "Browse" : "Open"}
+                            label="Browse"
                             onClick={() => onSelect(s.id)}
                           />
-                        </HStack>
+                        }
+                      />
+                    ))}
+                  </List>
+                ) : (
+                  <Text type="supporting" color="secondary">
+                    No public catalogs installed yet.
+                  </Text>
+                )}
+              </VStack>
+            )}
+
+            {hasDatasets && <Datasets datasets={datasets} find={find} onFind={onFind} onOpen={(d) => onSelect(d.source, d.at)} />}
+
+            {(!typed || connectedFound.length > 0) && (
+              <VStack gap={2}>
+                <VStack gap={1}>
+                  <Heading level={4} accessibilityLevel={2}>
+                    Connections &amp; OAuth
+                  </Heading>
+                  <Text type="supporting" color="secondary">
+                    Authenticated cloud warehouses, REST catalogs, and OAuth 2.0 accounts shared across this project&apos;s runs.
+                  </Text>
+                </VStack>
+                {connectedFound.length > 0 ? (
+                  <List hasDividers>
+                    {connectedFound.map((s) => (
+                      <ListItem
+                        key={s.id}
+                        onClick={() => onSelect(s.id)}
+                        startContent={<StateDot state={s.state} label={s.statusLabel} />}
+                        label={
+                          <HStack gap={2} vAlign="center" wrap="wrap">
+                            <Text weight="medium">{s.name}</Text>
+                            <Text type="supporting" color="secondary">
+                              {s.statusLabel}
+                            </Text>
+                          </HStack>
+                        }
+                        description={
+                          <Text type="supporting" color="secondary">
+                            {s.description}
+                          </Text>
+                        }
+                        endContent={
+                          <HStack gap={1}>
+                            {allowConnect && s.integration && (!s.integration.connected || s.broken) && (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                label={s.broken ? "Reconnect" : "Connect"}
+                                isDisabled={connecting !== null}
+                                isLoading={connecting === s.integration.id}
+                                onClick={() => onConnect(s.integration!)}
+                              />
+                            )}
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              label={s.catalog ? "Browse" : "Open"}
+                              onClick={() => onSelect(s.id)}
+                            />
+                          </HStack>
+                        }
+                      />
+                    ))}
+                  </List>
+                ) : (
+                  <Text type="supporting" color="secondary">
+                    No authenticated catalogs or OAuth integrations configured.
+                  </Text>
+                )}
+              </VStack>
+            )}
+
+            {offered.length > 0 && (
+              <VStack gap={2}>
+                <VStack gap={1}>
+                  <Heading level={4} accessibilityLevel={2}>
+                    Not set up yet
+                  </Heading>
+                  <Text type="supporting" color="secondary">
+                    {offers.can_install ? "Providers this hub can offer. Set one up, and every project can connect to it." : `Providers this hub can offer. ${askAnAdmin}`}
+                  </Text>
+                </VStack>
+                <List hasDividers>
+                  {offered.map((o) => (
+                    <ListItem
+                      key={o.id}
+                      startContent={<StateDot state="none" label="Not set up" />}
+                      label={<Text weight="medium">{o.name}</Text>}
+                      description={
+                        <Text type="supporting" color="secondary">
+                          {o.description}
+                        </Text>
                       }
+                      endContent={offers.can_install ? <SetUp offer={o} /> : undefined}
                     />
                   ))}
                 </List>
-              ) : (
-                <Text type="supporting" color="secondary">
-                  No authenticated catalogs or OAuth integrations configured.
-                </Text>
-              )}
-            </VStack>
+              </VStack>
+            )}
           </VStack>
         )}
       </div>
@@ -516,6 +680,8 @@ export function SourcesOverviewPane({
 /** Full-width interactive explorer for a single Data Source (catalog browsing, OAuth connect, env setup, and one-click view node creation). */
 export function SourceExplorerPane({
   source,
+  at,
+  canInstall,
   canEdit,
   canConnect,
   connecting,
@@ -528,6 +694,9 @@ export function SourceExplorerPane({
   onNodeMade,
 }: {
   source: DataSourceItem;
+  /** The dataset it opens on; without one, the catalog's schemas. */
+  at?: Dataset["at"];
+  canInstall: boolean;
   canEdit: boolean;
   canConnect?: boolean;
   connecting: string | null;
@@ -545,8 +714,8 @@ export function SourceExplorerPane({
   const catalog = source.catalog;
   const integration = source.integration;
 
-  const [schema, setSchema] = useState<string | undefined>(undefined);
-  const [table, setTable] = useState<string | undefined>(undefined);
+  const [schema, setSchema] = useState(at?.schema);
+  const [table, setTable] = useState(at?.table);
   const [browse, setBrowse] = useState<CatalogBrowseResult | null>(null);
   const [loading, setLoading] = useState(Boolean(catalog));
   const [error, setError] = useState<string | null>(null);
@@ -555,14 +724,6 @@ export function SourceExplorerPane({
   const [creating, setCreating] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
-
-  // Reset navigation when switching sources.
-  useEffect(() => {
-    setSchema(undefined);
-    setTable(undefined);
-    setBrowse(null);
-    setError(null);
-  }, [source.id]);
 
   // Load live catalog schemas / tables / preview rows.
   useEffect(() => {
@@ -732,6 +893,15 @@ export function SourceExplorerPane({
                   />
                 ) : undefined
               }
+            />
+          )}
+
+          {source.offer && !integration && (
+            <Banner
+              status="info"
+              title={`Sign-in with ${source.offer.name} is not set up on this hub`}
+              description={canInstall ? "Set it up once, and every project can connect an account instead of keeping a token." : askAnAdmin}
+              endContent={canInstall ? <SetUp offer={source.offer} /> : undefined}
             />
           )}
 
@@ -1182,6 +1352,7 @@ const styles = stylex.create({
     paddingInline: spacingVars["--spacing-4"],
   },
   maxWidth: { maxWidth: "1080px" },
+  topics: { flexWrap: "wrap" },
   wrap: { overflowWrap: "anywhere" }, // a file name or a message holds words longer than a phone is wide
   previewWrap: {
     maxHeight: "260px",

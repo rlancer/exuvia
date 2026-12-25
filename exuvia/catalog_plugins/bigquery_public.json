@@ -54,18 +54,22 @@
   "sample_tables": [
     {
       "name": "usa_names.usa_1910_current",
+      "topic": "Population",
       "description": "US Social Security baby names by state, gender, and year since 1910 (~6M rows)."
     },
     {
       "name": "austin_bikeshare.bikeshare_trips",
+      "topic": "Transport",
       "description": "Austin MetroBike trip history."
     },
     {
       "name": "noaa_gsod.gsod2024",
+      "topic": "Climate",
       "description": "NOAA Global Surface Summary of the Day weather observations (2024)."
     },
     {
       "name": "pypi.file_downloads",
+      "topic": "Software",
       "description": "PyPI package downloads (very large — always filter on timestamp partition!)."
     }
   ],

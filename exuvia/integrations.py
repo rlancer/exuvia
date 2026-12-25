@@ -800,6 +800,16 @@ class IntegrationStore(HubRecordStore):
             )
         return out
 
+    def not_installed(self) -> list[dict[str, Any]]:
+        """The plugins this hub could install and has not, for people who are not
+        its admin: what each is, and nothing of its setup."""
+        existing = self._catalog()
+        return [
+            {"id": m["id"], "name": m["name"], "description": m["description"]}
+            for m in discover_plugins()
+            if m["id"] not in existing
+        ]
+
     async def resolve_manifest(
         self,
         *,

@@ -23,6 +23,22 @@ Reach the full-width explorer from the **Data** tab's left rail, directly at
 in a project with nothing in it yet), or from the compact
 **Settings → Data sources** summary in the side panel.
 
+## Find a source or a dataset
+
+The overview at `#sources` is the catalog of everything the project can read:
+
+- **Public data** and **Connections & OAuth**, as above.
+- **Datasets**: every table, template and example table the catalogs name, in
+  one list. Filter it by topic, and choose **Preview** to see a dataset's
+  rows and add it to the graph.
+- **Not set up yet** (on a hub): the OAuth plugins the hub could install and
+  has not. Editors see each one's name and description, and that an admin can
+  set it up. An admin gets **Set up**, which opens its setup under
+  **Admin → Integrations**.
+
+The search at the top narrows all of them at once. The same datasets are on
+the website, at [exuvia.run/datasets](https://exuvia.run/datasets/).
+
 ## Bundled data catalogs
 
 Every bundled catalog attaches in a SQL node with one `-- attach:` line,
@@ -215,6 +231,7 @@ packages or `EXUVIA_CATALOGS`.
       "name": "snapshots",
       "uri": "s3://acme-public-data/snapshots/*.parquet",
       "format": "parquet",
+      "topic": "Markets",
       "options": {"hive_partitioning": true},
       "description": "Partitioned quarterly snapshots."
     }
@@ -232,6 +249,12 @@ packages or `EXUVIA_CATALOGS`.
   "setup_notes": "Attach with `-- attach: acme = acme_open`."
 }
 ```
+
+A table, template or `sample_tables` entry may name a `topic` (a word or
+two), which the **Datasets** list filters by. An example table whose name does
+not say where it is, such as `parquet('org/repo', 'file.parquet')`, gives its
+`schema` and `table` as [browsing](#live-catalog-browsing-and-agent-tools)
+takes them.
 
 Manifests never hold credentials. Authenticated declarative catalogs set
 `"auth": "env"` (or `"oauth"`), list their required variables in `env_vars`,

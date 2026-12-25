@@ -1,0 +1,56 @@
+---
+import Explore from "../../layouts/Explore.astro";
+import { datasets } from "../../lib/datasets";
+import { codeFigure, getHighlighter } from "../../lib/highlight";
+import { url } from "../../lib/paths";
+
+export function getStaticPaths() {
+  return datasets.map(d => ({ params: { slug: d.slug }, props: { d } }));
+}
+const { d } = Astro.props;
+const highlighter = await getHighlighter();
+const others = datasets.filter(o => o.topic === d.topic && o !== d);
+const needed = (d.catalog.env_vars ?? []).filter(v => v.required);
+---
+<Explore title={d.title} section="All datasets" parent="/datasets/" description={d.description}>
+  <div class="wrap">
+    <div class="use">
+      <h2>Query it</h2>
+      <p>Save this as a SQL node. It reads the source live and stores a preview; leave out <code>-- store: view</code> to keep the rows.</p>
+      <Fragment set:html={codeFigure(highlighter, d.sql, "sql")} />
+      {d.params.length > 0 && <p>Change {d.params.map(([name, value], i) => <>{i > 0 && " and "}<code>{name}</code> (here <code>{value}</code>)</>)} to read another part.</p>}
+      <p>Or open <b>Data sources</b> in the workbench, find <code>{d.title}</code> and choose {d.open ? "Preview" : "Open"}.</p>
+      {needed.length > 0 && <>
+        <h2>Before you start</h2>
+        <ul>{needed.map(v => <li><code>{v.name}</code>: {v.description}</li>)}</ul>
+        {d.catalog.setup_notes && <p>{d.catalog.setup_notes}</p>}
+      </>}
+    </div>
+    <dl>
+      <dt>Topic</dt><dd>{d.topic}</dd>
+      <dt>Catalog</dt><dd><a href={url("/docs/data-sources/#bundled-data-catalogs")}>{d.catalog.name}</a></dd>
+      <dt>Access</dt><dd>{d.open ? "No account needed" : "Needs an account"}</dd>
+      {d.format && <><dt>Format</dt><dd>{d.format}</dd></>}
+      {d.uri && <><dt>Source</dt><dd class="mono">{d.uri}</dd></>}
+    </dl>
+    {others.length > 0 && <section>
+      <h2>More about {d.topic.toLowerCase()}</h2>
+      <ul>{others.map(o => <li><a class="mono" href={url(`/datasets/${o.slug}/`)}>{o.title}</a> {o.description}</li>)}</ul>
+    </section>}
+  </div>
+</Explore>
+<style>
+  .wrap { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 3rem; align-items: start; }
+  section { grid-column: 1 / -1; }
+  h2 { font-size: var(--step-2); margin-bottom: 1rem; }
+  .use h2:not(:first-child) { margin-top: 2rem; }
+  p { color: var(--muted); margin-block: 1rem; }
+  ul { padding-left: 1.2rem; color: var(--muted); }
+  li { margin-block: .5rem; }
+  a { color: var(--accent-hover); }
+  dl { margin: 0; padding: 1.6rem; background: var(--panel); border: var(--border); border-radius: .75rem; }
+  dt { color: var(--muted); font-size: 1rem; }
+  dt:not(:first-child) { margin-top: 1rem; }
+  dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
+  @media (max-width: 850px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
+</style>

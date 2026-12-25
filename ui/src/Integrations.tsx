@@ -86,6 +86,18 @@ export function AdminIntegrations() {
     void load();
   }, [load]);
 
+  // `&install=<id>`: a project's Data sources page sends an admin here to set that plugin up. Once, not again on a reload.
+  useEffect(() => {
+    if (!items || !plugins) return;
+    const url = new URL(location.href);
+    const id = url.searchParams.get("install");
+    if (!id) return;
+    url.searchParams.delete("install");
+    history.replaceState(history.state, "", url);
+    const plugin = available(plugins, items).find((p) => p.id === id);
+    if (plugin) setOpen({ is: "install", plugin, source: { plugin: id } });
+  }, [items, plugins]);
+
   useEffect(() => {
     if (!focus || open) return;
     page.current?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focus)}"]`)?.focus();

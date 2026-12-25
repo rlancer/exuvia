@@ -1,0 +1,36 @@
+---
+import Explore from "../../layouts/Explore.astro";
+import { datasets, topics } from "../../lib/datasets";
+import { url } from "../../lib/paths";
+---
+<Explore title="Datasets" section="Connectors" parent="/connectors/"
+  description="Open data you can query in exuvia by name. Attach a catalog in one line of SQL, or preview any of these in the workbench under Data sources.">
+  <div class="wrap">
+    {topics.map(topic => (
+      <section>
+        <h2>{topic}</h2>
+        <ul>
+          {datasets.filter(d => d.topic === topic).map(d => (
+            <li>
+              <a href={url(`/datasets/${d.slug}/`)}>{d.title}</a>
+              <p>{d.description}</p>
+              <span class="mono">{d.catalog.name}{!d.open && " · needs an account"}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+    <p class="more">Any other public Parquet, CSV, JSON or GeoJSON file works too: describe it in a <a href={url("/docs/data-sources/#custom-catalogs-project-json-exuvia_catalogs-and-entry-points")}>catalog of your own</a>.</p>
+  </div>
+</Explore>
+<style>
+  section { margin-block: 3rem; }
+  h2 { font-size: var(--step-2); }
+  ul { list-style: none; margin: 1.2rem 0 0; padding: 0; }
+  li { padding-block: 1.3rem; border-top: var(--border); }
+  li a { font: 600 1.15rem var(--mono); overflow-wrap: anywhere; }
+  a { color: var(--accent-hover); }
+  p { color: var(--soft); margin-block: .5rem; max-width: 70ch; }
+  span { color: var(--muted); font-size: 1rem; }
+  .more { color: var(--muted); }
+</style>
