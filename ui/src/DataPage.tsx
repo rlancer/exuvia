@@ -51,6 +51,7 @@ export default function DataPage(props: {
   source: string | null;
   envRefreshKey?: unknown;
   canEdit: boolean;
+  canConnect?: boolean;
   canPrompt: boolean;
   onTable: (table: string | null) => void;
   onSource: (source: string | null) => void;
@@ -205,6 +206,7 @@ export default function DataPage(props: {
               key={activeSource.id}
               source={activeSource}
               canEdit={props.canEdit}
+              canConnect={props.canConnect ?? props.canEdit}
               connecting={ds.connecting}
               statusMsg={ds.statusMsg}
               onBack={() => props.onSource("")}
@@ -230,6 +232,7 @@ export default function DataPage(props: {
               invalid={ds.invalid}
               loading={ds.loading}
               canEdit={props.canEdit}
+              canConnect={props.canConnect ?? props.canEdit}
               connecting={ds.connecting}
               onSelect={(id) => props.onSource(id)}
               onConnect={(it) => void ds.connectIntegration(it)}

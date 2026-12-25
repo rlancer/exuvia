@@ -1290,3 +1290,21 @@ def test_fetch_manifest_url_errors_are_actionable(monkeypatch: pytest.MonkeyPatc
         asyncio.run(integrations.fetch_manifest_url("https://raw.githubusercontent.com/example/plugin.json"))
 
 
+def test_bundled_schwab_plugin() -> None:
+    plugins = {p["id"]: p for p in integrations.discover_plugins()}
+    assert "schwab" in plugins
+    schwab = plugins["schwab"]
+    assert schwab["name"] == "Charles Schwab"
+    assert schwab["mode"] == "oauth"
+    assert schwab["env_var"] == "SCHWAB_ACCESS_TOKEN"
+    cfg = schwab["config"]
+    assert cfg["authorize_url"] == "https://api.schwabapi.com/v1/oauth/authorize"
+    assert cfg["token_url"] == "https://api.schwabapi.com/v1/oauth/token"
+    assert cfg["scopes"] == "api"
+    assert cfg["pkce"] is False
+    assert cfg["token_auth_method"] == "basic"
+    assert cfg["env"] == {"SCHWAB_API": "https://api.schwabapi.com"}
+    assert "httpx" in cfg["packages"]
+
+
+

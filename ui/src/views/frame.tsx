@@ -6,11 +6,13 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
+import { useToast } from "@astryxdesign/core/Toast";
 import { useAccess, type AccessState } from "../Access";
-import { api, HUB_PROJECT, type GraphNode, type Project, type ProjectView } from "../api";
+import { api, HUB_PROJECT, integrationApi, type GraphNode, type Project, type ProjectIntegration, type ProjectView } from "../api";
 import { appUrl, projectRoot } from "../appMode";
 import type { DocLinkHandlers } from "../Doc";
 import { docNameOf, docPathOf } from "../docLinks";
+import { runIntegrationConnect } from "../integrationRunner";
 import { format, type Route } from "../route";
 import { declined } from "../runGate";
 import { notifyError } from "../toast";
@@ -19,6 +21,7 @@ import { ViewBridge, frameDocument, type FrameStatus, type PageActions, type Vie
 import {
   ACTION_KINDS,
   type ActionKind,
+  type ConnectResult,
   type ConsoleMessage,
   type ExternalLinkResult,
   type OpenKind,
@@ -26,6 +29,7 @@ import {
   type ParamsState,
   type RunResult,
   type Surface,
+  type ViewIntegration,
   type ViewSession,
 } from "./protocol";
 import { ViewRunTracker, cloneParams, refreshScope, runConfirmCopy } from "./runTracker";
@@ -159,6 +163,20 @@ export function overridesOf(params: ParamsState): Params {
   return out;
 }
 
+/** Sanitize a hub integration for exposure to a sandboxed view (no emails, env vars, or raw error strings). */
+function toViewIntegration(it: ProjectIntegration): ViewIntegration {
+  const expired = Boolean(it.expired);
+  const needsReconnect = Boolean(it.needs_reconnect ?? (it.connected && (expired || it.refresh_error)));
+  return {
+    id: it.id,
+    name: it.name,
+    description: it.description || "",
+    connected: Boolean(it.connected),
+    expired,
+    needsReconnect,
+  };
+}
+
 /** Why `kind` can't be done for this person on this page, or null when it can (whether the view declares it is the bridge's check). */
 export function actionUnavailable(kind: ActionKind, a: { access: AccessState; page: ViewPage | null; pinned: boolean; hub: boolean }): string | null {
   if (kind === "share") {
@@ -169,6 +187,11 @@ export function actionUnavailable(kind: ActionKind, a: { access: AccessState; pa
   if (kind === "run") {
     if (a.pinned) return "This view shows one moment, as it was posted: run its nodes from the view's current version.";
     if (!a.access.canRun) return "Only an editor of the project can run its nodes: ask its owner for edit access.";
+  }
+  if (kind === "connect") {
+    if (a.pinned) return "This view shows one moment, as it was posted: connect integrations from the view's current version.";
+    if (!a.hub) return "Integrations are for projects on a hub.";
+    if (!a.access.canRun) return "Only an editor of the project can connect integrations: ask its owner for edit access.";
   }
   return null;
 }
@@ -327,8 +350,17 @@ export function ViewFrame(props: {
     column?: string | null;
     answer: (r: ExternalLinkResult) => void;
   } | null>(null);
+  const showToast = useToast();
   const askedExternalRef = useRef(askedExternal);
   askedExternalRef.current = askedExternal;
+  // An OAuth integration connect requested by the view, awaiting trusted confirmation on the host page.
+  const [askedConnect, setAskedConnect] = useState<{
+    integration: ProjectIntegration;
+    answer: (r: ConnectResult) => void;
+    fail: (e: Error) => void;
+  } | null>(null);
+  const askedConnectRef = useRef(askedConnect);
+  askedConnectRef.current = askedConnect;
 
   // The view's actions, done in the page's own UI once the bridge lets one through (declared, and a click asked).
   const act = useRef<PageActions>(null!);
@@ -369,6 +401,34 @@ export function ViewFrame(props: {
         });
       });
     },
+    integrations: async () => {
+      const why = actionUnavailable("connect", { access: now.current.access, page: now.current.page, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
+      if (why) return [];
+      const list = await integrationApi.project();
+      return list.map(toViewIntegration);
+    },
+    connect: async (id) => {
+      const why = actionUnavailable("connect", { access: now.current.access, page: now.current.page, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
+      if (why) throw new Error(why);
+      if (askedConnectRef.current) throw new Error("The page is already asking to connect an integration.");
+      const list = await integrationApi.project();
+      const target = list.find((it) => it.id === id);
+      if (!target) throw new Error(`No integration ${id} is installed on this hub.`);
+      return new Promise<ConnectResult>((resolve, reject) => {
+        let settled = false;
+        const answer = (r: ConnectResult) => {
+          if (settled) return;
+          settled = true;
+          resolve(r);
+        };
+        const fail = (e: Error) => {
+          if (settled) return;
+          settled = true;
+          reject(e);
+        };
+        setAskedConnect({ integration: target, answer, fail });
+      });
+    },
     run: ({ nodes, params, refresh, emptyReason }) => {
       const why = actionUnavailable("run", { access: now.current.access, page: now.current.page, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
       if (why) return Promise.reject(new Error(why));
@@ -399,7 +459,7 @@ export function ViewFrame(props: {
       });
     },
   };
-  // A run or external citation left unanswered when the frame goes: cancel cleanly.
+  // A run, external citation, or integration sign-in left unanswered when the frame goes: cancel cleanly.
   useEffect(
     () => () => {
       const cur = askedRef.current;
@@ -409,6 +469,10 @@ export function ViewFrame(props: {
       const ext = askedExternalRef.current;
       if (ext) {
         ext.answer({ outcome: "cancelled", url: ext.url, origin: ext.origin, verified_from_output: ext.verified_from_output });
+      }
+      const conn = askedConnectRef.current;
+      if (conn) {
+        conn.answer({ outcome: "declined", id: conn.integration.id });
       }
     },
     [],
@@ -436,6 +500,8 @@ export function ViewFrame(props: {
         share: () => act.current.share(),
         run: (req) => act.current.run(req),
         openExternal: (req) => act.current.openExternal!(req),
+        integrations: () => act.current.integrations!(),
+        connect: (id) => act.current.connect!(id),
       },
     });
     const t = new ViewRunTracker({ onUpdate: (run) => b.postRunUpdate(run) });
@@ -583,6 +649,42 @@ export function ViewFrame(props: {
               origin: cur.origin,
               verified_from_output: cur.verified_from_output,
             });
+          }}
+        />
+      )}
+      {askedConnect && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => {
+            if (open) return;
+            const cur = askedConnect;
+            askedConnectRef.current = null;
+            setAskedConnect(null);
+            cur.answer({ outcome: "declined", id: cur.integration.id });
+          }}
+          title={`${askedConnect.integration.connected ? "Reconnect" : "Connect"} ${askedConnect.integration.name}?`}
+          description={`${title} wants to sign in to ${askedConnect.integration.name} for this project. Your credentials stay on the server.`}
+          actionLabel={`Continue to ${askedConnect.integration.name}`}
+          actionVariant="primary"
+          onAction={() => {
+            const cur = askedConnect;
+            askedConnectRef.current = null;
+            setAskedConnect(null);
+            runIntegrationConnect(cur.integration).then(
+              (updated) => {
+                const found = updated.find((it) => it.id === cur.integration.id);
+                void showToast({ body: `Connected ${cur.integration.name}`, type: "info", isAutoHide: true, autoHideDuration: 4000 });
+                cur.answer({
+                  outcome: "connected",
+                  id: cur.integration.id,
+                  integration: found ? toViewIntegration(found) : undefined,
+                });
+              },
+              (e: Error) => {
+                notifyError(`Couldn't connect ${cur.integration.name}`, e);
+                cur.fail(e);
+              },
+            );
           }}
         />
       )}

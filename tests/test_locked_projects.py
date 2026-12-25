@@ -120,3 +120,55 @@ def test_allowed_paths():
                          ("POST", "/nodes/x/schedule"), ("POST", "/code/tags"), ("POST", "/nodes/x/restore"),
                          ("PUT", "/views/v/files/a.tsx"), ("POST", "/npm"), ("PUT", "/packages/manifest")]:
         assert not locks.allows(method, rest), (method, rest)
+
+
+def test_locked_project_allows_oauth_integration_connect(hub, monkeypatch):
+    import httpx
+    from exuvia import integrations as integ_mod
+
+    created = hub.post(
+        "/api/admin/integrations",
+        json={
+            "id": "broker",
+            "name": "Broker",
+            "mode": "oauth",
+            "env_var": "BROKER_TOKEN",
+            "config": {
+                "authorize_url": "https://broker.example.test/authorize",
+                "token_url": "https://broker.example.test/token",
+                "client_id": "cid-1",
+                "scopes": "read",
+                "pkce": False,
+                "token_auth_method": "basic",
+            },
+            "client_secret": "csec-1",
+        },
+    )
+    assert created.status_code == 200, created.text
+
+    # Locked project can start an OAuth flow, finish the callback, and disconnect.
+    started = hub.post("/api/projects/etl/integrations/broker/start", json={})
+    assert started.status_code == 200, started.text
+    state = started.json()["state"]
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        integ_mod.httpx,
+        "AsyncClient",
+        lambda **kw: real(
+            transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, json={"access_token": "tok-abc", "refresh_token": "rt-1", "expires_in": 1800})
+            )
+        ),
+    )
+    cb = hub.get(f"/api/integrations/broker/callback?code=code-1&state={state}")
+    assert cb.status_code == 200, cb.text
+    assert "Connected Broker" in cb.text
+
+    listed = hub.get("/api/projects/etl/integrations").json()
+    assert listed[0]["id"] == "broker" and listed[0]["connected"] is True
+
+    disconnected = hub.delete("/api/projects/etl/integrations/broker")
+    assert disconnected.status_code == 200, disconnected.text
+    assert disconnected.json()[0]["connected"] is False
+

@@ -90,7 +90,7 @@ VIEW_CARD_SUFFIXES = (".png", ".jpg", ".jpeg")
 # What a view may ask the page to do (`actions` in view.json), by the name of
 # the `exuvia` function that asks. The page does each in its own UI, after a
 # click in the view, and only for someone allowed to.
-VIEW_ACTIONS = ("copyLink", "share", "run", "openExternal")
+VIEW_ACTIONS = ("copyLink", "share", "run", "openExternal", "connect")
 # A view pinned on the canvas (``"canvas": true`` or ``{"width", "height"}``)
 # renders live in a card of this size, in pixels, unless it names its own.
 VIEW_CANVAS_DEFAULT = {"width": 560, "height": 360}
