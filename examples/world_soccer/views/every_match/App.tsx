@@ -37,6 +37,11 @@ import "./styles.css";
 
 type Chapter = "hero" | "first" | "abroad" | "rule" | "crown" | "upset" | "scores" | "final" | "yours" | "made";
 const FLAT: Scene = { cx: 8, cy: 0.5, dist: 20, tilt: 0, yaw: 0, sx: 0, sy: 0, now: 16, drop: 0, grid: 0, era: 1, chalk: 0.55, dots: 0.55, lines: 0, arcs: 0 };
+const IN_WORKBENCH = typeof location !== "undefined" && location.protocol === "about:";
+const WORKBENCH =
+  typeof location !== "undefined" && /^\/demos\/world-soccer(\/|$)/.test(location.pathname)
+    ? "./workbench/"
+    : "https://exuvia.run/demos/world-soccer/workbench/";
 
 /** The matches and spells the story stops at. */
 interface Story {
@@ -481,8 +486,19 @@ export default function App() {
                 <path key={d} d={d} fill="currentColor" stroke="#14532d" />
               ))}
             </svg>
-            exuvia
+            <span>exuvia</span>
           </a>
+          {!IN_WORKBENCH && (
+            <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <circle cx="3.5" cy="4.5" r="2" />
+                <circle cx="3.5" cy="11.5" r="2" />
+                <circle cx="12.5" cy="8" r="2" />
+                <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+              </svg>
+              Open project
+            </a>
+          )}
           {r && !explore && (
             <a
               href="#made"
@@ -599,6 +615,17 @@ export default function App() {
               <li><b>match_pack.py</b> all of it packed into one small row</li>
             </ol>
             <p className="links">
+              {!IN_WORKBENCH && (
+                <a className="open-project" href={WORKBENCH}>
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                    <circle cx="3.5" cy="4.5" r="2" />
+                    <circle cx="3.5" cy="11.5" r="2" />
+                    <circle cx="12.5" cy="8" r="2" />
+                    <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+                  </svg>
+                  Open the project
+                </a>
+              )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/world_soccer">Read the source</a>
               <a href="https://exuvia.run/docs/deploy-free/">Publish one like it for $0</a>
             </p>

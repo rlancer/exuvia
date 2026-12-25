@@ -19,6 +19,11 @@ type Chapter = "hero" | "first" | "start" | "blast" | "belt" | "junk" | "missile
 const BASE: Scene = { lon: 0, lat: 18, high: 1, tilt: 0, head: 0, lens: 34, sx: 0, sy: 0, sun: 60, now: 0, dot: 3.4, gain: 0.9, rest: 0.2, earth: 1, tracks: 0 };
 const BELT = { a: 1 + 35786 / EARTH_KM, e: 0, lean: 0, node: 0, arg: 0, e0: 0 };
 const BLUE: Track["color"] = [0.5, 0.8, 1];
+const IN_WORKBENCH = typeof location !== "undefined" && location.protocol === "about:";
+const WORKBENCH =
+  typeof location !== "undefined" && /^\/demos\/satellites(\/|$)/.test(location.pathname)
+    ? "./workbench/"
+    : "https://exuvia.run/demos/satellites/workbench/";
 
 /** The breakups the story stops at. */
 interface Story {
@@ -319,8 +324,19 @@ export default function App() {
                 <path key={d} d={d} fill={tone} stroke={tone} />
               ))}
             </svg>
-            exuvia
+            <span>exuvia</span>
           </a>
+          {!IN_WORKBENCH && (
+            <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <circle cx="3.5" cy="4.5" r="2" />
+                <circle cx="3.5" cy="11.5" r="2" />
+                <circle cx="12.5" cy="8" r="2" />
+                <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+              </svg>
+              Open project
+            </a>
+          )}
           {s && explore === null && (
             <a
               href="#made"
@@ -462,6 +478,17 @@ export default function App() {
               <li><b>sky_pack.py, name_pack.py</b> all of it packed small for the view</li>
             </ol>
             <p className="links">
+              {!IN_WORKBENCH && (
+                <a className="open-project" href={WORKBENCH}>
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                    <circle cx="3.5" cy="4.5" r="2" />
+                    <circle cx="3.5" cy="11.5" r="2" />
+                    <circle cx="12.5" cy="8" r="2" />
+                    <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+                  </svg>
+                  Open the project
+                </a>
+              )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/satellites">Read the source</a>
               <a href="https://exuvia.run/docs/deploy-free/">Publish one like it for $0</a>
             </p>

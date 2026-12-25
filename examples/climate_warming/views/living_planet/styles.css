@@ -110,6 +110,23 @@ body {
   font-stretch: 112%;
   font-size: 19px;
 }
+.planet .site a.project {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 1px solid rgb(150 170 210 / 0.38);
+  border-radius: 6px;
+  background: var(--panel-dark);
+  color: var(--ink);
+  line-height: 1.25;
+  white-space: nowrap;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.planet .site a.project:hover {
+  border-color: rgb(190 205 235 / 0.75);
+  color: #fff;
+}
 /* Reading on, only the two buttons stay; the rest comes back on the way up, or to the keyboard. */
 .planet > header::before,
 .planet .site {
@@ -310,11 +327,26 @@ body {
 .planet .links {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 28px;
+  align-items: center;
+  gap: 12px 24px;
 }
 .planet .links a {
   color: var(--hot);
   font-weight: 600;
+}
+.planet .links a.open-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: #0a0e17;
+  text-decoration: none;
+}
+.planet .links a.open-project:hover {
+  background: #fff;
+  color: #0a0e17;
 }
 .planet .quiet {
   color: var(--soft);
@@ -735,13 +767,15 @@ body {
     gap: 5px;
     font-size: 17px;
   }
-  .planet .site a:not(.brand) {
+  .planet .site a:not(.brand):not(.project) {
+    display: none;
+  }
+  .planet .site a.project {
     position: absolute;
     top: 62px;
     left: 16px;
-  }
-  .planet .site a:last-child {
-    left: 156px;
+    padding: 5px 10px;
+    font-size: 14px;
   }
   .planet.exploring .site a:not(.brand) {
     display: none;

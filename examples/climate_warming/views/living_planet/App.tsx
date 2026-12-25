@@ -14,6 +14,11 @@ import "./font.css";
 import "./styles.css";
 
 const BASE: Scene = { lon: -30, lat: 16, dist: 5.6, x: 0, y: 0, year: 1850, heat: 1, lights: 1, day: 0.9, ring: 0, stand: 0, spike: 0, stations: 0, fly: 0, decade: 0, ember: 0, since: 0, dim: 1 };
+const IN_WORKBENCH = typeof location !== "undefined" && location.protocol === "about:";
+const WORKBENCH =
+  typeof location !== "undefined" && /^\/demos\/climate-warming(\/|$)/.test(location.pathname)
+    ? "./workbench/"
+    : "https://exuvia.run/demos/climate-warming/workbench/";
 
 type Chapter = "hero" | "wobble" | "climb" | "rings" | "stand" | "stations" | "arctic" | "shift" | "life" | "yours" | "made";
 interface Shot {
@@ -384,8 +389,19 @@ export default function App() {
                 <path key={d} d={d} fill={tone} stroke={tone} />
               ))}
             </svg>
-            exuvia
+            <span>exuvia</span>
           </a>
+          {!IN_WORKBENCH && (
+            <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <circle cx="3.5" cy="4.5" r="2" />
+                <circle cx="3.5" cy="11.5" r="2" />
+                <circle cx="12.5" cy="8" r="2" />
+                <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+              </svg>
+              Open project
+            </a>
+          )}
           {climate && !explore && (
             <a
               href="#made"
@@ -523,6 +539,17 @@ export default function App() {
               </li>
             </ol>
             <p className="links">
+              {!IN_WORKBENCH && (
+                <a className="open-project" href={WORKBENCH}>
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                    <circle cx="3.5" cy="4.5" r="2" />
+                    <circle cx="3.5" cy="11.5" r="2" />
+                    <circle cx="12.5" cy="8" r="2" />
+                    <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+                  </svg>
+                  Open the project
+                </a>
+              )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/climate_warming">Read the source</a>
               <a href="https://exuvia.run/docs/deploy-free/">Publish one like it for $0</a>
             </p>

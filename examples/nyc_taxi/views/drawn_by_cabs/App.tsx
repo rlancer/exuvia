@@ -12,6 +12,11 @@ import "./styles.css";
 
 type Chapter = "hero" | "streets" | "five" | "rush" | "towers" | "shift" | "night" | "late" | "receipt" | "years" | "now" | "corner" | "made";
 const BASE: Scene = { x: 0, y: 0, span: 20000, pitch: 0, head: 0, sx: 0, sy: 0, t: 0, print: 1, cabs: 0, share: 1, rest: 1, nowCabs: 0, apps: 0, rise: 0, window: 60, lines: 0 };
+const IN_WORKBENCH = typeof location !== "undefined" && location.protocol === "about:";
+const WORKBENCH =
+  typeof location !== "undefined" && /^\/demos\/nyc-taxi(\/|$)/.test(location.pathname)
+    ? "./workbench/"
+    : "https://exuvia.run/demos/nyc-taxi/workbench/";
 /** The chapters that have the day along the foot, and those that have the years. */
 const DAYTIME: Chapter[] = ["five", "rush", "towers", "shift", "night", "late", "receipt"];
 const LATER: Chapter[] = ["years", "now"];
@@ -313,8 +318,19 @@ export default function App() {
                 <path key={d} d={d} fill={tone} stroke={tone} />
               ))}
             </svg>
-            exuvia
+            <span>exuvia</span>
           </a>
+          {!IN_WORKBENCH && (
+            <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <circle cx="3.5" cy="4.5" r="2" />
+                <circle cx="3.5" cy="11.5" r="2" />
+                <circle cx="12.5" cy="8" r="2" />
+                <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+              </svg>
+              Open project
+            </a>
+          )}
           {f && !exploring && (
             <a
               href="#made"
@@ -438,6 +454,17 @@ export default function App() {
               <li><b>friday_pack.py, latest_pack.py</b> all of it packed small for the view</li>
             </ol>
             <p className="links">
+              {!IN_WORKBENCH && (
+                <a className="open-project" href={WORKBENCH}>
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                    <circle cx="3.5" cy="4.5" r="2" />
+                    <circle cx="3.5" cy="11.5" r="2" />
+                    <circle cx="12.5" cy="8" r="2" />
+                    <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+                  </svg>
+                  Open the project
+                </a>
+              )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/nyc_taxi">Read the source</a>
               <a href="https://exuvia.run/docs/deploy-free/">Publish one like it for $0</a>
             </p>
