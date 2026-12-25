@@ -5,8 +5,10 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { groupApi, hubApi, type HubListing, type HubProject } from "./api";
+import { hostIcon, hostNavMatches } from "./hostIcons";
 import { notifyError } from "./toast";
 import { IconFolder, IconGraph, IconHome, IconPlus, IconSliders, IconUser } from "./icons";
 import { sortProjects } from "./projectOrder";
@@ -14,8 +16,8 @@ import { useMe } from "./useMe";
 import { workbenchUrl } from "./hubUrls";
 import { WindowedRows, type RowPlace } from "./ui/WindowedRows";
 
-/** Where on the hub the page is: its home, its admin page (whose sections are the admin panel's own links, AdminPage.tsx), or a project's workbench. */
-export type HubPlace = { page: "home" } | { page: "admin" } | { page: "project"; id: string };
+/** Where on the hub the page is: its home, its admin page, a hub-framed app view, or a project's workbench. */
+export type HubPlace = { page: "home" } | { page: "admin" } | { page: "app"; id: string } | { page: "project"; id: string };
 
 /** Under this width (where the bars give up their words) the nav is always its rail of icons. */
 const RAIL_ONLY = "(max-width: 900px)";
@@ -259,21 +261,45 @@ export function HubNav(props: {
   const everyoneOpen = closed.has(EVERYONE_OPEN) || everyones.some((p) => p.id === current);
   // While a project in a group is dragged, the end of the list says it takes it out.
   const outOpen = !!dragging && canDrop(dragging, "");
+  const hostNav = (who?.host?.nav ?? []).filter((n) => !n.admin_only || isAdmin);
+  const footerNotice = who?.host?.brand?.footer_notice ?? null;
+  const pathname = typeof location !== "undefined" ? location.pathname : "/";
+  const activeHostNav = hostNav.find((n) => hostNavMatches(n, pathname))?.id ?? null;
 
   return (
     <SideNav
       xstyle={styles.nav}
       collapsible={{ isCollapsed: collapsed, onCollapsedChange: setFolded, hasButton: !railOnly }}
       footer={
-        isAdmin && (
-          <SideNavSection title="Hub" isHeaderHidden>
-            <SideNavItem label="Admin" icon={<IconSliders />} href="/admin" isSelected={place.page === "admin"} />
-          </SideNavSection>
+        (isAdmin || (footerNotice && !collapsed)) && (
+          <>
+            {isAdmin && (
+              <SideNavSection title="Hub" isHeaderHidden>
+                <SideNavItem label="Admin" icon={<IconSliders />} href="/admin" isSelected={place.page === "admin"} />
+              </SideNavSection>
+            )}
+            {footerNotice && !collapsed && (
+              <div {...stylex.props(styles.notice)}>
+                <Text type="supporting" color="secondary">
+                  {footerNotice}
+                </Text>
+              </div>
+            )}
+          </>
         )
       }
     >
       <SideNavSection title="Home" isHeaderHidden>
-        <SideNavItem label="Home" icon={<IconHome />} href="/" isSelected={place.page === "home"} />
+        <SideNavItem label="Home" icon={<IconHome />} href="/" isSelected={place.page === "home" && activeHostNav === null} />
+        {hostNav.map((n) => (
+          <SideNavItem
+            key={n.id}
+            label={n.label}
+            icon={hostIcon(n.icon)}
+            href={n.href}
+            isSelected={activeHostNav === n.id}
+          />
+        ))}
       </SideNavSection>
       {!collapsed && (
         <SideNavSection
@@ -381,5 +407,9 @@ const styles = stylex.create({
     borderInlineEndWidth: "1px",
     borderInlineEndStyle: "solid",
     borderInlineEndColor: colorVars["--color-border"],
+  },
+  notice: {
+    paddingInline: spacingVars["--spacing-3"],
+    paddingBlock: spacingVars["--spacing-2"],
   },
 });

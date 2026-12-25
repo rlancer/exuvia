@@ -7,6 +7,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Center } from "@astryxdesign/core/Center";
 import { Code } from "@astryxdesign/core/Code";
+import { Divider } from "@astryxdesign/core/Divider";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -33,6 +34,7 @@ import {
   usersApi,
   type About,
   type AdminSetting,
+  type HostAdminLink,
   type HubListing,
   type HubProject,
 } from "./api";
@@ -45,9 +47,10 @@ import { AdminIntegrations } from "./Integrations";
 import { AdminDatabases, AdminSecrets } from "./Resources";
 import { HubStoragePanel } from "./AdminStorage";
 import { McpPresetsPanel } from "./AgentMcp";
-import { Brand, Mark } from "./Brand";
+import { Brand, Mark, useBrandName } from "./Brand";
 import { EnvEditor, type EnvClient } from "./EnvDialog";
 import { HelpMenu } from "./Help";
+import { hostIcon } from "./hostIcons";
 import { SearchField } from "./SearchField";
 import type { Command } from "./commands";
 import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMenuOpen } from "./hubCommands";
@@ -195,12 +198,14 @@ export default function AdminPage() {
   useEffect(() => {
     load();
   }, [load]);
+  const brandName = useBrandName();
   useEffect(() => {
-    document.title = `${SECTIONS[section].title} · Admin · exuvia`;
-  }, [section]);
+    document.title = `${SECTIONS[section].title} · Admin · ${brandName}`;
+  }, [section, brandName]);
 
   const people = !!listing?.sharing?.people && !!who?.user;
   const isAdmin = !!listing?.hub_env?.can_edit || who?.user?.role === "admin";
+  const hostAdminLinks = who?.host?.admin_links ?? [];
   const sections: AdminSection[] = [
     "overview",
     ...(who?.user?.role === "admin" ? (["users"] as const) : []),
@@ -241,7 +246,7 @@ export default function AdminPage() {
     if (isAdmin)
       for (const s of sections)
         if (s !== shown) out.push({ id: `section:${s}`, label: SECTIONS[s].title, group: "Go to", detail: "Admin", keywords: ["admin"], icon: SECTIONS[s].icon, run: () => go(s) });
-    out.push(...hubCommands(own, { place: { page: "admin" }, isAdmin }));
+    out.push(...hubCommands(own, { place: { page: "admin" }, isAdmin, host: who?.host }));
     return out;
   };
 
@@ -284,7 +289,7 @@ export default function AdminPage() {
               <Heading level={1}>{SECTIONS[shown].title}</Heading>
               <Text color="secondary">{SECTIONS[shown].about}</Text>
             </VStack>
-            {shown === "overview" && <Overview listing={listing} people={people} onGo={go} />}
+            {shown === "overview" && <Overview listing={listing} people={people} hostLinks={hostAdminLinks} onGo={go} />}
             {shown === "users" && <UsersPanel self={who?.user?.uid ?? null} />}
             {shown === "audit" && <AuditPanel />}
             {shown === "projects" && <Projects listing={listing} people={people} self={who?.user?.uid ?? null} onChanged={load} />}
@@ -338,6 +343,30 @@ export default function AdminPage() {
                   <ListItem key={s} label={SECTIONS[s].title} startContent={SECTIONS[s].icon} isSelected={s === shown} onClick={() => go(s)} />
                 ))}
               </List>
+              {hostAdminLinks.length > 0 && (
+                <>
+                  <Divider />
+                  {groupAdminLinks(hostAdminLinks).map(([group, items]) => (
+                    <VStack key={group || "__default"} gap={1}>
+                      {group && (
+                        <Heading level={5} accessibilityLevel={3} color="secondary" xstyle={styles.panelTitle}>
+                          {group}
+                        </Heading>
+                      )}
+                      <List>
+                        {items.map((item) => (
+                          <ListItem
+                            key={item.id}
+                            label={item.label}
+                            startContent={hostIcon(item.icon)}
+                            onClick={() => location.assign(item.href)}
+                          />
+                        ))}
+                      </List>
+                    </VStack>
+                  ))}
+                </>
+              )}
             </VStack>
           </nav>
         )}
@@ -361,8 +390,20 @@ export default function AdminPage() {
   );
 }
 
+/** Group host-configured admin links by their optional `group` label, preserving order. */
+function groupAdminLinks(links: HostAdminLink[]): [string, HostAdminLink[]][] {
+  const byGroup = new Map<string, HostAdminLink[]>();
+  for (const item of links) {
+    const key = item.group ?? "";
+    const bucket = byGroup.get(key);
+    if (bucket) bucket.push(item);
+    else byGroup.set(key, [item]);
+  }
+  return [...byGroup.entries()];
+}
+
 /** The hub at a glance: its version (and a newer one, when there is), then a row per thing on it, each opening its section. */
-function Overview(props: { listing: HubListing; people: boolean; onGo: (s: AdminSection) => void }) {
+function Overview(props: { listing: HubListing; people: boolean; hostLinks: HostAdminLink[]; onGo: (s: AdminSection) => void }) {
   const { listing } = props;
   const [info, setInfo] = useState<About | null>(null);
   const [users, setUsers] = useState<number | null>(null);
@@ -454,6 +495,33 @@ function Overview(props: { listing: HubListing; people: boolean; onGo: (s: Admin
           ))}
         </List>
       </div>
+      {props.hostLinks.length > 0 && (
+        <VStack gap={4}>
+          {groupAdminLinks(props.hostLinks).map(([group, items]) => (
+            <VStack key={group || "__default"} gap={2}>
+              <Heading level={2}>{group || "Tools"}</Heading>
+              <div {...stylex.props(styles.panel)}>
+                <List hasDividers edge="flush">
+                  {items.map((item) => (
+                    <ListItem
+                      key={item.id}
+                      label={<Text weight="semibold">{item.label}</Text>}
+                      description={item.description ?? undefined}
+                      startContent={hostIcon(item.icon)}
+                      onClick={() => location.assign(item.href)}
+                      endContent={
+                        <span {...stylex.props(styles.chevron)}>
+                          <IconChevronRight />
+                        </span>
+                      }
+                    />
+                  ))}
+                </List>
+              </div>
+            </VStack>
+          ))}
+        </VStack>
+      )}
     </VStack>
   );
 }

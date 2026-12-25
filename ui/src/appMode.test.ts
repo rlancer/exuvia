@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectParam } from "./api";
 import { readAppHost } from "./appHost";
-import { appSearch, appUrl, appViewOf, linkOnAppHost, linkToApp, paramsOf, projectRoot } from "./appMode";
+import { appFrameOf, appSearch, appUrl, appViewOf, linkOnAppHost, linkToApp, paramsOf, projectRoot } from "./appMode";
+import { hostNavMatches } from "./hostIcons";
 
 const specs: ProjectParam[] = [
   { name: "as_of", type: "date", default: null, value: null },
@@ -28,6 +29,14 @@ describe("app mode addresses", () => {
     expect(appSearch("v", { top: null, region: "" })).toBe("?app=v");
   });
 
+  it("reads and preserves hub frame mode when not on a dedicated app host", () => {
+    expect(appFrameOf("?app=portfolio&frame=hub")).toBe("hub");
+    expect(appFrameOf("?app=portfolio")).toBe("full");
+    expect(appFrameOf("?app=portfolio&frame=other")).toBe("full");
+    expect(appSearch("portfolio", { top: 3 }, null, "hub")).toBe("?app=portfolio&frame=hub&p.top=3");
+    expect(appSearch("portfolio", {}, null, "full")).toBe("?app=portfolio");
+  });
+
   it("builds the address on a hub, on a server of its own, and through a share link", () => {
     expect(appUrl("https://hub.example", "sales", "board")).toBe("https://hub.example/p/sales/?app=board");
     expect(appUrl("http://127.0.0.1:7420", null, "board", { top: 3 })).toBe("http://127.0.0.1:7420/?app=board&p.top=3");
@@ -44,6 +53,7 @@ describe("on an app's own host", () => {
     expect(appViewOf("?p.top=3", host)).toBe("vol_board");
     expect(appViewOf("?app=kpis", host)).toBe("kpis");
     expect(appViewOf("?app=../x", host)).toBe("vol_board");
+    expect(appFrameOf("?frame=hub", host)).toBe("full");
   });
 
   it("keeps the host's own view out of the address", () => {
@@ -69,5 +79,15 @@ describe("on an app's own host", () => {
     expect(readAppHost(null)).toBeNull();
     expect(readAppHost("{not json")).toBeNull();
     expect(readAppHost(JSON.stringify({ name: "board" }))).toBeNull();
+  });
+});
+
+describe("host nav matching", () => {
+  it("matches relative hrefs and explicit prefixes, but not external origins", () => {
+    expect(hostNavMatches({ href: "/p/portfolio/?app=portfolio&frame=hub", match_prefix: null }, "/p/portfolio/")).toBe(true);
+    expect(hostNavMatches({ href: "/p/portfolio/?app=portfolio&frame=hub", match_prefix: null }, "/p/portfolio")).toBe(true);
+    expect(hostNavMatches({ href: "/p/portfolio/?app=portfolio&frame=hub", match_prefix: null }, "/p/portfolio-2/")).toBe(false);
+    expect(hostNavMatches({ href: "/p/ops/?app=status&frame=hub", match_prefix: "/p/ops" }, "/p/ops/runs")).toBe(true);
+    expect(hostNavMatches({ href: "https://external.example/p/portfolio/", match_prefix: null }, "/p/portfolio/")).toBe(false);
   });
 });

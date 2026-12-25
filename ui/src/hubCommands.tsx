@@ -5,9 +5,10 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useHotkeys } from "@astryxdesign/core/hooks";
-import type { HubListing } from "./api";
+import type { HostInfo, HubListing } from "./api";
 import type { CommandMenuProps } from "./CommandMenu";
 import type { Command } from "./commands";
+import { hostIcon } from "./hostIcons";
 import { workbenchUrl } from "./hubUrls";
 import { IconFolder, IconGraph, IconHome, IconSliders } from "./icons";
 import { sortProjects } from "./projectOrder";
@@ -19,8 +20,10 @@ export function hubCommands(
   listing: HubListing,
   opts: {
     /** Where the menu is open: that place is not offered. */
-    place: { page: "home" } | { page: "admin" } | { page: "project"; id: string };
+    place: { page: "home" } | { page: "admin" } | { page: "app"; id: string } | { page: "project"; id: string };
     isAdmin: boolean;
+    /** Host shell config (EXUVIA_HOST_CONFIG): pinned nav items and admin links. */
+    host?: HostInfo | null;
     /** Open a group's page here (the home page); left out, the home page is opened on it. */
     onGroup?: (id: string) => void;
     /** List only this many projects until something is typed; left out, all of them. */
@@ -31,9 +34,34 @@ export function hubCommands(
   const out: Command[] = [];
   if (place.page !== "home")
     out.push({ id: "go:home", label: "All projects", group: "Go to", icon: <IconHome />, keywords: ["home", "hub"], run: () => location.assign("/") });
+  for (const n of opts.host?.nav ?? []) {
+    if (n.admin_only && !opts.isAdmin) continue;
+    out.push({
+      id: `host-nav:${n.id}`,
+      label: n.label,
+      group: "Go to",
+      detail: n.description ?? undefined,
+      icon: hostIcon(n.icon),
+      keywords: [n.id, n.label, n.description ?? ""],
+      run: () => location.assign(n.href),
+    });
+  }
   if (opts.isAdmin && place.page !== "admin")
     out.push({ id: "go:admin", label: "Admin", group: "Go to", icon: <IconSliders />, keywords: ["hub", "users", "settings"], run: () => location.assign("/admin") });
-  const current = place.page === "project" ? place.id : null;
+  if (opts.isAdmin) {
+    for (const a of opts.host?.admin_links ?? []) {
+      out.push({
+        id: `host-admin:${a.id}`,
+        label: a.label,
+        group: "Go to",
+        detail: a.group ? `Admin · ${a.group}` : "Admin",
+        icon: hostIcon(a.icon),
+        keywords: ["admin", a.id, a.label, a.group ?? "", a.description ?? ""],
+        run: () => location.assign(a.href),
+      });
+    }
+  }
+  const current = place.page === "project" || place.page === "app" ? place.id : null;
   // The person's own first (sorting keeps the order within each).
   sortProjects(listing.projects, "used")
     .filter((p) => p.id !== current)

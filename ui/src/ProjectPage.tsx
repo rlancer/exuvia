@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { access, HUB_PROJECT, type Access } from "./api";
 import { AccessContext, accessState, NoAccess, RunConfirm } from "./Access";
-import { appViewOf } from "./appMode";
+import { appFrameOf, appViewOf } from "./appMode";
 
 // Each is its own download: a view as an app needs none of the workbench
 // (its canvas, editors and inspector), and the workbench none of the app.
@@ -12,6 +12,8 @@ const AppView = lazy(loadAppView);
 
 /** `?app=<view>`: that one view as an app, without the workbench (AppView.tsx). */
 const appView = appViewOf(location.search);
+/** `?frame=hub`: keep the hub top bar and left nav around the app view. */
+const appFrame = appFrameOf(location.search);
 
 /**
  * A project's page: its workbench (App.tsx), or one view as an app. On a hub
@@ -51,7 +53,7 @@ export default function ProjectPage() {
   return (
     <AccessContext.Provider value={accessState(acc)}>
       <RunConfirm>
-        <Suspense fallback={null}>{appView ? <AppView view={appView} /> : <Workbench />}</Suspense>
+        <Suspense fallback={null}>{appView ? <AppView view={appView} frame={appFrame} /> : <Workbench />}</Suspense>
       </RunConfirm>
     </AccessContext.Provider>
   );

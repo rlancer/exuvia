@@ -317,6 +317,14 @@ def _hosting() -> list[dict[str, Any]]:
     home = hosting.home()
     acts = hosting.actions()
     acct_links = hosting.account_links()
+    brand = hosting.brand()
+    nav = hosting.nav_items()
+    adm_links = hosting.admin_links()
+    host_cfg_parts = [
+        *(["brand: " + brand.name] if brand and brand.name else []),
+        *(["nav: " + ", ".join(n.label for n in nav)] if nav else []),
+        *(["admin: " + ", ".join(a.label for a in adm_links)] if adm_links else []),
+    ]
     host_integs = list(integrations.env_integrations().values())
     host_plugins = integrations.env_plugins()
     return [
@@ -329,6 +337,8 @@ def _hosting() -> list[dict[str, Any]]:
               note="Full exports carry outputs; only an admin imports one."),
         _item("Export links on private addresses", transfer.PRIVATE_ENV,
               "allowed" if transfer.private_allowed("") else "refused when people sign in"),
+        _item("Host shell config", hosting.HOST_CONFIG_ENV, "; ".join(host_cfg_parts) if host_cfg_parts else "none",
+              note="Optional schema_version 1 JSON (inline or file path) configuring hub branding, pinned nav items, and admin links."),
         _item("Link back to the host app", "EXUVIA_HOME_URL", f"{home.label}: {shown_url(home.url)}" if home else "none"),
         _item("Host actions", "EXUVIA_ACTIONS", ", ".join(a.label for a in acts) if acts else "none",
               note="Links the host app adds to each project's top bar."),
