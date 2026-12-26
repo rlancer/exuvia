@@ -1012,37 +1012,40 @@ export function ChartPick({ kind, selected, onClear }: { kind: "interval" | "poi
 }
 
 /**
- * A node's chart (`chart` in its decorator): its Vega-Lite spec over its
- * output, in the theme's colours. With `onSelect` it is linked to a table
- * (`chartBrush`); a new `reset` draws it again with nothing selected.
- * `where` is that table's filter (conditions on the charted output's rows):
- * the chart draws only the rows that pass it.
+ * A Vega-Lite spec over rows that are here, in the theme's colours: a node's
+ * chart (NodeChart), or one the agent shows in its chat (ShownBlock.tsx).
+ * With `onSelect` it is linked to a table (`chartBrush`); a new `reset` draws
+ * it again with nothing selected. `data` is null while they are on their way,
+ * and `sampled` when they are only some of the output's.
  *
- * Its tools (save it as an image, open it full screen) float over its top
- * corner while it is pointed at, so they take none of its room. `height`
- * "fill" makes it as tall as the box it is in, following that box as it
- * grows and shrinks; `canExpand` off leaves out the full-screen button (the
- * chart that is full screen already).
+ * Its tools (save it as an image, open it full screen with `onExpand`) float
+ * over its top corner while it is pointed at, so they take none of its room.
+ * `height` "fill" makes it as tall as the box it is in, following that box as
+ * it grows and shrinks. `narrow` puts its legend under it, not beside it.
  */
-export function NodeChart({
-  node,
+export function RowsChart({
+  name,
+  chart: given,
+  data: d,
+  sampled = false,
   dark,
   height = 300,
+  narrow = false,
   onSelect,
   reset = 0,
-  canExpand = true,
-  canPrompt = false,
-  where,
+  onExpand,
 }: {
-  node: GraphNode;
+  /** What a picture of it is saved as. */
+  name: string;
+  chart: Record<string, unknown> | null;
+  data: Preview | null;
+  sampled?: boolean;
   dark: boolean;
   height?: number | "fill";
+  narrow?: boolean;
   onSelect?: (s: ChartSelection) => void;
   reset?: number;
-  canExpand?: boolean;
-  /** Full screen, its rows can be filtered with a prompt (a model is set up and the person may spend it). */
-  canPrompt?: boolean;
-  where?: string[];
+  onExpand?: () => void;
 }) {
   // The latest onSelect, so a new one does not draw the chart again.
   const select = useRef(onSelect);
@@ -1051,11 +1054,8 @@ export function NodeChart({
   const ref = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const [full, setFull] = useState(false);
   // The chart as drawn, for saving it as an image and for following a "fill" box.
   const [view, setView] = useState<VegaView | null>(null);
-  // A node with several outputs charts its first table.
-  const { data: d, sampled, filtered } = useChartData(node, chartedPart(node), where);
   // "fill": the box's height, measured. The chart is drawn once it is known and
   // resized after that (drawn again, it would lose what is selected on it).
   const fill = height === "fill";
@@ -1079,12 +1079,12 @@ export function NodeChart({
   const ready = !fill || boxHeight !== null;
   // The spec as text: the graph is read again whenever anything in it runs,
   // and the same chart must not be drawn again (and lose its selection) for that.
-  const chartText = JSON.stringify(node.chart ?? null);
+  const chartText = JSON.stringify(given);
   // A chart as wide as its box follows the box. Vega measures a "container"
   // width only on a window resize, and the box also changes without one (the
   // notebook's Contents opening, the side panel folding): the chart then kept
   // its old width and spilled past its cell.
-  const followsWidth = (node.chart?.width ?? "container") === "container";
+  const followsWidth = (given?.width ?? "container") === "container";
   useEffect(() => {
     const el = ref.current;
     if (!view || !el || !followsWidth || typeof ResizeObserver === "undefined") return;
@@ -1104,7 +1104,7 @@ export function NodeChart({
   }, [view, followsWidth]);
   useEffect(() => {
     if (!d || !ref.current || !ready) return;
-    const chart = JSON.parse(chartText) as GraphNode["chart"];
+    const chart = JSON.parse(chartText) as Record<string, unknown> | null;
     let cancelled = false;
     let finalize: (() => void) | undefined;
     let frame = 0;
@@ -1143,8 +1143,11 @@ export function NodeChart({
           title: { color: primary, subtitleColor: label },
           header: { labelColor: label, titleColor: label },
           axis: { labelColor: label, titleColor: label, gridColor: rule, domainColor: strong, tickColor: strong },
-          legend: { labelColor: label, titleColor: label },
+          legend: { labelColor: label, titleColor: label, ...(narrow && { orient: "bottom", columns: 3 }) },
           range: { category: series },
+          // What no encoding colours: the accent, and text that reads in either mode.
+          mark: { color: series[0] },
+          text: { color: primary },
           ...(chart?.config as object | undefined),
         },
       };
@@ -1189,7 +1192,7 @@ export function NodeChart({
     };
     // A "fill" chart is resized, not drawn again, when its box changes (above).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d, sampled, chartText, dark, fill ? null : height, ready, linked, reset]);
+  }, [d, sampled, chartText, dark, fill ? null : height, ready, linked, reset, narrow]);
   const save = async (format: "png" | "svg") => {
     if (!view || !ref.current) return;
     // A picture of the chart is seen away from the page: it takes the page's background, not none.
@@ -1197,7 +1200,7 @@ export function NodeChart({
     const was = view.background();
     view.background(bg);
     try {
-      saveAs(await view.toImageURL(format, format === "png" ? 2 : 1), `${node.name}.${format}`);
+      saveAs(await view.toImageURL(format, format === "png" ? 2 : 1), `${name}.${format}`);
     } finally {
       view.background(was);
     }
@@ -1218,8 +1221,8 @@ export function NodeChart({
           },
         ]}
       />
-      {canExpand && (
-        <IconButton size="sm" variant="ghost" label="Full screen" tooltip="Open the chart full screen, with its rows" icon={<IconExpand size={12} />} onClick={() => setFull(true)} />
+      {onExpand && (
+        <IconButton size="sm" variant="ghost" label="Full screen" tooltip="Open the chart full screen, with its rows" icon={<IconExpand size={12} />} onClick={onExpand} />
       )}
     </>
   );
@@ -1233,11 +1236,58 @@ export function NodeChart({
         <div ref={ref} {...stylex.props(styles.vega)} />
         {!fill && <div {...stylex.props(styles.tools)}>{tools}</div>}
       </div>
+    </>
+  );
+}
+
+/**
+ * A node's chart (`chart` in its decorator): its Vega-Lite spec over its
+ * output (RowsChart). `where` is the filter of the table it is linked to
+ * (conditions on the charted output's rows): the chart draws only the rows
+ * that pass it. `canExpand` off leaves out the full-screen button (the chart
+ * that is full screen already).
+ */
+export function NodeChart({
+  node,
+  dark,
+  height,
+  onSelect,
+  reset,
+  canExpand = true,
+  canPrompt = false,
+  where,
+}: {
+  node: GraphNode;
+  dark: boolean;
+  height?: number | "fill";
+  onSelect?: (s: ChartSelection) => void;
+  reset?: number;
+  canExpand?: boolean;
+  /** Full screen, its rows can be filtered with a prompt (a model is set up and the person may spend it). */
+  canPrompt?: boolean;
+  where?: string[];
+}) {
+  const [full, setFull] = useState(false);
+  // A node with several outputs charts its first table.
+  const { data: d, sampled, filtered } = useChartData(node, chartedPart(node), where);
+  return (
+    <>
+      <RowsChart
+        name={node.name}
+        chart={node.chart ?? null}
+        data={d}
+        sampled={sampled}
+        dark={dark}
+        height={height}
+        onSelect={onSelect}
+        reset={reset}
+        onExpand={canExpand ? () => setFull(true) : undefined}
+      />
       {(sampled || filtered) && d?.rows && (
         <Text type="supporting" color="secondary" hasTabularNumbers>
           {sampled ? `A random sample of ${fmtNum(d.rows.length)} of ${fmtNum(d.total)} rows` : `${fmtNum(d.rows.length)} row${d.rows.length === 1 ? "" : "s"}`}
           {filtered ? " that pass the filter" : ""}
-          {sampled && linked ? "; a selection holds every row in it" : ""}
+          {sampled && onSelect ? "; a selection holds every row in it" : ""}
         </Text>
       )}
       {full && (

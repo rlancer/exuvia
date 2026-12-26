@@ -36,7 +36,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
+from . import _STARTED, __version__, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving, shown
 from .activity import ActivityStore
 from .audit import AuditMiddleware, AuditStore
 from .apphosts import AppStore, apps_config
@@ -328,6 +328,22 @@ def project_router(
             "running": session_id in ctx.agent.running,
             "events": ctx.agent.transcript(session_id),
         }
+
+    @r.get("/agent/{session_id}/shown/{block_id}")
+    def agent_shown(session_id: str, block_id: str, current: bool = False, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """The rows of a chart or table the agent showed in a conversation
+        (a ``tool_result`` event's ``shown``), for whoever started it: from
+        the runs it was shown from, or with ``current`` from the outputs
+        there are now. ``changed`` names the nodes whose output is another
+        one since, ``gone`` those whose output then is not kept any more."""
+        _own_chat(ctx, session_id)
+        block = shown.find(ctx.agent.transcript(session_id), block_id)
+        if block is None:
+            raise HTTPException(404, "nothing by that id was shown in this conversation")
+        try:
+            return shown.read(ctx.ws, block, current)
+        except Exception as e:
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 
     @r.post("/agent/{session_id}/cancel")
     def agent_cancel(session_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

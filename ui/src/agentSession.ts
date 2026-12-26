@@ -48,6 +48,8 @@ export interface ChatSession {
   deliver: (pending: PendingPrompt | null | undefined, onTaken?: (id: number) => void) => Promise<void> | null;
   stop: () => void;
   reset: () => void;
+  /** The conversation on screen; null for a new one. */
+  id: () => string | null;
 }
 
 /** Merge a queued prompt into the composer input without losing or duplicating an existing draft. */
@@ -129,7 +131,7 @@ export function createChatSession(getDeps: () => ChatSessionDeps): ChatSession {
       case "tool_result":
         if (e.node) d.onTouch(e.node);
         d.onItems((xs) =>
-          xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, ok: e.ok, summary: e.summary, node: e.node } : x)),
+          xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, ok: e.ok, summary: e.summary, node: e.node, shown: e.shown } : x)),
         );
         setThinking(true); // it reads the answer, or runs the round's next step
         break;
@@ -318,5 +320,5 @@ export function createChatSession(getDeps: () => ChatSessionDeps): ChatSession {
     abort = null;
   };
 
-  return { mount, dispose, restoreIfNeeded, open, send, deliver, stop, reset };
+  return { mount, dispose, restoreIfNeeded, open, send, deliver, stop, reset, id: () => sessionId };
 }
