@@ -215,13 +215,12 @@ def _make_view(ws: "Workspace", args: dict[str, Any]) -> tuple[bool, str, dict[s
     said["note"] = (
         "The user sees the view above your answer: their browser draws it now, so don't tell them to open it or that it has not "
         "been rendered yet. You have not seen what is in it: say in a sentence what it is for, and state no figure you did not get from "
-        "`query_data` over the nodes it reads."
+        "`query_data` over the nodes it reads. It opens on its own first choice, not on what was picked in it before; the user picks "
+        "in it here."
     )
     if meant:
-        said["not_applied"] = (
-            f"{', '.join(map(str, meant))}: not a run parameter, the project has none. The view opens as it does by itself; "
-            "what is picked in it the user picks there."
-        )
+        said["not_applied"] = f"{', '.join(map(str, meant))}: not a run parameter, the project has none"
+        said["note"] += f" So it is not set to {json.dumps(meant, default=str)}: don't say it is."
     return True, json.dumps(said, default=str, separators=(",", ":")), {
         "shown": _block({"title": info["title"] or name, **{k: v for k, v in args.items() if v}}, params, runs, view=snap)
     }
