@@ -6,6 +6,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { ChatComposer, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, ChatToolCalls, type ChatToolCallItem } from "@astryxdesign/core/Chat";
 import { Code } from "@astryxdesign/core/Code";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { List, ListItem } from "@astryxdesign/core/List";
@@ -18,13 +19,18 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type GraphNode } from "./api";
 import { onPageEvent } from "./pageEvents";
 import { createChatSession, mergeDraft, type ChatSessionDeps, type PendingPrompt } from "./agentSession";
-import { STARTERS, blocks, chatKey, usageText, type Item, type Usage } from "./chat";
+import { STARTERS, approvedText, blocks, chatKey, requestsOf, usageText, type Item, type Usage } from "./chat";
+import { useAsked } from "./asked";
 import { AgentMcpDialog } from "./AgentMcp";
-import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSpark } from "./icons";
+import type { OnScreen } from "./onScreen";
+import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSpark, IconWindow } from "./icons";
 import { stepDetail, toolLabel, type ToolStep } from "./toolWords";
 import { ago } from "./util";
 import { Markdown } from "./ui/Markdown";
 
+// A question or a request in the chat: fetched when the first one is asked.
+const ChoiceCard = lazy(() => import("./AskedCard").then((m) => ({ default: m.ChoiceCard })));
+const RequestCard = lazy(() => import("./AskedCard").then((m) => ({ default: m.RequestCard })));
 // A chart or table in the chat: fetched when the first one is shown.
 const ShownBlock = lazy(() => import("./ShownBlock"));
 
@@ -142,13 +148,15 @@ export function SidePanel({
   enabled,
   model,
   selected,
+  view = null,
+  readView,
   hasNodes,
   onTouch,
   onSelect,
   onCollapse,
   sheet,
   tab,
-  onTab,
+  onTab = () => {},
   files,
   history,
   agent = true,
@@ -159,6 +167,10 @@ export function SidePanel({
   enabled: boolean;
   model: string;
   selected: GraphNode | null;
+  /** The view on screen, which a question is then about, not about a node selected elsewhere. */
+  view?: { name: string; title: string } | null;
+  /** That view as it is when a message is sent: its parameters, and what it says of itself. */
+  readView?: () => OnScreen | null;
   hasNodes: boolean;
   onTouch: (node: string) => void;
   onSelect: (node: string) => void;
@@ -166,10 +178,10 @@ export function SidePanel({
   /** Drawn as a sheet along the bottom of a narrow window. */
   sheet?: boolean;
   tab: SideTab;
-  onTab: (tab: SideTab) => void;
-  /** The Files and History tabs' contents. The chat stays mounted under them, so a reply keeps streaming. */
-  files: ReactNode;
-  history: ReactNode;
+  onTab?: (tab: SideTab) => void;
+  /** The Files and History tabs' contents; without them the panel is the chat alone (a view shown as an app). The chat stays mounted under them, so a reply keeps streaming. */
+  files?: ReactNode;
+  history?: ReactNode;
   /** Whether this page has the Agent tab: not for a viewer of a shared project (the agent changes it). */
   agent?: boolean;
   /** A prompt queued from elsewhere (Ctrl+K, StartPanel, Inspector), sent once the panel is ready. */
@@ -190,7 +202,8 @@ export function SidePanel({
   // The latest saved chats, listed under the suggestions of a new chat.
   const [recent, setRecent] = useState<AgentChat[]>([]);
 
-  useEffect(() => setUseCtx(true), [selected?.name]);
+  useEffect(() => setUseCtx(true), [selected?.name, view?.name]);
+  const context = !useCtx ? null : view ? { label: view.title, icon: <IconWindow /> } : selected ? { label: selected.name } : null;
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!takeFocus) return;
@@ -213,7 +226,8 @@ export function SidePanel({
     keepChat,
     keptChat,
     onPageEvent,
-    getSelected: () => (useCtx && selected ? selected.name : null),
+    getSelected: () => (useCtx && !view && selected ? selected.name : null),
+    getView: () => (useCtx && view ? (readView?.() ?? null) : null),
     isEnabled: () => enabled,
     isAgent: () => agent,
     onItems: setItems,
@@ -250,10 +264,32 @@ export function SidePanel({
     void chat.deliver(pendingPrompt, onPromptTaken);
   }, [chat, pendingPrompt, onPromptTaken, enabled, agent, ready, opening]);
 
-  const send = (text: string) => void chat.send(text);
-  const open = (id: string) => void chat.open(id);
-  const stop = () => chat.stop();
-  const reset = () => chat.reset();
+  // What was approved on this chat's cards and the agent has not been told: a click is a reply, so
+  // it goes on from there. Sent once its turn is over and nothing it asked for since the last message waits.
+  const requests = useAsked(chat.id(), items);
+  const [approved, setApproved] = useState<string[]>([]);
+  const waits = requestsOf(items, true).some((a) => (requests.states[a.id]?.status ?? "waiting") === "waiting");
+  const send = (text: string, keepDraft = false) => {
+    setApproved([]);
+    void chat.send(text, keepDraft);
+  };
+  const open = (id: string) => {
+    setApproved([]);
+    void chat.open(id);
+  };
+  const stop = () => {
+    setApproved([]);
+    chat.stop();
+  };
+  const reset = () => {
+    setApproved([]);
+    chat.reset();
+  };
+  useEffect(() => {
+    if (approved.length && !busy && !waits) send(approved.join(" "), true);
+    // `send` is made anew each time and closes over nothing that changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [approved, busy, waits]);
 
   // A new chat lists the ones before it, read again each time it is shown.
   const empty = items.length === 0;
@@ -268,18 +304,24 @@ export function SidePanel({
 
   const suggestions = !hasNodes
     ? STARTERS
-    : selected
+    : view
       ? [
-          `Explain what ${selected.name} does and what its output looks like`,
-          `Add a chart to ${selected.name}`,
-          `Build a node downstream of ${selected.name} that flags outliers`,
+          `What stands out in ${view.title}?`,
+          `Explain how the figures in ${view.title} are made`,
+          "What changed since the runs before?",
         ]
-      : [
-          // Any project's, not one example's: nothing here assumes what the data is.
-          "Summarize this pipeline and what the latest data shows",
-          "Add a check that the latest data is complete and flag what's missing",
-          "Schedule the source nodes to refresh every weekday morning",
-        ];
+      : selected
+        ? [
+            `Explain what ${selected.name} does and what its output looks like`,
+            `Add a chart to ${selected.name}`,
+            `Build a node downstream of ${selected.name} that flags outliers`,
+          ]
+        : [
+            // Any project's, not one example's: nothing here assumes what the data is.
+            "Summarize this pipeline and what the latest data shows",
+            "Add a check that the latest data is complete and flag what's missing",
+            "Schedule the source nodes to refresh every weekday morning",
+          ];
 
   /** A step that touched a node opens that node, from the step's detail. */
   const call = (it: ToolStep, i: number): ChatToolCallItem => ({
@@ -304,18 +346,27 @@ export function SidePanel({
   return (
     <aside ref={panel} {...stylex.props(styles.panel, sheet && styles.sheet)} aria-label="Side panel">
       <div {...stylex.props(styles.head)}>
-        <TabList role="tablist" value={tab} onChange={(t) => onTab(t as SideTab)} xstyle={styles.tabs}>
-          {agent && (
-            <Tab
-              value="agent"
-              label="Agent"
-              icon={<IconSpark />}
-              endContent={news ? <StatusDot variant="accent" isPulsing={busy} label={busy ? "The agent is working" : "New in the chat"} /> : undefined}
-            />
-          )}
-          <Tab value="files" label="Files" icon={<IconFolder />} isLabelHidden={tab !== "files"} />
-          <Tab value="history" label="History" icon={<IconClock />} isLabelHidden={tab !== "history"} />
-        </TabList>
+        {files || history ? (
+          <TabList role="tablist" value={tab} onChange={(t) => onTab(t as SideTab)} xstyle={styles.tabs}>
+            {agent && (
+              <Tab
+                value="agent"
+                label="Agent"
+                icon={<IconSpark />}
+                endContent={news ? <StatusDot variant="accent" isPulsing={busy} label={busy ? "The agent is working" : "New in the chat"} /> : undefined}
+              />
+            )}
+            <Tab value="files" label="Files" icon={<IconFolder />} isLabelHidden={tab !== "files"} />
+            <Tab value="history" label="History" icon={<IconClock />} isLabelHidden={tab !== "history"} />
+          </TabList>
+        ) : (
+          <HStack gap={1.5} vAlign="center" paddingInline={2}>
+            <IconSpark />
+            <Heading level={5} accessibilityLevel={2}>
+              Agent
+            </Heading>
+          </HStack>
+        )}
         <span {...stylex.props(styles.grow)} />
         {tab === "agent" && agent && enabled && (
           <IconButton
@@ -356,18 +407,18 @@ export function SidePanel({
                 input={<ChatComposerInput xstyle={styles.composerInput} />}
                 value={input}
                 onChange={setInput}
-                onSubmit={send}
+                onSubmit={(text) => send(text)}
                 onStop={stop}
                 isStopShown={busy}
-                placeholder={hasNodes ? "Ask for a node, a fix, a chart, an analysis…" : "Describe what you want to build…"}
+                placeholder={view && useCtx ? "Ask about this view…" : hasNodes ? "Ask for a node, a fix, a chart, an analysis…" : "Describe what you want to build…"}
                 drawer={
-                  selected && useCtx ? (
+                  context ? (
                     <ChatComposerDrawer>
                       <HStack gap={1.5} vAlign="center">
                         <Text type="supporting" color="secondary">
                           Context
                         </Text>
-                        <Token size="sm" color="blue" label={selected.name} onRemove={() => setUseCtx(false)} />
+                        <Token size="sm" color="blue" label={context.label} icon={context.icon} onRemove={() => setUseCtx(false)} />
                       </HStack>
                     </ChatComposerDrawer>
                   ) : undefined
@@ -443,6 +494,28 @@ export function SidePanel({
                         <ChatMessageBubble variant="ghost" width="100%">
                           <Suspense fallback={<Spinner size="sm" />}>
                             <ShownBlock chat={chat.id() ?? ""} shown={b.shown} />
+                          </Suspense>
+                        </ChatMessageBubble>
+                      </ChatMessage>
+                    );
+                  if (b.kind === "choice" || b.kind === "request")
+                    return (
+                      <ChatMessage key={b.asked.id} sender="assistant">
+                        <ChatMessageBubble variant="ghost" width="100%">
+                          <Suspense fallback={<Spinner size="sm" />}>
+                            {b.kind === "choice" ? (
+                              <ChoiceCard asked={b.asked} reply={b.reply} isDisabled={busy} onReply={(text) => send(text, true)} />
+                            ) : (
+                              <RequestCard
+                                asked={b.asked}
+                                state={requests.states[b.asked.id]}
+                                error={requests.error}
+                                onAnswer={async (approves) => {
+                                  await requests.refresh();
+                                  if (approves) setApproved((xs) => [...xs, approvedText(b.asked)]);
+                                }}
+                              />
+                            )}
                           </Suspense>
                         </ChatMessageBubble>
                       </ChatMessage>

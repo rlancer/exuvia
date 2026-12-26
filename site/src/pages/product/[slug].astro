@@ -5,6 +5,7 @@ import NodeAnatomy from "../../components/NodeAnatomy.astro";
 import ViewAnatomy from "../../components/ViewAnatomy.astro";
 import Lake from "../../components/Lake.astro";
 import History from "../../components/History.astro";
+import Documents from "../../components/Documents.astro";
 import Agent from "../../components/Agent.astro";
 import Shot from "../../components/Shot.astro";
 import Teams from "../../components/Teams.astro";
@@ -30,6 +31,7 @@ const { tour } = Astro.props;
     </>
   )}
   {tour.id === "apps" && <ViewAnatomy />}
+  {tour.id === "documents" && <Documents />}
   {tour.id === "ai" && <Agent />}
   {tour.id === "storage" && <><Lake /><History /></>}
   {tour.id === "teams" && <Teams />}

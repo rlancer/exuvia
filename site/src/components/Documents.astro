@@ -1,0 +1,134 @@
+---
+// The product page for documents: the nodes of docs/document-search.md,
+// shortened and annotated, then the live demo.
+import { url } from "../lib/paths";
+import Anatomy from "./Anatomy.astro";
+import { c, f, k, ref, s, x } from "../lib/anatomy";
+
+const documents = [
+  `${f("@exuvia.node")}(key=[${s(`"doc"`)}, ${s(`"page"`)}])`,
+  `${k("def")} ${f("documents")}():`,
+  `    ${c("# …")}`,
+  `    ${k("for")} path ${k("in")} Path(${s(`"data/documents"`)}).${f("glob")}(${s(`"*.pdf"`)}):`,
+  `        file = ${ref("a", `exuvia.${f("attach_file")}(path)`)}`,
+  `        ${k("for")} n, page ${k("in")} ${f("enumerate")}(${f("PdfReader")}(path).pages, 1):`,
+  `            ${c("# a row: the page, its text and its file")}`,
+].join("\n");
+
+const passages = [
+  `${f("@exuvia.node")}(${ref("b", `partition_by=${s(`"doc"`)}`)})`,
+  `${k("def")} ${f("passages")}(documents):`,
+  `    done = exuvia.${f("state")}().${f("get")}(${s(`"done"`)}, {})`,
+  `    ${c("# … cut the new pages into passages, embed them")}`,
+].join("\n");
+
+const hits = [
+  `${k("select")} p.doc, p.page, d.file_id, p.text,`,
+  `    ${ref("c", `${f("list_cosine_similarity")}(p.embedding, a.embedding)`)} ${k("as")} score`,
+  `${k("from")} passages p`,
+  `${k("join")} documents d ${k("using")} (doc, page)`,
+  `${k("cross join")} asked a`,
+  `${k("order by")} score ${k("desc")} ${k("limit")} 6`,
+].join("\n");
+
+const answer = [
+  `${f("@exuvia.node")}(params=[${s(`"question"`)}], ${ref("d", "live=3600")})`,
+  `${k("def")} ${f("answer")}(hits):`,
+  `    ${c("# … number the passages found")}`,
+  `    text = llm.${f("complete")}(found, system=${s(`"Cite them like [1]."`)})`,
+].join("\n");
+
+const app = `${ref("e", x("<DocumentViewer"))} ${x("file={hit.file_id} location={{ page: hit.page }} />")}`;
+
+const notes = [
+  {
+    id: "a",
+    title: "The original stays with the run",
+    body: "Each file is stored byte for byte beside the rows read from it, so a result opens the version it came from.",
+  },
+  {
+    id: "b",
+    title: "Only new documents are embedded",
+    body: "The node remembers which documents it has done and writes one partition for each. Add ten reports and you pay for ten.",
+  },
+  {
+    id: "c",
+    title: "Search is a query",
+    body: "Embeddings are a column. Filter by date or author, join your own tables, and see why a passage ranked where it did.",
+  },
+  {
+    id: "d",
+    title: "A question runs the graph",
+    body: "Live nodes run when someone asks in the app. Ask the same thing again within the hour and it reads the stored answer.",
+  },
+  {
+    id: "e",
+    title: "Open the page behind the answer",
+    body: "The viewer shows the text of PDF, Word, Excel, PowerPoint and email files, with a button to download the original.",
+  },
+];
+---
+
+<Anatomy
+  id="document-search"
+  title="From a folder of PDFs to an answer with its source"
+  lede="A few short files read the documents, embed them, find the closest passages and answer from them. You can open, change and rerun every step."
+  files={[
+    { name: "nodes/documents.py (shortened)", html: documents },
+    { name: "nodes/passages.py (shortened)", html: passages },
+    { name: "nodes/hits.sql (shortened)", html: hits },
+    { name: "nodes/answer.py (shortened)", html: answer },
+    { name: "views/ask/App.tsx (one line of it)", html: app },
+  ]}
+  notes={notes}
+>
+  <div class="more">
+    <div>
+      <h3>Follow themes over time</h3>
+      <p>
+        A model labels each report once and SQL counts the labels by year. Our example does it for 144 annual reports:
+        21 of 24 big companies now call artificial intelligence a real risk, up from 5 in 2021.
+      </p>
+      <p><a href={url("/demos/sec-research/")}>Open the live demo →</a></p>
+    </div>
+    <div>
+      <h3>Grow without a search server</h3>
+      <p>
+        Past about 50,000 passages, sort them into groups of similar ones and read only the nearest. The example reads
+        12 of its 138 groups and finds 8 or 9 of the ten passages an exact search would.
+      </p>
+      <p><a href={url("/examples/sec-research/")}>See how it is built →</a></p>
+    </div>
+    <div>
+      <h3>Choose who sees the text</h3>
+      <p>
+        Embeddings and answers come from the model you set, and your text goes to its provider. Point both at a model you
+        host and the text stays with you.
+      </p>
+      <p><a href={url("/docs/document-search/#which-models")}>Pick your models →</a></p>
+    </div>
+  </div>
+</Anatomy>
+
+<style>
+  .more {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2rem clamp(1.5rem, 4vw, 3.5rem);
+    margin-top: 3rem;
+    padding-top: 1.75rem;
+    border-top: var(--border);
+  }
+  .more p {
+    margin-top: 0.6rem;
+    color: var(--muted);
+  }
+  .more a {
+    font-weight: 600;
+  }
+  @media (max-width: 900px) {
+    .more {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

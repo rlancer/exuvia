@@ -21,6 +21,7 @@ import { ViewBridge, frameDocument, type FrameStatus, type PageActions, type Vie
 import {
   ACTION_KINDS,
   type ActionKind,
+  type AgentContext,
   type ActionResult,
   type ConnectResult,
   type ConsoleMessage,
@@ -186,11 +187,11 @@ export function actionUnavailable(kind: ActionKind, a: { access: AccessState; pa
     return "Sharing needs someone signed in to the hub, in a hub that shares projects.";
   }
   if (kind === "run") {
-    if (a.pinned) return "This view shows one moment, as it was posted: run its nodes from the view's current version.";
+    if (a.pinned) return "This view shows one moment: run its nodes from the view's current version.";
     if (!a.access.canRun) return "Only an editor of the project can run its nodes: ask its owner for edit access.";
   }
   if (kind === "connect") {
-    if (a.pinned) return "This view shows one moment, as it was posted: connect integrations from the view's current version.";
+    if (a.pinned) return "This view shows one moment: connect integrations from the view's current version.";
     if (!a.hub) return "Integrations are for projects on a hub.";
     if (!a.access.canRun) return "Only an editor of the project can connect integrations: ask its owner for edit access.";
   }
@@ -204,7 +205,7 @@ export function viewSession(a: {
   page: ViewPage | null;
   surface: Surface;
   params: ParamsState;
-  /** A timeline post's view: it shows one moment and runs nothing. */
+  /** A timeline post's view, or one shown in the agent's chat: it shows one moment and runs nothing. */
   pinned: boolean;
   hubProject: string | null;
   origin: string;
@@ -327,12 +328,14 @@ export function ViewFrame(props: {
   refreshing?: string[];
   onParams: (p: Params) => Promise<ParamsState>;
   onStatus: (s: FrameStatus) => void;
-  /** Files and data from elsewhere: a timeline post's view, pinned. Its renders are not reported (they are not the view's current version). */
+  /** Files and data from elsewhere: a timeline post's view, pinned, or one in the agent's chat. Its renders are not reported (they are not the view's current version). */
   source?: ViewSource;
-  /** Where it is shown, for the view's `useSession()`: Views mode (the default), an app, the canvas or notebook, a timeline post. */
+  /** Where it is shown, for the view's `useSession()`: Views mode (the default), an app, the canvas or notebook, a timeline post, the agent's chat. */
   surface?: Surface;
   /** What the view wrote to its console. */
   onConsole?: (m: ConsoleMessage) => void;
+  /** What the view tells the agent of itself (`useAgentContext`); null when it says nothing, or is gone. */
+  onContext?: (context: AgentContext | null) => void;
   /** The frame's bridge once it is listening, for a script to be replayed in it (ViewTask.tsx). */
   onBridge?: (b: ViewBridge) => void;
 }) {
@@ -496,7 +499,7 @@ export function ViewFrame(props: {
     },
     action: ({ name, args }) => {
       if (latest.current.source) {
-        return Promise.reject(new Error("This view shows one moment, as it was posted: run actions from the view's current version."));
+        return Promise.reject(new Error("This view shows one moment: run actions from the view's current version."));
       }
       if (!now.current.access.canRun) {
         return Promise.reject(new Error("Only an editor of the project can run actions: ask its owner for edit access."));
@@ -558,6 +561,7 @@ export function ViewFrame(props: {
         if (report.current && !p.source) tell.console(m);
         latest.current.onConsole?.(m);
       },
+      onContext: (c) => latest.current.onContext?.(c),
       source: p.source,
       open: (kind, target) => opener.current(kind, target),
       session: now.current.session,
@@ -584,6 +588,7 @@ export function ViewFrame(props: {
       stop();
       t.stop();
       tell.stop();
+      latest.current.onContext?.(null);
       bridge.current = null;
       tracker.current = null;
     };

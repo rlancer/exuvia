@@ -1,5 +1,6 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
-import type { SavedEvent, Shown, Usage } from "./chat";
+import type { Asked, AskedState, SavedEvent, Shown, Usage } from "./chat";
+import type { OnScreen } from "./onScreen";
 import type { CompiledBundle, RequestSeen, StepResult, ViewActionEntry, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
@@ -776,9 +777,8 @@ export interface ViewBundleResponse extends CompiledBundle {
   hash: string;
 }
 
-/** `GET /api/timeline/{id}/view`: a post's view at its pinned files and runs. */
-export interface PostView {
-  post: string;
+/** A view at pinned files and runs (exuvia/timeline.py, `render_snapshot`): a post's, or one shown in the agent's chat. */
+export interface ViewSnapshot {
   name: string;
   title: string;
   description: string;
@@ -792,6 +792,11 @@ export interface PostView {
   sources: { path: string; source: string }[];
   bundle?: CompiledBundle | null;
   problem: string | null;
+}
+
+/** `GET /api/timeline/{id}/view`. */
+export interface PostView extends ViewSnapshot {
+  post: string;
   created_at: number;
 }
 
@@ -1055,10 +1060,13 @@ async function viewQuery(view: string, sql: string, params?: Record<string, unkn
   return (await send("POST", `/api/views/${view}/query`, { sql, params: params ?? null }, ARROW_STREAM)).arrayBuffer();
 }
 
-/** A node's output at the run a post's view pinned. */
-async function postData(post: string, node: string, part?: string): Promise<ViewData> {
+/** The path of what was shown in a conversation. */
+const shownPath = (chat: string, id: string) => `/api/agent/${encodeURIComponent(chat)}/shown/${encodeURIComponent(id)}`;
+
+/** A node's output at the run a pinned view shows; `at` is the path of the post, or of what a chat showed. */
+async function pinnedData(at: string, node: string, part?: string): Promise<ViewData> {
   const q = part ? `?part=${encodeURIComponent(part)}` : "";
-  const res = await send("GET", `/api/timeline/${post}/data/${encodeURIComponent(node)}${q}`, undefined, `${ARROW_STREAM}, application/json`);
+  const res = await send("GET", `${at}/data/${encodeURIComponent(node)}${q}`, undefined, `${ARROW_STREAM}, application/json`);
   if (isArrow(res)) return { kind: "table", arrow: await res.arrayBuffer() };
   const body = (await res.json()) as Preview;
   if (body.kind === "json") return { kind: "json", value: body.value };
@@ -1260,7 +1268,7 @@ export const api = {
     return req<TimelinePage>("GET", `/api/timeline${qs ? `?${qs}` : ""}`);
   },
   postView: (id: string) => req<PostView>("GET", `/api/timeline/${id}/view`),
-  postData,
+  postData: (id: string, node: string, part?: string) => pinnedData(`/api/timeline/${id}`, node, part),
   /** DuckDB SQL over a post's view's reads, at the runs it pinned; the whole result as Arrow bytes. */
   postQuery: async (id: string, sql: string) =>
     (await send("POST", `/api/timeline/${id}/query`, { sql }, ARROW_STREAM)).arrayBuffer(),
@@ -1379,9 +1387,17 @@ export const api = {
   /** One saved conversation's transcript, and whether a turn is running in it. */
   agentChat: (id: string) =>
     req<{ session_id: string; running: boolean; events: SavedEvent[] }>("GET", `/api/agent/${encodeURIComponent(id)}`),
+  /** Where each request made in a conversation stands, by its `asked.id`. */
+  asked: (chat: string) => req<Record<string, AskedState>>("GET", `/api/agent/${encodeURIComponent(chat)}/asked`),
   /** The rows of a chart or table shown in a conversation: as they were then, or the `current` ones. */
   shownRows: (chat: string, id: string, current: boolean) =>
-    req<ShownRows>("GET", `/api/agent/${encodeURIComponent(chat)}/shown/${encodeURIComponent(id)}${current ? "?current=true" : ""}`),
+    req<ShownRows>("GET", `${shownPath(chat, id)}${current ? "?current=true" : ""}`),
+  /** A view shown in a conversation: as it was then, or the `current` one. */
+  shownView: (chat: string, id: string, current: boolean) =>
+    req<ShownViewAnswer>("GET", `${shownPath(chat, id)}${current ? "?current=true" : ""}`),
+  shownData: (chat: string, id: string, node: string, part?: string) => pinnedData(shownPath(chat, id), node, part),
+  shownQuery: async (chat: string, id: string, sql: string) =>
+    (await send("POST", `${shownPath(chat, id)}/query`, { sql }, ARROW_STREAM)).arrayBuffer(),
   /** Stop the turn running in a conversation. */
   cancelAgent: (id: string) => req<{ ok: boolean }>("POST", `/api/agent/${encodeURIComponent(id)}/cancel`),
   /** Saved versions newest first: one node's, one view's files (deleted ones too), or every file's. */
@@ -2696,21 +2712,37 @@ export interface ShownRows {
   gone: string[];
 }
 
+/** What `api.shownView` answers: as ShownRows, with the view in place of the rows (null where an output is gone). `edited`: its files are other ones since. */
+export interface ShownViewAnswer {
+  view: ViewSnapshot | null;
+  edited: boolean;
+  changed: string[];
+  gone: string[];
+}
+
 export type AgentEvent =
   | { type: "session"; session_id: string }
   | { type: "thinking" }
   | { type: "text"; text: string }
   | { type: "tool_start"; id: string; name: string }
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string; shown?: Shown }
+  | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string; shown?: Shown; asked?: Asked }
   | ({ type: "usage" } & Usage)
   | { type: "error"; error: string }
   | { type: "stopped" }
   | { type: "done" };
 
+/** A message to the agent, and what its writer has on screen: the node selected, the view looked at. */
+export interface AgentMessage {
+  message: string;
+  session_id: string | null;
+  selected: string | null;
+  view: OnScreen | null;
+}
+
 /** POST + read an SSE body (EventSource only does GET). */
 export async function streamAgent(
-  body: { message: string; session_id: string | null; selected: string | null },
+  body: AgentMessage,
   onEvent: (e: AgentEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {

@@ -32,11 +32,11 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving, shown
+from . import _STARTED, __version__, asked, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving, shown
 from .activity import ActivityStore
 from .audit import AuditMiddleware, AuditStore
 from .apphosts import AppStore, apps_config
@@ -46,6 +46,7 @@ from .backup import Backup, BackupStore
 from .mirrors import Mirrors, enabled as mirrors_enabled
 from .datakeys import DataKeyStore
 from .agent import VIEWER_TOOLS, Agent
+from .arrowstream import wants_arrow
 from .project import NODE_NAME
 from .runners import Broker
 from .routes_agent_mcp import _agent_mcp_routes, _open_agent_mcp
@@ -54,7 +55,7 @@ from .routes_backup import _backup_routes
 from .routes_mirrors import _mirror_routes
 from .routes_auth import _browser_open, _install_common, _operator_or_admin, _token_ok
 from .routes_base import Ctx, _AppContextMiddleware, _StateProxy, _origin, current_state, state_call
-from .routes_data import data_routes, query_routes
+from .routes_data import QueryReq, _deny_link_if_policy_protected, data_routes, query_routes
 from .routes_hub import _hub_routes, _visible_projects_for
 from .integrations import IntegrationStore
 from .isolation import Isolation
@@ -69,7 +70,10 @@ from .routes_runs import history_routes, run_routes
 from .routes_sharing import _group_routes, _sharing_routes
 from .routes_views import timeline_routes, view_routes
 from .groups import open_groups
-from .http_util import NO_CACHE, PRIVATE_IMMUTABLE, VIEW_CACHE_MB, ResponseCache, UIAssets, gzip_file, static_file
+from .http_util import (
+    NO_CACHE, PRIVATE_IMMUTABLE, VIEW_CACHE_MB, ResponseCache, UIAssets, arrow_response, gzip_file, static_file,
+)
+from .outputs import json_limit, say_truncated
 from .sharing import at_least, open_sharing
 from .users import open_users
 from .workspace import Workspace, scheduler_mode
@@ -84,10 +88,19 @@ class PresenceReq(BaseModel):
     editing: bool = False  # unsaved edits to ``node``
 
 
+class ViewOnScreen(BaseModel):
+    """The view someone is looking at as they write to the agent."""
+
+    name: str = Field(max_length=200)
+    params: dict[str, Any] = {}  # the run parameters set, beside the defaults
+    context: dict[str, Any] | None = None  # what the view says of itself (useAgentContext)
+
+
 class AgentReq(BaseModel):
     message: str
     session_id: str | None = None
     selected: str | None = None
+    view: ViewOnScreen | None = None
 
 
 class ActionReq(BaseModel):
@@ -275,7 +288,9 @@ def project_router(
         try:
             # The turn runs in the background: closing this stream does not
             # stop it, and /events carries the same events for re-attaching.
-            _, queue = agent.start(body.session_id, body.message, body.selected)
+            _, queue = agent.start(
+                body.session_id, body.message, body.selected, body.view.model_dump() if body.view else None
+            )
         except RuntimeError as e:
             raise HTTPException(409, str(e)) from e
 
@@ -329,19 +344,75 @@ def project_router(
             "events": ctx.agent.transcript(session_id),
         }
 
+    @r.get("/agent/{session_id}/asked")
+    def agent_asked(session_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Where each request made in a conversation of the caller's own (a
+        ``tool_result`` event's ``asked``) stands, by its ``id``: whether it
+        still waits for a person, or what they answered. Answered through
+        /env and /packages."""
+        _own_chat(ctx, session_id)
+        return asked.states(ctx.ws, ctx.agent.transcript(session_id))
+
+    def _shown(ctx: Ctx, session_id: str, block_id: str) -> dict[str, Any]:
+        """What was shown in a conversation of the caller's own."""
+        _own_chat(ctx, session_id)
+        block = shown.find(ctx.agent.transcript(session_id), block_id)
+        if block is None:
+            raise HTTPException(404, "nothing by that id was shown in this conversation")
+        return block
+
     @r.get("/agent/{session_id}/shown/{block_id}")
     def agent_shown(session_id: str, block_id: str, current: bool = False, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """The rows of a chart or table the agent showed in a conversation
         (a ``tool_result`` event's ``shown``), for whoever started it: from
         the runs it was shown from, or with ``current`` from the outputs
         there are now. ``changed`` names the nodes whose output is another
-        one since, ``gone`` those whose output then is not kept any more."""
-        _own_chat(ctx, session_id)
-        block = shown.find(ctx.agent.transcript(session_id), block_id)
-        if block is None:
-            raise HTTPException(404, "nothing by that id was shown in this conversation")
+        one since, ``gone`` those whose output then is not kept any more. A
+        view has ``view`` instead of rows: what to render it with, as
+        ``GET /timeline/{post_id}/view`` answers."""
+        block = _shown(ctx, session_id, block_id)
         try:
             return shown.read(ctx.ws, block, current)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except Exception as e:
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+
+    @r.get("/agent/{session_id}/shown/{block_id}/data/{node}", response_model=None)
+    def agent_shown_data(
+        request: Request, session_id: str, block_id: str, node: str, part: str | None = None,
+        limit: int | None = Query(None, ge=0), offset: int = Query(0, ge=0), ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
+        """``GET /nodes/{node}/data`` for a view shown in a conversation, at
+        the run it was shown from: 403 unless the view reads ``node``."""
+        block = _shown(ctx, session_id, block_id)
+        if node not in (block.get("view") or {}).get("reads", []):
+            raise HTTPException(403, f"what was shown does not read {node}")
+        run_id = block["runs"].get(node)
+        if not run_id:
+            raise HTTPException(404, f"{node} had no output when this was shown")
+        return data(
+            request, node, limit=limit, offset=offset, params=None, run_id=run_id, part=part, partitions=None, ctx=ctx,
+        )
+
+    @r.post("/agent/{session_id}/shown/{block_id}/query", response_model=None)
+    def agent_shown_query(
+        session_id: str, block_id: str, body: QueryReq, request: Request, ctx: Ctx = Depends(get_ctx)
+    ) -> Any:
+        """``POST /views/{name}/query`` for a view shown in a conversation:
+        the nodes it reads, at the runs it was shown from."""
+        _deny_link_if_policy_protected(request, ctx)
+        block = _shown(ctx, session_id, block_id)
+        if not block.get("view"):
+            raise HTTPException(400, "only a view asks for its own data")
+        runs = shown.pinned_runs(ctx.ws, block)
+        pins: dict[str, Any] = {"params": block["params"], "key": block["id"]}
+        try:
+            if wants_arrow(request.headers.get("accept")):
+                return arrow_response(ctx.ws.pinned_query_arrow(body.sql, runs, block["at"], limit=body.limit, **pins))
+            rows = json_limit(body.limit, 500)
+            res = ctx.ws.pinned_query(body.sql, runs, block["at"], limit=rows, **pins)
+            return say_truncated(res, body.limit, rows, 0, None)
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 
@@ -572,7 +643,7 @@ _PROJECT_API_REST = re.compile(r"^/p/[^/]+/api(/.*)?$")
 _PROJECT_API = re.compile(r"^(?:/p/[^/]+)?/api(/.*)?$")
 # POSTs that read and change nothing: SQL over outputs (DuckDB, read-only),
 # and the same result as a download.
-_READ_POSTS = re.compile(r"^/(query(/export)?|views/[^/]+/(query(/export)?|external-link)|timeline/[^/]+/query(/export)?)$|^/presence$")
+_READ_POSTS = re.compile(r"^/(query(/export)?|views/[^/]+/(query(/export)?|external-link)|agent/[^/]+/shown/[^/]+/query|timeline/[^/]+/query(/export)?)$|^/presence$")
 # Opening a view re-runs its live nodes (see Workspace.refresh_view): their
 # author made them live so whoever looks at the view sees current data.
 _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")

@@ -49,7 +49,7 @@ access as a project editor; see [Project grants for secrets and databases](hub.m
 what it writes, reads the traceback when something fails, and fixes it. Every
 tool call shows up in the chat, and nodes it touches flash on the canvas.
 
-**Charts and tables in the chat.** Asked something that figures answer, it
+**Charts, tables and views in the chat.** Asked something that figures answer, it
 draws them in its answer with `show`: a table from SQL, or a chart from SQL
 and a Vega-Lite spec. That changes nothing in the project. A chart opens full
 screen with its rows and its query, and saves as an image; a table shows up to
@@ -57,7 +57,35 @@ screen with its rows and its query, and saves as an image; a table shows up to
 rows, so a chat opened again draws the figures the answer was about. When a
 node has made another output since, the chart says so and offers the current
 figures; when [retention](storage.md) has removed the output, only those.
+A [view](views.md) of the project shows in the chat the same way, working, for
+the parameters you asked about: at the files and the runs it had then, with
+its current version one click away. As in a timeline post, its own parameters,
+downloads and runs are in the current version, in Views.
 `show` is for this chat alone: an MCP client draws its own answers.
+
+**Asking about a view.** With a view open, a question is about it: the message
+carries the view, its run parameters and what the view says is chosen in it
+([`useAgentContext`](views.md#rendering-a-view)), so "why is this so
+high?" is answered for what is filtered. The box above the message names the
+view; take it away to ask about something else. What is on screen is read when
+you send, and nothing is sent until you do. A view shown as an app has an
+**Ask** button that opens the same chat beside it, for people who can edit the
+project, on a server with a model set up.
+
+**Answering it in the chat.** Where a request can be read in ways that lead
+to different work, the agent asks with `ask`: a question with up to six
+answers. Click one, or write your own; either is your next message. What it
+may not do by itself waits on a card in the chat: a new value for a
+[variable](environment.md#when-the-agent-wants-a-setting-changed)
+(**Approve**, **Decline**), a
+[secret](environment.md#when-the-agent-needs-a-key), whose value you type on
+the card (it goes to the project's variables, never into the conversation),
+or [packages](packages.md) (**Install**, **Dismiss**). Only the click
+approves; writing "yes" does not. When you approve on a card, the agent is
+told and goes on from there, once nothing else it asked for still waits. A no
+starts nothing: it hears of it with your next message, as it does of an
+answer given on the **Settings** page, where the same requests are listed.
+The card keeps what was answered, when and by whom.
 
 The model does not carry all of this in every request. It gets the tools for
 nodes, runs, queries and `docs` as they are, and the others behind two more,

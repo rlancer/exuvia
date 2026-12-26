@@ -19,6 +19,7 @@ import {
   CHANNEL,
   isToHost,
   type ActionKind,
+  type AgentContext,
   type CompiledBundle,
   type ConsoleMessage,
   type ErrorPhase,
@@ -130,6 +131,8 @@ export interface BridgeOptions {
   onConsole?: (m: ConsoleMessage) => void;
   /** Where the view's files and data come from instead of the view as it is now: a timeline post's view, pinned. */
   source?: ViewSource;
+  /** What the view tells the agent of itself (`useAgentContext`). */
+  onContext?: (context: AgentContext | null) => void;
   /** Open what the view links to (`open`, `<Link>`); rejects with why when there is no such thing. */
   open: (kind: OpenKind, target: string) => Promise<void>;
   /** Who is looking and where (`useSession`), as the frame is loaded. */
@@ -426,6 +429,10 @@ export class ViewBridge {
     }
     if (msg.type === "console") {
       this.opts.onConsole?.({ level: msg.level, text: msg.text, file: msg.file, line: msg.line, ms: msg.ms });
+      return;
+    }
+    if (msg.type === "context") {
+      this.opts.onContext?.(msg.context);
       return;
     }
     if (msg.type === "input") {

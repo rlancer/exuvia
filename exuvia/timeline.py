@@ -292,6 +292,13 @@ def view_snapshot(ws: "Workspace", post_id: str) -> dict[str, Any]:
     snap = row.get("view")
     if not snap:
         raise KeyError(f"post {post_id} has no view")
+    return {"post": row["id"], **render_snapshot(ws, snap), "created_at": row.get("created_at")}
+
+
+def render_snapshot(ws: "Workspace", snap: dict[str, Any]) -> dict[str, Any]:
+    """What the page needs to render a view ``snapshot_view`` kept (a post's,
+    or one shown in a chat, shown.py): its files and compiled code, the
+    outputs it shows and its parameters."""
     if snap.get("problem") and not snap.get("files"):
         raise ValueError(snap["problem"])
     sources = []
@@ -327,7 +334,6 @@ def view_snapshot(ws: "Workspace", post_id: str) -> dict[str, Any]:
             pkgs = {"declared": [], "entries": {}, "modules": {}, "errors": {}, "error": str(e)}
         bundle = bundle_view_sources(entry_file, files_map, packages=pkgs, npm=ws.npm)
     return {
-        "post": row["id"],
         "name": snap.get("name"),
         "title": snap.get("title") or snap.get("name"),
         "description": snap.get("description") or "",
@@ -341,7 +347,6 @@ def view_snapshot(ws: "Workspace", post_id: str) -> dict[str, Any]:
         "sources": sources,
         "bundle": bundle,
         "problem": snap.get("problem"),
-        "created_at": row.get("created_at"),
     }
 
 

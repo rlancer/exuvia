@@ -8,6 +8,9 @@ in folders if you like: `docs/research/notes.md`). They are the project's
 plan and history in one place, which teammates and agents read and update,
 instead of a file on someone's laptop that drifts from the graph.
 
+To search PDFs and other files with a project, see
+[Document search and RAG](document-search.md).
+
 | File | For | Changes |
 |---|---|---|
 | `README.md` | people: what the project is, where to start | rarely |

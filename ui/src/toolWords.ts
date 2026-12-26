@@ -41,6 +41,7 @@ const WHOLE: Record<string, [string, string]> = {
   describe_project: ["describing the project", "described the project"],
   version: ["checking the exuvia version", "checked the exuvia version"],
   guide: ["reading the guide", "read the guide"],
+  ask: ["asking you something", "asked you something"],
 };
 
 /** The same for a tool that acts on something it names: the words that go before the name. */
@@ -89,6 +90,7 @@ export function toolLabel(it: ToolStep): string {
       return sql ? `query: ${sql}` : say(["querying the data", "queried the data"]);
     }
     case "show": {
+      if (text(i.view)) return `${say(["showing the view", "showed the view"])} ${text(i.view)}${it.ok === false ? " · failed" : ""}`;
       const what = i.chart ? "chart" : "table";
       return `${say([`drawing a ${what}`, `drew a ${what}`])}${text(i.title) ? `: ${text(i.title)}` : ""}${it.ok === false ? " · failed" : ""}`;
     }

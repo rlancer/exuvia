@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AgentEvent } from "./api";
+import type { AgentEvent, AgentMessage } from "./api";
 import { createChatSession, mergeDraft, type ChatSessionDeps, type PendingPrompt } from "./agentSession";
 import type { Item, SavedEvent, Usage } from "./chat";
+import type { OnScreen } from "./onScreen";
 import type { PageEvent } from "./pageEvents";
 
 function deferred<T>() {
@@ -14,11 +15,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: boolean; selected?: string | null } = {}) {
+function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: boolean; selected?: string | null; view?: OnScreen | null } = {}) {
   let kept: string | null = opts.savedChat ?? null;
   let enabled = opts.enabled ?? true;
   let agent = opts.agent ?? true;
   let selected = opts.selected ?? null;
+  const view = opts.view ?? null;
   let items: Item[] = [];
   let usage: Usage | null = null;
   let busy = false;
@@ -33,7 +35,7 @@ function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: b
   const loadChat = vi.fn<(id: string) => Promise<{ session_id: string; running: boolean; events: SavedEvent[] }>>();
   const stream = vi.fn<
     (
-      body: { message: string; session_id: string | null; selected: string | null },
+      body: AgentMessage,
       onEvent: (e: AgentEvent) => void,
       signal: AbortSignal,
     ) => Promise<void>
@@ -53,6 +55,7 @@ function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: b
       return () => listeners.delete(fn);
     },
     getSelected: () => selected,
+    getView: () => view,
     isEnabled: () => enabled,
     isAgent: () => agent,
     onItems: (u) => {
@@ -136,6 +139,14 @@ function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: b
 }
 
 describe("agentSession (#735)", () => {
+  it("sends the view on screen with the message", async () => {
+    const view = { name: "board", params: { year: 2024 }, context: { region: "South" } };
+    const h = harness({ view });
+    h.stream.mockResolvedValue();
+    await h.session.send("why is this so high?");
+    expect(h.stream.mock.calls[0][0]).toEqual({ message: "why is this so high?", session_id: null, selected: null, view });
+  });
+
   it("waits for saved-chat restore before delivering a queued Ctrl+K prompt and preserves the transcript", async () => {
     const h = harness({ savedChat: "chat-1", selected: "prices" });
     const load = deferred<{ session_id: string; running: boolean; events: SavedEvent[] }>();
@@ -184,6 +195,7 @@ describe("agentSession (#735)", () => {
       message: "Why did prices spike?",
       session_id: "chat-1",
       selected: "prices",
+      view: null,
     });
     expect(h.items).toEqual([
       { kind: "user", text: "Earlier question" },
@@ -212,6 +224,7 @@ describe("agentSession (#735)", () => {
       message: "Start fresh",
       session_id: null,
       selected: null,
+      view: null,
     });
     expect(h.kept).toBe("chat-new");
   });
@@ -254,6 +267,7 @@ describe("agentSession (#735)", () => {
       message: "Second",
       session_id: "chat-live",
       selected: null,
+      view: null,
     });
   });
 
@@ -391,6 +405,16 @@ describe("agentSession (#735)", () => {
     });
     await h.session.send("Run it");
     expect(states).toEqual([false, true]);
+  });
+
+  it("leaves what is being typed when a message is sent by a click", async () => {
+    const h = harness();
+    h.draft = "half a thought";
+    await h.session.send("By week", true);
+    expect(h.stream.mock.calls[0][0].message).toBe("By week");
+    expect(h.draft).toBe("half a thought");
+    await h.session.send("typed");
+    expect(h.draft).toBe("");
   });
 
   it("merges queued prompts into existing drafts without duplicating identical text", () => {

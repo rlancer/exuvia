@@ -265,9 +265,9 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
 
     def _export_route(data_path: str) -> str | None:
         """The download route beside ``data_path``, a node's or a view's
-        ``/data`` route, which has every row; None for a timeline post's,
-        which has none."""
-        if "/timeline/" in data_path:
+        ``/data`` route, which has every row; None for a timeline post's and
+        a view's shown in a chat, which have none."""
+        if "/timeline/" in data_path or "/api/agent/" in data_path:
             return None
         export = data_path[: -len("/data")] if data_path.endswith("/data") else data_path
         return f"GET {export}/export?format=parquet"

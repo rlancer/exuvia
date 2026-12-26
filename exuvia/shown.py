@@ -1,9 +1,9 @@
-"""What the agent shows in its chat: a table (SQL), or a chart (SQL and a
-Vega-Lite spec, as a node's ``chart`` is).
+"""What the agent shows in its chat: a table (SQL), a chart (SQL and a
+Vega-Lite spec, as a node's ``chart`` is), or a view of the project.
 
-The conversation keeps how a block was made, not its rows: the SQL, the spec,
-and the runs whose outputs it read, as a timeline post keeps a view's
-(timeline.py). Read again (``GET /api/agent/{session}/shown/{id}``), it gives
+The conversation keeps how a block was made, not its rows: the SQL, the spec
+and the runs whose outputs it read; a view's files too, as a timeline post
+keeps one (timeline.snapshot_view). Read again (``GET /api/agent/{session}/shown/{id}``), it gives
 the figures the answer was about, says which nodes have a newer output, and
 gives the current figures when asked for those.
 """
@@ -16,6 +16,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from . import timeline
 from .outputs import JSON_MAX
 
 if TYPE_CHECKING:
@@ -25,19 +26,21 @@ if TYPE_CHECKING:
 SHOW_TOOL: dict[str, Any] = {
     "name": "show",
     "description": (
-        "Show the user a chart or a table in this chat, drawn from read-only DuckDB SQL over node outputs (as `query_data`). "
-        "With `chart`, a Vega-Lite spec without `data`, over the query's columns: a chart; without, a table. Up to "
-        f"{JSON_MAX:,} rows, so aggregate in SQL. Changes nothing in the project."
+        "Show the user a chart, a table or a view in this chat. With `sql`, read-only DuckDB SQL over node outputs (as "
+        "`query_data`): a table, or with `chart`, a Vega-Lite spec without `data` over the query's columns, a chart. Up to "
+        f"{JSON_MAX:,} rows, so aggregate in SQL. With `view` instead, that view of the project, working. "
+        "Changes nothing in the project."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "title": {"type": "string", "description": "what it shows, with units, e.g. `Revenue by month (EUR)`"},
+            "title": {"type": "string", "description": "what it shows, e.g. `Revenue by month`; a unit or currency only where the project says which. A view has its own"},
             "sql": {"type": "string"},
             "chart": {"type": "object", "description": "e.g. {\"mark\": \"line\", \"encoding\": {...}}; no data, size or colours of its own"},
+            "view": {"type": "string", "description": "a view's name, instead of `sql`"},
             "params": {"type": "object", "description": "run parameters"},
         },
-        "required": ["title", "sql"],
+        "required": [],
         "additionalProperties": False,
     },
 }
@@ -48,6 +51,7 @@ SHOW_NOTE = """
 ## Showing figures in the chat
 - When the answer is figures, show them with `show`: a chart for a trend, a comparison or a distribution, a table for rows to read or look up. Then say in a sentence or two what they mean; don't write the same rows out again as a Markdown table. One figure needs only a sentence.
 - The chat is narrow (about 350px): few series, few columns, short names (`as` in SQL); horizontal bars for long labels, `"title": null` on an axis whose labels say what they are. The chart's `title` is the tool's `title`: leave it out of the spec.
+- Asked about a view or a dashboard, or to see one, show it (`view`), with the `params` it was asked for; and after you build or change one here. Where it has an error, show it all the same and say so: fix it only when asked to. Don't build a view to answer a question: a chart does.
 - Give a node a `chart` only when asked to change the node: `show` is for answering."""
 
 SEEN_ROWS = 100  # rows of a block the model is given, to write about
@@ -119,6 +123,14 @@ def _chart_problem(chart: dict[str, Any], columns: list[str]) -> str | None:
 def make(ws: "Workspace", args: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
     """The ``show`` tool: (whether it could be shown, what the model reads,
     ``{"shown": block}`` for the chat and its transcript). Blocking."""
+    if args.get("view"):
+        if args.get("sql") or args.get("chart"):
+            return False, "INVALID_INPUT: `view` shows a view as it is: leave out `sql` and `chart`, or leave out `view`.", {}
+        return _make_view(ws, args)
+    if not (args.get("sql") or "").strip():
+        return False, "INVALID_INPUT: `show` takes `sql` (a table, or a chart with `chart`) or `view` (a view's name)", {}
+    if not (args.get("title") or "").strip():
+        return False, "INVALID_INPUT: a chart or a table needs a `title`: what it shows", {}
     sql, chart = args["sql"].strip(), args.get("chart") or None
     try:
         params = ws.resolve_params(args.get("params"))
@@ -135,16 +147,7 @@ def make(ws: "Workspace", args: dict[str, Any]) -> tuple[bool, str, dict[str, An
         if res["truncated"]:
             return False, f"The query has more than {JSON_MAX:,} rows, the most a chart here draws: aggregate or filter in SQL.", {}
         chart = {k: v for k, v in chart.items() if k not in _OURS and not (k == "height" and not isinstance(v, dict))}
-    block = {
-        "id": uuid.uuid4().hex[:12],
-        "title": args["title"],
-        "sql": sql,
-        "chart": chart,
-        "asked": args.get("params") or None,  # the parameters given, for the current figures
-        "params": params,  # and all of them as they were
-        "runs": {n: r["id"] for n, r in runs.items()},
-        "at": time.time(),
-    }
+    block = _block(args, params, {n: r["id"] for n, r in runs.items()}, sql=sql, chart=chart)
     seen: list[Any] = []
     room = SEEN_TEXT
     for row in rows[:SEEN_ROWS]:
@@ -166,6 +169,52 @@ def make(ws: "Workspace", args: dict[str, Any]) -> tuple[bool, str, dict[str, An
     return True, json.dumps(said, default=str, separators=(",", ":")), {"shown": block}
 
 
+def _block(args: dict[str, Any], params: dict[str, Any], runs: dict[str, str], **what: Any) -> dict[str, Any]:
+    return {
+        "id": uuid.uuid4().hex[:12],
+        "title": args["title"],
+        **what,
+        "asked": args.get("params") or None,  # the parameters given, for the current figures
+        "params": params,  # and all of them as they were
+        "runs": runs,
+        "at": time.time(),
+    }
+
+
+def _make_view(ws: "Workspace", args: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
+    """``make`` for a view of the project: as it is now, its files and the runs it reads."""
+    name = args["view"]
+    if name not in ws.graph.views:
+        have = ", ".join(f"`{v}`" for v in sorted(ws.graph.views)) or "none"
+        return False, f"There is no view named {name}. The project's views: {have}", {}
+    try:
+        params = ws.resolve_params(args.get("params"))
+        info = ws.view_info(name, params)
+    except ValueError as e:
+        return False, str(e), {}
+    if info["parse_error"]:
+        return False, f"{name} cannot be shown: {info['parse_error']}", {}
+    snap = timeline.snapshot_view(ws, name, params)
+    runs = {n: o["run_id"] for n, o in snap["outputs"].items() if o["run_id"]}
+    if snap["outputs"] and not runs:
+        return False, f"{name} has nothing to show for these parameters: run {', '.join(snap['outputs'])} first.", {}
+    bundle = timeline.render_snapshot(ws, snap)["bundle"]
+    if bundle is None or not bundle["ok"]:
+        return False, f"{name} does not compile: {json.dumps((bundle or {}).get('error'))}", {}
+    said = {"shown": "view", "view": name, "title": info["title"] or name, "reads": info["reads"], "state": info["state"]}
+    if info["reason"]:
+        said["reason"] = info["reason"]
+    if (seen := info["browser"]) and seen["error"]:
+        said["error_in_the_browser"] = seen["error"]
+    said["note"] = (
+        "The user sees the view above your answer: their browser draws it now, so don't tell them to open it or that it has not "
+        "been rendered yet. You don't see it: `query_data` over the nodes it reads for any figure you state."
+    )
+    return True, json.dumps(said, default=str, separators=(",", ":")), {
+        "shown": _block({"title": info["title"] or name, **{k: v for k, v in args.items() if v}}, params, runs, view=snap)
+    }
+
+
 def find(events: list[dict[str, Any]], block_id: str) -> dict[str, Any] | None:
     """The block ``block_id`` of a conversation's saved events."""
     for ev in events:
@@ -175,22 +224,38 @@ def find(events: list[dict[str, Any]], block_id: str) -> dict[str, Any] | None:
     return None
 
 
-def read(ws: "Workspace", block: dict[str, Any], current: bool = False) -> dict[str, Any]:
-    """A block's rows (``columns``, ``rows``, ``truncated``), from the runs it
-    was shown from or, with ``current``, from the outputs there are now.
-    ``changed``: the nodes it reads whose output is another one since.
-    ``gone``: the nodes whose output it was drawn from is not kept any more;
-    then there are no rows, but the current ones can be asked for."""
-    now = _runs(ws, list(block["runs"]), ws.resolve_params(block.get("asked")))
+def pinned_runs(ws: "Workspace", block: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Per node a block reads, the run it was shown from, where that run's output is still kept."""
     pinned: dict[str, dict[str, Any]] = {}
     for n, run_id in block["runs"].items():
         run = ws.store.run(run_id) if n in ws.graph.nodes else None
         if run is not None and run.get("status") == "success" and run.get("expired_at") is None:
             run.pop("log", None)
             pinned[n] = run
+    return pinned
+
+
+def read(ws: "Workspace", block: dict[str, Any], current: bool = False) -> dict[str, Any]:
+    """A block's rows (``columns``, ``rows``, ``truncated``), from the runs it
+    was shown from or, with ``current``, from the outputs there are now.
+    ``changed``: the nodes it reads whose output is another one since.
+    ``gone``: the nodes whose output it was drawn from is not kept any more;
+    then there are no rows, but the current ones can be asked for.
+
+    A view has ``view`` in their place, what the page renders it with
+    (timeline.render_snapshot; null when an output is gone), and ``edited``:
+    whether its files are other ones since."""
+    now = _runs(ws, list(block["runs"]), ws.resolve_params(block.get("asked")))
+    pinned = pinned_runs(ws, block)
     gone = [n for n in block["runs"] if n not in pinned]
     changed = [n for n in block["runs"] if n in gone or not _same(pinned[n], now.get(n))]
     out: dict[str, Any] = {"changed": changed, "gone": gone}
+    if snap := block.get("view"):
+        latest = timeline.snapshot_view(ws, snap["name"], ws.resolve_params(block.get("asked")))
+        out["edited"] = latest.get("files") != snap["files"]
+        if current:
+            snap = latest
+        return {**out, "view": None if gone and not current else timeline.render_snapshot(ws, snap)}
     if current:
         return {**out, **ws.query(block["sql"], limit=JSON_MAX, params=block.get("asked"))}
     if gone:

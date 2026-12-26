@@ -143,7 +143,7 @@ export interface ConnectResult {
 }
 
 /** Where a view is shown: Views mode, as an app (`?app=`), pinned on the canvas or in the notebook, or in a timeline post. */
-export type Surface = "workbench" | "app" | "canvas" | "timeline";
+export type Surface = "workbench" | "app" | "canvas" | "timeline" | "chat";
 
 /**
  * Who is looking at the view and where, as the page knows it (`useSession`).
@@ -175,6 +175,12 @@ export const NO_ACTIONS: Record<ActionKind, boolean> = {
   openExternal: false,
   connect: false,
 };
+
+/** What a view says is chosen or shown in it, for the agent (`useAgentContext`): JSON values by name. */
+export type AgentContext = Record<string, unknown>;
+
+/** The longest a view's agent context may be, as JSON: the choices made in it, not its data. */
+export const AGENT_CONTEXT_CHARS = 4000;
 
 /** What a view can link to: what `[[node:…]]`, `[[view:…]]` and `[[doc:…]]` name in a document. */
 export type OpenKind = "node" | "view" | "doc";
@@ -492,6 +498,8 @@ export type ToHost =
   | { channel: typeof CHANNEL; type: "status"; phase: ErrorPhase; error: string; file?: string; line?: number; stack?: string; ms?: number }
   | ({ channel: typeof CHANNEL; type: "console" } & ConsoleMessage)
   | ({ channel: typeof CHANNEL; type: "scripted"; id: number } & ScriptOutcome)
+  // What the view tells the agent of itself (useAgentContext); null: nothing any more.
+  | { channel: typeof CHANNEL; type: "context"; context: AgentContext | null }
   // Someone clicked, typed or scrolled in the view: the page can't see input in a frame (awake.ts).
   | { channel: typeof CHANNEL; type: "input" };
 
@@ -534,6 +542,15 @@ function tagged(data: unknown): data is { channel: string; type: string } {
   return typeof data === "object" && data !== null && (data as { channel?: unknown }).channel === CHANNEL;
 }
 
+/** Whether a context is JSON of the size allowed: a frame can send anything structured cloning takes. */
+function fits(context: unknown): boolean {
+  try {
+    return JSON.stringify(context).length <= AGENT_CONTEXT_CHARS;
+  } catch {
+    return false;
+  }
+}
+
 /** A well-formed message from a view frame (the host still checks the sender). */
 export function isToHost(data: unknown): data is ToHost {
   if (!tagged(data)) return false;
@@ -545,6 +562,8 @@ export function isToHost(data: unknown): data is ToHost {
       return true;
     case "status":
       return typeof d.phase === "string";
+    case "context":
+      return d.context === null || (typeof d.context === "object" && !Array.isArray(d.context) && fits(d.context));
     case "console":
       return (CONSOLE_LEVELS as readonly unknown[]).includes(d.level) && typeof d.text === "string";
     case "scripted":

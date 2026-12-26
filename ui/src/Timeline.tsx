@@ -12,14 +12,14 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { api, HUB_PROJECT, type Post, type PostView, type Project, type ProjectView, type TimelinePage as Page } from "./api";
+import { api, HUB_PROJECT, type Post, type PostView, type Project, type TimelinePage as Page } from "./api";
 import { DocMarkdown, useDocs, type DocLinkHandlers } from "./Doc";
 import { IconExpand, IconPost, IconWindow } from "./icons";
 import { byDay, hiddenText, paramsText, readSeen, seenKey, timeOf, triggerText, writeSeen } from "./timelinePosts";
 import { notifyError } from "./toast";
 import { StateDot } from "./ui/state";
-import { ViewFrame } from "./views/frame";
-import type { FrameStatus, ViewSource } from "./views/host";
+import { SnapshotFrame, type SnapshotReads } from "./SnapshotFrame";
+import type { FrameStatus } from "./views/host";
 
 /** The filter: every node, one node (`#timeline/<node>`), or one stage's nodes. */
 export type TimelineFilter = { node: string | null; stage: string | null };
@@ -371,52 +371,10 @@ function PinnedPostView(props: { post: string; dark: boolean; tall: boolean }) {
       live = false;
     };
   }, [props.post]);
-  const view = useMemo<ProjectView | null>(
-    () =>
-      snap && {
-        name: snap.name,
-        path: `views/${snap.name}`,
-        title: snap.title,
-        description: snap.description,
-        runtime: "react",
-        entry: snap.entry,
-        reads: snap.reads,
-        docs: snap.docs ?? [],
-        actions: snap.actions ?? [],
-        files: snap.sources.map((s) => s.path),
-        hash: snap.hash,
-        parse_error: snap.problem,
-        state: "ready",
-        reason: null,
-        outputs: snap.outputs,
-        live: [],
-      },
-    [snap],
+  const reads = useMemo<SnapshotReads>(
+    () => ({ data: (node, part) => api.postData(props.post, node, part ?? undefined), query: (sql) => api.postQuery(props.post, sql) }),
+    [props.post],
   );
-  const source = useMemo<ViewSource | null>(
-    () =>
-      snap && {
-        bundle: async () => ({
-          name: snap.name,
-          title: snap.title,
-          entry: snap.entry,
-          reads: snap.reads,
-          bundle: snap.bundle ?? {
-            ok: false,
-            code: "",
-            css: [],
-            line_map: {},
-            npm: {},
-            error: { message: snap.problem || "This pinned view has no compiled bundle." },
-          },
-        }),
-        data: (node, part) => api.postData(snap.post, node, part ?? undefined),
-        query: (sql) => api.postQuery(snap.post, sql),
-        fixed: "This view shows one moment, as it was posted: its parameters and downloads are in the view's current version.",
-      },
-    [snap],
-  );
-  const params = useMemo(() => ({ params: snap?.params ?? {}, specs: [] }), [snap]);
   const problem = error ?? ("error" in status ? status.error : null);
   return (
     <div {...stylex.props(styles.frameBox, props.tall && styles.frameTall)}>
@@ -427,17 +385,8 @@ function PinnedPostView(props: { post: string; dark: boolean; tall: boolean }) {
           </Text>
         </div>
       )}
-      {view && source && !view.parse_error ? (
-        <ViewFrame
-          key={view.hash}
-          view={view}
-          params={params}
-          dark={props.dark}
-          hidden={false}
-          source={source}
-          onParams={() => Promise.reject(new Error(source.fixed))}
-          onStatus={setStatus}
-        />
+      {snap && !snap.problem ? (
+        <SnapshotFrame snap={snap} reads={reads} dark={props.dark} surface="timeline" onStatus={setStatus} />
       ) : !error ? (
         <div {...stylex.props(styles.center)}>
           <Spinner aria-label="Loading the view" />

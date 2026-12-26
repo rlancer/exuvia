@@ -1,6 +1,7 @@
 export const products = {
   pipelines: "Data pipelines",
   apps: "Data apps and views",
+  documents: "Documents and search",
   ai: "AI agents and MCP",
   storage: "Storage and history",
   teams: "Teams and deployment",
