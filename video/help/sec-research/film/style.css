@@ -106,7 +106,6 @@ small {
   font-size: 23px;
 }
 
-#code pre,
 #check pre,
 #publish pre {
   border-radius: 14px;
@@ -116,15 +115,6 @@ small {
   font: 500 21px/1.6 "Mono", monospace;
   overflow: hidden;
 }
-#code pre {
-  position: absolute;
-  left: 0;
-  width: 900px;
-  padding: 66px 32px 20px;
-  font-size: 19px;
-  mask: linear-gradient(90deg, #000 88%, transparent);
-}
-#code pre::before,
 #check pre::before {
   content: attr(data-name);
   position: absolute;
@@ -147,7 +137,7 @@ pre u {
 }
 #fetched {
   left: 96px;
-  top: 900px;
+  top: 890px;
   width: 880px;
   color: #d8d1bf;
   font-size: 32px;
@@ -485,7 +475,7 @@ pre u {
 }
 
 #end {
-  top: 200px;
+  top: 170px;
   left: 110px;
   width: 860px;
 }
@@ -508,4 +498,54 @@ pre u {
 #black {
   inset: 0;
   background: #000;
+}
+
+/* What the workbench shows of a step: its panel, or its card in the graph. */
+#step,
+#sql {
+  top: 60px;
+  left: 96px;
+  width: 800px;
+  height: 800px;
+  border-radius: 16px;
+  box-shadow: 0 0 0 2px var(--rule), 0 24px 60px #0009;
+}
+#step img {
+  width: 100%;
+  border-radius: 16px;
+}
+#step i {
+  position: absolute;
+  top: 74px;
+  left: 110px;
+  width: 246px;
+  height: 38px;
+  border: 3px solid var(--lit);
+  border-radius: 10px;
+}
+.card {
+  width: 440px;
+  border-radius: 12px;
+  box-shadow: 0 0 0 3px var(--rule), 0 20px 60px #000c;
+}
+#card-readings {
+  top: 846px;
+  left: 60px;
+}
+#card-index {
+  top: 620px;
+  left: 96px;
+}
+#caption.code {
+  font: 500 24px/1.4 "Mono", monospace;
+  white-space: pre;
+}
+#caption b {
+  color: var(--lit);
+  font-weight: 500;
+}
+#bench {
+  margin-top: 8px;
+  color: #d8d1bf;
+  font-size: 30px;
 }

@@ -1,47 +1,50 @@
 {
  "ask": {
-  "duration": 8.438
+  "duration": 8.202
  },
  "pile": {
-  "duration": 9.143
+  "duration": 8.934
+ },
+ "build": {
+  "duration": 10.553
  },
  "fetch": {
-  "duration": 12.565
+  "duration": 11.912
  },
  "read": {
-  "duration": 8.438
+  "duration": 8.516
  },
  "check": {
-  "duration": 8.359
+  "duration": 8.411
  },
  "grid": {
-  "duration": 10.266
+  "duration": 10.083
  },
  "jump": {
-  "duration": 9.378
+  "duration": 8.725
  },
  "trust": {
-  "duration": 8.307
+  "duration": 10.266
  },
  "square": {
-  "duration": 6.766
+  "duration": 7.34
  },
  "words": {
-  "duration": 6.269
+  "duration": 4.937
  },
  "meaning": {
-  "duration": 12.722
+  "duration": 14.08
  },
  "enough": {
   "duration": 5.93
  },
- "graph": {
-  "duration": 7.523
+ "stale": {
+  "duration": 8.882
  },
  "publish": {
-  "duration": 8.229
+  "duration": 8.124
  },
  "end": {
-  "duration": 5.773
+  "duration": 5.172
  }
 }

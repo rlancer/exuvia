@@ -6,9 +6,9 @@
  * then a wall of downloads, then the squares of the page's grid, then the passages of the search index. All of it
  * is drawn from the project's tables (../data.py). The page and the workbench are footage (../capture.mjs).
  */
-import filingList from "../../../../examples/sec_research/nodes/filing_list.py" with { type: "text" };
-import filingsNode from "../../../../examples/sec_research/nodes/filings.py" with { type: "text" };
 import reader from "../../../../examples/sec_research/lib/reader.py" with { type: "text" };
+import pageCode from "../../../../examples/sec_research/views/company_worries/App.tsx" with { type: "text" };
+import searchCode from "../../../../examples/sec_research/views/company_worries/Search.tsx" with { type: "text" };
 import { MARK } from "../../../../examples/nyc_taxi/views/drawn_by_cabs/mark";
 import marks from "../audio/marks.json";
 import timings from "../audio/timings.json";
@@ -116,7 +116,8 @@ const COMMAND = "exuvia publish-view sec_research company_worries --out dist";
 
 async function start() {
   const json = async <T>(name: string): Promise<T> => (await fetch(`../shots/${name}.json`)).json();
-  const [film, run, states] = await Promise.all([json<Film>("data/film"), json<[number, string][]>("run/frames"), json<Record<string, [number, number]>>("page/states")]);
+  const [film, run, states, bench] = await Promise.all([json<Film>("data/film"), json<[number, string][]>("run/frames"), json<Record<string, [number, number]>>("page/states"), json<Record<string, [number, number]>>("nodes/states")]);
+  await Promise.all([...document.querySelectorAll<HTMLImageElement>("img[data-still]")].map((el) => footage(el, `../shots/nodes/${el.dataset.still}.png`)));
   for (const font of ['30px "Page"', '30px "Sans"', '30px "Mono"']) if (!(await document.fonts.load(font)).length) throw new Error(`${font} is missing (fonts-urw-base35 has P052)`);
 
   const { reports, index } = film;
@@ -211,10 +212,10 @@ async function start() {
     const [ox, oy] = [mix(one.x, 1118, u), mix(one.y, 100, u)];
     return { x: ox + (me.x - one.x) * z, y: oy + (me.y - one.y) * z, w: SMALL.w * z, h: SMALL.h * z, alpha: i === hero ? 1 : 1 - ease(u, 0.45, 0.45), paper: 1, here: 1 };
   };
-  const [askedAt, hadAt] = [word("fetch", "asks"), word("fetch", "reports")];
+  const [askedAt, hadAt] = [word("fetch", "ask"), word("fetch", "reports")];
   const fetchedAt = (i: number) => mix(askedAt + 0.9, hadAt + 0.6, i / (reports.length - 1));
   const slot = (i: number) => ({ x: 1046 + (i % 13) * 62, y: 66 + Math.floor(i / 13) * 79, w: 53, h: 69 });
-  const wall = (i: number, t: number): Place => ({ ...slot(i), alpha: mix(1, 0.4, ease(t, word("fetch", "Next"), 0.8)), paper: 1, here: ease(t, fetchedAt(i), 0.35) });
+  const wall = (i: number, t: number): Place => ({ ...slot(i), alpha: mix(1, 0.4, ease(t, word("fetch", "so the next"), 0.8)), paper: 1, here: ease(t, fetchedAt(i), 0.35) });
   const away = (i: number): Place => ({ ...slot(i), alpha: 0, paper: 1, here: 1 });
   const square = (i: number) => {
     const { ticker, year } = reports[i];
@@ -227,7 +228,8 @@ async function start() {
   const spread = (i: number): Place => ({ ...small(i), alpha: 0 });
   const steps: { from: number; over: number; each: number; place: (i: number, t: number) => Place }[] = [
     { from: 0, over: 0, each: 0, place: first },
-    { from: at.fetch.start - 0.5, over: 1.3, each: 0.004, place: wall },
+    { from: at.build.start - 0.4, over: 0.7, each: 0, place: (i) => ({ ...first(i, at.build.start), alpha: 0 }) },
+    { from: at.fetch.start - 0.2, over: 1, each: 0.004, place: (i, t) => wall(i, t) },
     { from: at.read.start - 0.3, over: 0.7, each: 0, place: away },
     { from: at.grid.start - 0.3, over: 1.5, each: 0.006, place: grid },
     { from: at.square.start - 0.4, over: 0.6, each: 0, place: gone },
@@ -297,7 +299,7 @@ async function start() {
     }
     pen.globalAlpha = 1;
     // The place of the next report.
-    const next = during(t, word("fetch", "Next"), at.read.start - 0.1, 0.5);
+    const next = during(t, word("fetch", "so the next"), at.read.start - 0.1, 0.5);
     if (next > 0.004) {
       const s = slot(144);
       const come = ease(t, word("fetch", "what's"), 0.5);
@@ -385,7 +387,7 @@ async function start() {
   const buckets: number[][] = Array.from({ length: TONES.length * 2 }, () => []);
   for (let i = 0; i < many; i++) buckets[(near.has(index.cluster[i]) ? TONES.length : 0) + Math.floor(noise(index.cluster[i] + 5) * TONES.length)].push(i);
   const drawPassages = (t: number) => {
-    const on = during(t, burst - 0.05, at.graph.start + 0.1, 0.5);
+    const on = during(t, burst - 0.05, at.stale.start + 0.1, 0.5);
     if (on < 0.004) return;
     const groups = ease(t, word("meaning", "groups"), 0.9);
     const asked = ease(t, word("meaning", "opens"), 0.8);
@@ -429,8 +431,6 @@ async function start() {
 
   // ---- what is laid out once ----------------------------------------------
   $("#years").innerHTML = YEARS.map((y, n) => `<span style="left:44px;top:${366 + n * 111 + 24}px">${y}</span>`).join("");
-  $("#code").innerHTML =
-    `<pre data-name="filing_list.py" style="top:0">${code(filingList, "@exuvia.node", 8)}</pre>` + `<pre data-name="filings.py" style="top:412px">${code(filingsNode, "todo = days.changed", 9)}</pre>`;
   $("#themes").innerHTML = quotes.map((q, n) => `<div style="top:${n * 78}px"><b>${q.theme}</b><span>“${escape(q.quote)}”</span></div>`).join("");
   const checked = quotes.find((q) => q.theme === CHECKED.theme)!;
   if (!checked.quote.includes(CHECKED.word)) throw new Error(`"${CHECKED.word}" is not in the sentence that is checked`);
@@ -441,7 +441,7 @@ async function start() {
   const after = `${text.slice(checked.to, text.lastIndexOf(" ", checked.to + 250))} …`;
   $("#check .found p").innerHTML = `${escape(before)}<span>${asWords(text.slice(checked.from, checked.to))}</span>${escape(after)}`;
   $("#check .found h3").textContent = `${film.read.company}, annual report, filed ${day(film.read.filed)}`;
-  $("#check pre").dataset.name = "lib/reader.py";
+  $("#check pre").dataset.name = "lib/reader.py, which the readings step calls";
   $("#check pre").innerHTML = code(reader, "if plain(quote) and plain(quote) in filing", 2);
   $("#names").innerHTML =
     companies.map((c, n) => `<span style="left:1010px;top:${92 + n * 36.4 + sector.get(c.ticker)! * 13}px">${c.company}</span>`).join("") +
@@ -455,13 +455,43 @@ async function start() {
 
   // The pointer goes from place to place, and the page's picture changes on the click.
   const clicks: [number, string, boolean][] = [
-    [word("square", "every square") + 0.2, "first", true],
-    [word("square", "You get") + 0.4, "second", true],
+    [word("square", "Every square") + 0.2, "first", true],
+    [word("square", "the company's") + 0.6, "second", true],
     [word("square", "a link") + 0.3, "link", false],
     [word("words", "search") + 0.1, "typed-0", true],
-    [word("words", "That search") + 0.7, "chip", true],
+    [word("words", "right in") + 0.5, "chip", true],
   ];
-  const typing = [word("words", "search") + 0.35, word("words", "for any")];
+  // In the workbench: a line is changed and saved, the stale steps are run, and the step's runs are looked at.
+  const marked = word("stale", "marks");
+  const benchClicks: [number, string, boolean][] = [
+    [marked - 0.1, "stale", true],
+    [word("stale", "One click") + 0.2, "run", true],
+    [word("stale", "the result") + 0.1, "runs-tab", true],
+  ];
+  const benchAt = (t: number) => {
+    if (t >= benchClicks[2][0]) return "runs";
+    if (t >= benchClicks[1][0] + 0.6) return "fresh";
+    if (t >= benchClicks[0][0]) return "stale";
+    return `edit-${Math.floor(15 * line(t, at.stale.start + 0.9, marked - 0.7))}`;
+  };
+  const benchCaption: Record<string, string> = {
+    edit: "One line of theme_mentions.sql, changed",
+    stale: "theme_mentions, and theme_trends, which reads it, are out of date. The other 14 steps are not.",
+    fresh: "Those two ran again, and nothing else",
+    runs: "Every run of theme_mentions, with its output",
+  };
+  const benchPointer = (t: number): [number, number] => {
+    let now: [number, number] = [1690, 760];
+    for (const [when, name] of benchClicks) {
+      const u = ease(t, when - 0.65, 0.6);
+      now = [mix(now[0], bench[name][0], u), mix(now[1], bench[name][1], u)];
+    }
+    return now;
+  };
+  /** The line of the page's code that reads a table of the graph. */
+  const tableLine = (text: string, table: string) => text.split("\n").find((l) => l.includes(`useTable("${table}")`))!.trim();
+  const [reads, searches] = [tableLine(pageCode, "theme_mentions"), tableLine(searchCode, "newest_reports")];
+  const typing = [word("words", "search") + 0.35, word("words", "any words")];
   const pageAt = (t: number) => {
     if (t < at.words.start) return clicks.slice(0, 3).findLast(([s]) => s <= t)?.[1] ?? "board";
     if (t >= clicks[4][0]) return "chip";
@@ -477,7 +507,7 @@ async function start() {
   };
 
   const seek = async (t: number) => {
-    const { pile: heap, fetch: get, read, check, grid: squares, jump, trust, square: open, words, meaning, enough, graph, publish, end } = at;
+    const { pile: heap, build, fetch: get, read, check, grid: squares, jump, trust, square: open, words, meaning, enough, stale, publish, end } = at;
     pen.setTransform(2, 0, 0, 2, 0, 0);
     pen.clearRect(0, 0, 1920, 1080);
     drawReports(t);
@@ -485,20 +515,20 @@ async function start() {
     drawPassages(t);
 
     show($("#title"), during(t, 0.5, heap.start + 0.4, 0.8));
-    const heapOn = during(t, heap.start + 1.4, get.start - 0.2, 0.6);
+    const heapOn = during(t, heap.start + 1.4, build.start - 0.1, 0.6);
     show($("#pile"), heapOn);
     show($("#years"), heapOn);
     $("#words b").textContent = count(film.words * ease(t, word("pile", "The pages") - 0.2, word("pile", "words") - word("pile", "The pages")));
     show($("#words"), ease(t, word("pile", "The pages") - 0.3, 0.5));
 
-    // Two of the files, and what they do.
-    show($("#code"), 1, "translate(96px, 66px)");
-    [...$("#code").children].forEach((el, n) => {
-      const from = get.start + 0.4 + n * 0.5;
-      show(el as HTMLElement, during(t, from, read.start - 0.1, 0.5), `translateY(${(1 - ease(t, from, 0.8)) * 40}px)`);
-    });
+    // The step that downloads, as the workbench shows it, and the line that says how it is kept.
+    show($("#step"), during(t, get.start + 0.3, read.start - 0.1, 0.5), `translateY(${(1 - ease(t, get.start + 0.3, 0.9)) * 40}px)`);
+    const kept = ease(t, word("fetch", "exuvia") + 0.3, 0.5);
+    show($("#step i"), kept, `scale(${mix(1.15, 1, kept)})`);
+    show($("#card-readings"), during(t, read.start + 1.2, check.start, 0.45), `translateY(${(1 - ease(t, read.start + 1.2, 0.7)) * 40}px)`);
+    show($("#card-index"), during(t, word("meaning", "One more"), enough.start + 0.2, 0.4), `translateY(${(1 - ease(t, word("meaning", "One more"), 0.7)) * 40}px)`);
     show($("#fetched"), during(t, askedAt, read.start - 0.1, 0.5));
-    const later = t > word("fetch", "Next") - 0.1;
+    const later = t > word("fetch", "so the next") - 0.1;
     $("#fetched b").textContent = later ? "Only the new one" : `${reports.filter((_, i) => fetchedAt(i) <= t).length} of 144`;
     $("#fetched span").textContent = later ? `The reports are kept by filing day, ${film.days} of them so far` : "annual reports, from the SEC’s public archive";
 
@@ -522,7 +552,7 @@ async function start() {
         claim.innerHTML = asWords(said);
       }
       $("#check .claim h3").textContent = bad ? "An example: the same sentence, with one word changed" : "The sentence the model copied";
-      const from = bad ? second + 0.3 : word("check", "code looks");
+      const from = bad ? second + 0.3 : word("check", "looks for");
       const to = bad ? word("check", "word for") + 0.2 : second - 1.4;
       const inReport = checked.quote.split(" ");
       const stop = bad ? inReport.findIndex((w) => w.includes(CHECKED.word)) : inReport.length;
@@ -540,17 +570,20 @@ async function start() {
 
     // The grid.
     const gridOn = Math.max(during(t, squares.start + 0.8, open.start - 0.2, 0.6), ease(t, end.start + 0.8, 0.8));
+    // First the SQL that counts, then what the counting rests on.
+    const counting = during(t, trust.start + 0.2, word("trust", "The judgment") + 0.1, 0.4);
     show($("#names"), gridOn);
-    show($("#key"), during(t, squares.start + 1.6, open.start - 0.2, 0.6));
+    show($("#key"), during(t, squares.start + 1.6, open.start - 0.2, 0.6) * (1 - counting));
     show($("#count"), during(t, lights[0] - 0.3, open.start - 0.2, 0.5));
     const upTo = Math.max(0, lights.findLastIndex((s) => s <= t + 0.1));
     const judged = t > trust.start + 0.1;
     const swap = during(t, trust.start - 0.2, trust.start + 0.4, 0.3);
     const again = word("trust", "ninety-six");
     $("#count strong").textContent = judged ? "96%" : String(lit[upTo]);
+    show($("#sql"), counting, `translateY(${(1 - ease(t, trust.start + 0.2, 0.7)) * 40}px)`);
     show($("#count strong"), judged ? ease(t, again - 0.2, 0.4) : 1 - swap);
-    $("#count p").textContent = judged ? (t < word("trust", "the two") - 0.15 ? "What counts is the model’s judgment" : "of the squares were the same when the reports were read twice") : `of 24 companies called artificial intelligence a real risk in ${YEARS[upTo]}`;
-    show($("#count p"), judged ? ease(t, trust.start + 0.4, 0.4) * (1 - during(t, word("trust", "the two") - 0.45, word("trust", "the two") + 0.15, 0.3)) : 1 - swap);
+    $("#count p").textContent = judged ? (t < word("trust", "on a second") - 0.15 ? "The judgment is still the model’s" : "of the squares came out the same on a second reading") : `of 24 companies called artificial intelligence a real risk in ${YEARS[upTo]}`;
+    show($("#count p"), judged ? ease(t, word("trust", "The judgment") - 0.1, 0.4) * (1 - during(t, word("trust", "on a second") - 0.45, word("trust", "on a second") + 0.15, 0.3)) : 1 - swap);
     $("#count small").textContent = "All twelve themes, 143 reports. A change of one or two companies between years may be nothing. A year is the year a report was filed.";
     show($("#count small"), judged ? ease(t, again + 0.3, 0.5) : 0);
     show($("#bars"), during(t, jump.start - 0.1, trust.start + 0.1, 0.4));
@@ -562,37 +595,56 @@ async function start() {
 
     // The page, then the workbench, in a window.
     const paging = during(t, open.start - 0.1, meaning.start + 0.1, 0.5);
-    const benching = during(t, graph.start - 0.1, publish.start + 0.1, 0.5);
+    const running = during(t, build.start - 0.1, get.start + 0.1, 0.5);
+    const editing = during(t, stale.start - 0.1, publish.start + 0.1, 0.5);
+    const benching = Math.max(running, editing);
     const k = 0.86;
     const lift = 14;
     show($("#window"), Math.max(paging, benching), `translateY(${lift}px) scale(${k})`);
-    $("#address").textContent = benching > 0 ? "127.0.0.1:7420" : "exuvia.run/demos/sec-research";
+    $("#address").textContent = benching > 0 ? "exuvia, on this computer: 127.0.0.1:7420" : "exuvia.run/demos/sec-research";
     if (paging > 0) await footage($("#page"), `../shots/page/${pageAt(t)}.png`);
-    const bench = $<HTMLImageElement>("#run");
-    show(bench, benching > 0 ? 1 : 0, `scale(${mix(1.22, 2.1, ease(t, graph.start + 1.6, 5.4))})`);
-    bench.style.transformOrigin = `${mix(8, 64, ease(t, graph.start + 2, 5))}% ${mix(52, 80, ease(t, graph.start + 2, 5))}%`;
-    if (benching > 0) {
-      const real = run[run.length - 1][0] * line(t, graph.start + 0.5, publish.start - 0.7);
-      await footage(bench, `../shots/run/${(run.filter(([s]) => s <= real).pop() ?? run[0])[1]}`);
+    const workbench = $<HTMLImageElement>("#run");
+    let [bx, by, bz] = [0, 0, 1];
+    if (running > 0) {
+      const u = ease(t, build.start + 2, 6.5);
+      const wide = ease(t, build.start + 0.4, 1.2);
+      [bx, by, bz] = [mix(154, 1230, u), mix(560, 864, u), mix(mix(1, 1.22, wide), 2.1, u)];
+      const real = run[run.length - 1][0] * line(t, build.start + 0.9, get.start - 0.5);
+      await footage(workbench, `../shots/run/${(run.filter(([s]) => s <= real).pop() ?? run[0])[1]}`);
     }
+    if (editing > 0) {
+      // Close to the code while it changes, the whole window for the click on Save, then the bar that says what
+      // is out of date, and close again for the runs. Each view is where its left top corner is, and its scale.
+      const views = [[1860, 200, 1.7], [0, 0, 1], [1100, 0, 1.4], [1860, 200, 1.7]].map(([x, y, z]) => [x * (1 - z), y * (1 - z), z]);
+      const turns = [marked - 1.5, marked + 0.4, word("stale", "and the result") - 0.4];
+      let [tx, ty, tz] = views[0];
+      turns.forEach((when, n) => ([tx, ty, tz] = [tx, ty, tz].map((v, m) => mix(v, views[n + 1][m], ease(t, when, 0.9)))));
+      // As a point that stays where it is, like the other pictures.
+      [bx, by, bz] = Math.abs(tz - 1) < 1e-6 ? [0, 0, 1] : [tx / (1 - tz), ty / (1 - tz), tz];
+      await footage(workbench, `../shots/nodes/${benchAt(t)}.png`);
+    }
+    show(workbench, benching > 0 ? 1 : 0, `scale(${bz})`);
+    workbench.style.transformOrigin = `${bx}px ${by}px`;
     // Closer: to the squares and the sheet, then to the search.
     const closer = ease(t, open.start + 0.5, 1.2);
     const over = t >= words.start;
     const zoom = over ? 1.15 : mix(1, 1.2, closer);
     const [ox, oy] = over ? [960, 60] : [1590, 330];
-    show($("#page"), t < graph.start - 0.5 ? 1 : 0, `scale(${zoom})`);
+    show($("#page"), paging > 0 ? 1 : 0, `scale(${zoom})`);
     $("#page").style.transformOrigin = `${ox}px ${oy}px`;
-    const pointing = during(t, open.start + 0.3, meaning.start, 0.4);
-    const [px, py] = pointerAt(t).map((v, n) => (n ? oy + (v - oy) * zoom : ox + (v - ox) * zoom));
+    const pointing = Math.max(during(t, open.start + 0.3, meaning.start, 0.4), during(t, stale.start + 0.4, publish.start, 0.4));
+    const [px, py] = editing > 0 ? benchPointer(t).map((v, n) => (n ? by + (v - by) * bz : bx + (v - bx) * bz)) : pointerAt(t).map((v, n) => (n ? oy + (v - oy) * zoom : ox + (v - ox) * zoom));
     show($("#pointer"), pointing, `translate(${960 + (px - 960) * k}px, ${540 + (py - 540) * k + lift}px)`);
-    const pressed = clicks.findLast(([s, , c]) => c && s <= t)?.[0] ?? -9;
+    const pressed = [...clicks, ...benchClicks].findLast(([s, , c]) => c && s <= t)?.[0] ?? -9;
     const since = clamp((t - pressed) / 0.55);
     show($("#pointer i"), (1 - since) * 0.9, `scale(${mix(0.25, 1.1, since)})`);
-    $("#caption").textContent = `The graph’s real run of ${Math.round(run[run.length - 1][0])} seconds, sped up`;
-    show($("#caption"), benching);
+    const caption = running > 0 ? `The graph’s real run of ${Math.round(run[run.length - 1][0])} seconds, sped up` : editing > 0 ? benchCaption[benchAt(t).split("-")[0]] : t < words.start ? `views/company_worries/App.tsx   <b>${reads}</b>` : `views/company_worries/Search.tsx   <b>${searches}</b>`;
+    if ($("#caption").innerHTML !== caption) $("#caption").innerHTML = caption;
+    $("#caption").classList.toggle("code", paging > 0);
+    show($("#caption"), Math.max(benching, paging));
 
     // Searching by meaning.
-    show($("#meaning"), during(t, meaning.start + 0.3, graph.start - 0.1, 0.5));
+    show($("#meaning"), during(t, meaning.start + 0.3, stale.start - 0.1, 0.5));
     const typedAt = word("meaning", "A question") - 0.7;
     const typed = index.question.slice(0, Math.round(index.question.length * line(t, typedAt, typedAt + 1.3)));
     $("#meaning h2").textContent = t < typedAt ? "The search index of the full project" : typed;

@@ -314,6 +314,7 @@ uv run exuvia env set SEC_CONTACT --plain /tmp/sec && uv run exuvia env set OPEN
 uv run exuvia serve /tmp/sec --port 7451
 # in video/, while it is served, for its first run
 node help/sec-research/capture.mjs run http://127.0.0.1:7451
+node help/sec-research/capture.mjs nodes http://127.0.0.1:7451      # edits a step of that copy, on camera
 # in the repo root: the tables (two minutes), then the published page
 OPENROUTER_API_KEY=... uv run --with umap-learn python video/help/sec-research/data.py /tmp/sec
 uv run exuvia publish-view /tmp/sec company_worries --chrome none --no-precompress --out /tmp/sec-page
@@ -323,8 +324,8 @@ python tools/audio.py --script help/sec-research/script.json
 node tools/render.mjs --film sec-research --workers 4 --poster
 ```
 
-"About nine in ten" is measured by `data.py`, over the questions in `questions.txt`:
-93% of an exact search's top ten are in the twelve groups a search opens (81% for short
+"About nine in ten" is measured by `data.py` over the 200 questions in `questions.txt`:
+89% of an exact search's top ten are in the twelve groups a search opens (81% for short
 phrases). "Ninety-six percent of the squares" is from the example's README.
 
 ### An upright one, for a feed: `notebook-molt`

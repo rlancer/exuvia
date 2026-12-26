@@ -61,8 +61,8 @@ export const VIDEOS = {
   "sec-research": {
     id: "VIDEO_ID",
     title: "What could go wrong: how it was made",
-    length: "2:35",
-    summary: "How 144 annual reports become a page: Python fetches them from the SEC, a model sorts the risks into twelve themes, code drops any quote that is not in the report, and two searches find the rest.",
+    length: "2:49",
+    summary: "How 144 annual reports become a page, step by step in one graph: Python fetches them from the SEC, a model sorts the risks into twelve themes, code drops any quote that is not in the report, and a React view shows the rest.",
     docs: "partitioned-nodes",
   },
   "climate-warming": {

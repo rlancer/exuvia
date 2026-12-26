@@ -8,8 +8,24 @@
   "music_at": 0.6,
   "youtube": {
     "title": "What could go wrong? 144 annual reports, read by a model and checked by code | exuvia",
-    "description": "Once a year, big U.S. companies must tell their investors what could go wrong. This is how a page about 24 of them was made, from 2021 to 2026: Python fetches 144 annual reports from the SEC, a language model sorts the risks into twelve themes and quotes a sentence for each, and code drops every quote that is not in the report word for word. Then a search by words that runs in your browser, one by meaning over plain Parquet files, and a page published as static files for $0.\n\nOpen it: https://exuvia.run/demos/sec-research/\nThe graph, the code and the data: https://exuvia.run/demos/sec-research/workbench/\nThe source: https://github.com/rlancer/exuvia/tree/main/examples/sec_research\nPublish your own for $0: https://exuvia.run/docs/deploy-free/\nhttps://exuvia.run/\n\nWhich theme a report raises is the model's judgment: two readings of the same reports agreed on 96% of the squares. A year is the year a report was filed. New reports join the themes only after someone runs the model on them. The search by meaning is part of the full project, not of the public page. Its layout is borrowed from turbopuffer; it is not turbopuffer and does not use it. Data: 10-K filings from the SEC's EDGAR. This is not investment advice.",
-    "tags": ["exuvia", "10-K", "annual reports", "SEC filings", "EDGAR", "risk factors", "llm", "semantic search", "vector search", "parquet", "duckdb", "python", "sql", "data apps", "data visualization"]
+    "description": "Once a year, big U.S. companies must tell their investors what could go wrong. This is how a page about 24 of them was made in exuvia, from 2021 to 2026. Every step is a small Python or SQL file in one graph: one fetches 144 annual reports from the SEC, one has a language model sort the risks into twelve themes and quote a sentence for each, and drops every quote that is not in the report word for word. The page is a React view in the same project. Then a search by words that runs in your browser, one by meaning over plain Parquet files, and a page published as static files for $0.\n\nOpen it: https://exuvia.run/demos/sec-research/\nThe graph, the code and the data: https://exuvia.run/demos/sec-research/workbench/\nThe source: https://github.com/rlancer/exuvia/tree/main/examples/sec_research\nPublish your own for $0: https://exuvia.run/docs/deploy-free/\nhttps://exuvia.run/\n\nWhich theme a report raises is the model's judgment: two readings of the same reports agreed on 96% of the squares. A year is the year a report was filed. New reports join the themes only after someone runs the model on them. The search by meaning is part of the full project, not of the public page. Its layout is borrowed from turbopuffer; it is not turbopuffer and does not use it. Data: 10-K filings from the SEC's EDGAR. This is not investment advice.",
+    "tags": [
+      "exuvia",
+      "10-K",
+      "annual reports",
+      "SEC filings",
+      "EDGAR",
+      "risk factors",
+      "llm",
+      "semantic search",
+      "vector search",
+      "parquet",
+      "duckdb",
+      "python",
+      "sql",
+      "data apps",
+      "data visualization"
+    ]
   },
   "segments": [
     {
@@ -26,24 +42,31 @@
       "text": "Here are six years of those reports, from twenty-four of the biggest. The pages about risk alone come to almost one and a half million words."
     },
     {
+      "id": "build",
+      "chapter": "One graph in exuvia",
+      "lead": 0.5,
+      "pad": 0.7,
+      "text": "So we built something to read them, in exuvia. Every step is a small file of Python or SQL, and together they make a graph that exuvia runs in order."
+    },
+    {
       "id": "fetch",
       "chapter": "Fetch the reports",
       "lead": 0.6,
       "pad": 0.9,
-      "text": "So let a program do the reading. A little Python asks the government's archive what each company filed, and downloads all hundred and forty-four reports. Next time, it only fetches what's new."
+      "text": "The first steps ask the government's archive what each company filed, and download all hundred and forty-four reports. exuvia keeps them by filing day, so the next run only fetches what's new."
     },
     {
       "id": "read",
       "chapter": "Read them, and check",
       "lead": 0.7,
       "pad": 0.8,
-      "text": "Then a language model reads each one. It sorts the risks into twelve themes, and copies out a sentence for every theme it finds."
+      "text": "The next step hands each one to a language model. It sorts the risks into twelve themes, and copies out a sentence for every theme it finds."
     },
     {
       "id": "check",
       "lead": 0.5,
       "pad": 1.1,
-      "text": "But a model can make things up. So code looks for that sentence in the report. If it isn't there, word for word, it's thrown away."
+      "text": "But a model can make things up. So the same step looks for that sentence in the report. If it isn't there, word for word, it's thrown away."
     },
     {
       "id": "grid",
@@ -62,27 +85,27 @@
       "id": "trust",
       "lead": 0.4,
       "pad": 1.0,
-      "text": "What counts is the model's judgment. When the same reports were read twice, the two readings agreed on ninety-six percent of the squares."
+      "text": "That count is a few lines of SQL over the model's answers. The judgment is still the model's: on a second reading, ninety-six percent of the squares came out the same."
     },
     {
       "id": "square",
-      "chapter": "Open a square",
+      "chapter": "The page is a view",
       "lead": 0.8,
       "pad": 1.0,
-      "text": "On the page, every square opens. You get the company's own sentence, and a link to the report it came from."
+      "text": "The page is a React view in the same project. Every square opens the company's own sentence, with a link to the report."
     },
     {
       "id": "words",
       "chapter": "Two ways to search",
       "lead": 0.6,
       "pad": 1.0,
-      "text": "You can also search the newest reports, for any words you like. That search runs in your own browser."
+      "text": "You can also search the newest reports for any words you like, right in your own browser."
     },
     {
       "id": "meaning",
       "lead": 0.8,
       "pad": 0.9,
-      "text": "The full project also searches by meaning. It sorts nineteen thousand passages into groups that say similar things, in plain Parquet files. A question opens only the twelve nearest groups."
+      "text": "The full project also searches by meaning. One more step sorts nineteen thousand passages into groups that say similar things, and exuvia stores them as plain Parquet. A question opens only the twelve nearest groups."
     },
     {
       "id": "enough",
@@ -91,11 +114,11 @@
       "text": "For a full question, that finds about nine in ten of the passages a search of everything would put on top."
     },
     {
-      "id": "graph",
-      "chapter": "Run it, publish it",
+      "id": "stale",
+      "chapter": "Change it, publish it",
       "lead": 0.6,
-      "pad": 0.8,
-      "text": "All of it is one graph in exuvia: sixteen small files of Python and SQL, there for anyone to read."
+      "pad": 0.9,
+      "text": "Change a step, and exuvia marks everything that depends on it as out of date. One click brings it up to date, and the result of every run is kept."
     },
     {
       "id": "publish",

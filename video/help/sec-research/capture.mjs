@@ -5,6 +5,7 @@
  * video/README.md ("A page of reports: `sec-research`") has the steps in order.
  *
  *   node help/sec-research/capture.mjs run http://127.0.0.1:7451      # the graph must not have run yet
+ *   node help/sec-research/capture.mjs nodes http://127.0.0.1:7451    # after it: steps of the graph up close, and one of them edited
  *   node help/sec-research/capture.mjs page /tmp/sec-page             # the published view: squares, then the search
  */
 import fs from "node:fs";
@@ -15,8 +16,8 @@ import { launch } from "../../tools/browser.mjs";
 
 const SHOTS = path.join(path.dirname(fileURLToPath(import.meta.url)), "shots");
 const [part, source] = process.argv.slice(2);
-if (!["run", "page"].includes(part) || !source) {
-  console.error("usage: node help/sec-research/capture.mjs run <exuvia url> | page <published folder>");
+if (!["run", "nodes", "page"].includes(part) || !source) {
+  console.error("usage: node help/sec-research/capture.mjs run|nodes <exuvia url> | page <published folder>");
   process.exit(2);
 }
 const clean = (name) => {
@@ -68,6 +69,79 @@ if (part === "run") {
   fs.writeFileSync(path.join(dir, "frames.json"), JSON.stringify(frames));
   console.log(`run: ${frames.length} frames over ${frames.at(-1)[0]} s`);
 }
+if (part === "nodes") {
+  const dir = clean("nodes");
+  const open = async (node, scale = 3) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: scale, colorScheme: "dark" });
+    await context.addInitScript(() => localStorage.setItem("exuvia-theme", "dark"));
+    const page = await context.newPage();
+    await page.goto(source);
+    const card = page.locator(`.react-flow__node[data-id="${node}"]`);
+    await card.waitFor();
+    await page.getByRole("button", { name: "Collapse the side panel", exact: true }).click();
+    await page.waitForTimeout(700);
+    return { page, card, shot: (name, clip) => page.screenshot({ path: path.join(dir, `${name}.png`), clip }) };
+  };
+  // A step's card in the graph, large.
+  for (const node of ["readings", "vector_index"]) {
+    const { page, card } = await open(node, 24);
+    await card.screenshot({ path: path.join(dir, `card-${node}.png`) });
+    await page.close();
+  }
+  // The panel of a step, with its code from the line that matters on.
+  for (const [node, from] of [["filings", "@exuvia.node"], ["theme_trends", "), counted as ("]]) {
+    const { page, card, shot } = await open(node, 5);
+    await card.click({ force: true });
+    await page.waitForTimeout(1200);
+    const top = await page.locator(".cm-line", { hasText: from }).first().boundingBox();
+    const pane = await page.locator(".cm-scroller").first().boundingBox();
+    await page.mouse.move(pane.x + 100, pane.y + 100);
+    await page.mouse.wheel(0, top.y - pane.y - 6);
+    await page.waitForTimeout(500);
+    await shot(node, { x: 757, y: 85, width: 483, height: 483 });
+    await page.close();
+  }
+  // A change to a step: what reads it is stale too, one click runs both, and both runs are kept.
+  const { page, card, shot } = await open("theme_mentions");
+  const states = {};
+  const keep = async (name, target) => {
+    const box = target && (await target.boundingBox());
+    if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await shot(name);
+    states[name] = box ? [Math.round((box.x + box.width / 2) * 1.5), Math.round((box.y + box.height / 2) * 1.5)] : [1500, 900];
+  };
+  await card.click({ force: true });
+  await page.waitForTimeout(1200);
+  await keep("edit-0");
+  await page.locator(".cm-line", { hasText: "order by" }).click();
+  await page.keyboard.press("End");
+  const MORE = ", r.weight desc";
+  for (let n = 1; n <= MORE.length; n++) {
+    await page.keyboard.type(MORE[n - 1]);
+    await keep(`edit-${n}`);
+  }
+  await page.keyboard.press("Escape");
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await page.getByText("2 stale", { exact: true }).waitFor();
+  await page.waitForTimeout(500);
+  await keep("stale", save);
+  const run = page.getByRole("button", { name: /Run stale/ }).first();
+  states.run = await run.boundingBox().then((b) => [Math.round((b.x + b.width / 2) * 1.5), Math.round((b.y + b.height / 2) * 1.5)]);
+  await run.click();
+  await page.getByText("16 fresh", { exact: true }).waitFor();
+  const activity = page.getByRole("button", { name: "Close Activity" });
+  if (await activity.isVisible().catch(() => false)) await activity.click();
+  await page.waitForTimeout(500);
+  await keep("fresh", run);
+  await keep("runs-tab", page.getByRole("tab", { name: /Runs/ }).last());
+  await page.getByRole("tab", { name: /Runs/ }).last().click();
+  await page.waitForTimeout(700);
+  await shot("runs");
+  fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
+  console.log(`nodes: ${Object.keys(states).join(" ")}`);
+}
+
 if (part === "page") {
   const server = http.createServer((request, response) => {
     const name = new URL(request.url, "http://x").pathname;

@@ -8,8 +8,8 @@
 - every passage of the search index as a point: UMAP puts passages with similar vectors near each other. The
   groups, and the twelve a search of the question opens, are the project's own index.
 
-- how many of an exact search's top ten the twelve groups hold: for the full questions in questions.txt, and for
-  the short phrases of `new_topics`
+- how many of an exact search's top ten the twelve groups hold: for the full questions in questions.txt (80 written
+  by hand, then 120 a model wrote for topics of `new_topics` drawn at random), and for the short phrases of `new_topics`
 """
 
 import glob
