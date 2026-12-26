@@ -4,16 +4,29 @@
  * shows what was said.
  */
 
-/** A chart (with `chart`) or table the agent showed (exuvia/shown.py): how it was made. Its rows are read when it is drawn. */
-export interface Shown {
+interface ShownAs {
   id: string;
   title: string;
-  sql: string;
-  /** A Vega-Lite spec without data; null for a table. */
-  chart: Record<string, unknown> | null;
   /** When it was shown, in seconds. */
   at: number;
 }
+
+/** A chart (with `chart`, a Vega-Lite spec without data) or a table the agent showed: how it was made. Its rows are read when it is drawn. */
+export interface ShownData extends ShownAs {
+  sql: string;
+  chart: Record<string, unknown> | null;
+  view?: undefined;
+}
+
+/** A view the agent showed, at the files and the runs it had then. */
+export interface ShownView extends ShownAs {
+  view: { name: string };
+  /** The run parameters it was asked for with, if any. */
+  asked: Record<string, unknown> | null;
+}
+
+/** What the agent put in its answer (exuvia/shown.py). */
+export type Shown = ShownData | ShownView;
 
 export type Item =
   | { kind: "user"; text: string }

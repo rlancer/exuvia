@@ -89,6 +89,7 @@ export function toolLabel(it: ToolStep): string {
       return sql ? `query: ${sql}` : say(["querying the data", "queried the data"]);
     }
     case "show": {
+      if (text(i.view)) return `${say(["showing the view", "showed the view"])} ${text(i.view)}${it.ok === false ? " · failed" : ""}`;
       const what = i.chart ? "chart" : "table";
       return `${say([`drawing a ${what}`, `drew a ${what}`])}${text(i.title) ? `: ${text(i.title)}` : ""}${it.ok === false ? " · failed" : ""}`;
     }
