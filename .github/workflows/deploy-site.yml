@@ -31,6 +31,7 @@ on:
       - examples/world_soccer/**
       - examples/satellites/**
       - examples/nyc_taxi/**
+      - examples/sec_research/**
       - exuvia/plugins/**
       - exuvia/catalog_plugins/**
       - exuvia/mcp_plugins/**
@@ -43,7 +44,7 @@ on:
       - ui/**
       - .github/workflows/deploy-site.yml
   schedule:
-    # Weekly Monday refresh so the live climate, soccer, satellite and taxi demos stay current.
+    # Weekly Monday refresh so the live climate, soccer, satellite, taxi and SEC filing demos stay current.
     - cron: "0 8 * * 1"
   workflow_dispatch:
 
@@ -131,7 +132,7 @@ jobs:
       - name: Compute demo cache key
         id: demo-cache
         env:
-          INPUT_HASH: ${{ hashFiles('examples/climate_warming/exuvia.json', 'examples/climate_warming/nodes/**', 'examples/world_soccer/exuvia.json', 'examples/world_soccer/nodes/**', 'examples/world_soccer/catalogs/**', 'examples/satellites/exuvia.json', 'examples/satellites/nodes/**', 'examples/satellites/catalogs/**', 'examples/nyc_taxi/exuvia.json', 'examples/nyc_taxi/nodes/**', 'examples/nyc_taxi/lib/**', 'exuvia/catalog_plugins/**', 'uv.lock') }}
+          INPUT_HASH: ${{ hashFiles('examples/climate_warming/exuvia.json', 'examples/climate_warming/nodes/**', 'examples/world_soccer/exuvia.json', 'examples/world_soccer/nodes/**', 'examples/world_soccer/catalogs/**', 'examples/satellites/exuvia.json', 'examples/satellites/nodes/**', 'examples/satellites/catalogs/**', 'examples/nyc_taxi/exuvia.json', 'examples/nyc_taxi/nodes/**', 'examples/nyc_taxi/lib/**', 'examples/sec_research/exuvia.json', 'examples/sec_research/nodes/**', 'examples/sec_research/lib/**', 'examples/sec_research/data/**', 'exuvia/catalog_plugins/**', 'uv.lock') }}
         run: |
           week=$(date -u +%G-W%V)
           prefix="demo-runs-${RUNNER_OS}-${week}"
@@ -165,15 +166,18 @@ jobs:
         working-directory: .
         env:
           SITE_URL: ${{ github.ref == 'refs/heads/main' && env.PRODUCTION_URL || '' }}
+          # The SEC asks a program that downloads filings for an address to write to.
+          SEC_CONTACT: hello@exuvia.run
         run: |
           # Run a copy of an example. Its data is on someone else's server, and a
           # moment without it is waited out: a run after the first computes only
-          # what is still missing. The waits are in seconds.
+          # what is still missing. The waits are in seconds. NODES: only these nodes
+          # and what they need, not the whole project.
           run_example() {
             local project="$RUNNER_TEMP/$1" wait
             shift
             for wait in "$@" 0; do
-              uv run --locked --no-dev exuvia run "$project" && return 0
+              uv run --locked --no-dev exuvia run "$project" ${NODES:-} && return 0
               [ "$wait" = 0 ] && return 1
               echo "$project: trying again in ${wait}s"
               sleep "$wait"
@@ -181,7 +185,7 @@ jobs:
           }
           DEMO_STATE="$HOME/.cache/exuvia/demo-runs"
           mkdir -p "$DEMO_STATE"
-          rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi"
+          rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi" "$RUNNER_TEMP/sec_research"
           publish_demo() {
             local project="$1" view="$2"
             shift 2
@@ -201,6 +205,10 @@ jobs:
           publish_demo satellites since_sputnik 30 90
           # The city's file server turns away whoever asks too often: longer waits.
           publish_demo nyc_taxi drawn_by_cabs 30 90
+          # Without its search index, which needs a model. The readings of the
+          # reports are in the repository; one filed since is left out until
+          # tools/keep_readings.py has added it.
+          NODES="newest_reports reports_read theme_trends new_topics" publish_demo sec_research company_worries 30 90
 
       # Keep the currently-live production build's hashed demo and workbench
       # assets alongside the new build for one deploy so an in-flight HTML page
@@ -211,7 +219,7 @@ jobs:
         run: |
           uv run --locked --no-dev python scripts/publish_demo.py --carry-forward \
             site/dist/demos "$PRODUCTION_URL" \
-            climate-warming world-soccer satellites nyc-taxi
+            climate-warming world-soccer satellites nyc-taxi sec-research
 
       - name: Deploy to production
         if: github.ref == 'refs/heads/main'
@@ -227,7 +235,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           echo "Deployed: $PRODUCTION_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/satellites/ · $PRODUCTION_URL/demos/nyc-taxi/" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/satellites/ · $PRODUCTION_URL/demos/nyc-taxi/ · $PRODUCTION_URL/demos/sec-research/" | tee -a "$GITHUB_STEP_SUMMARY"
           # The old address is followed to the page it redirects to.
           for url in \
             "$PRODUCTION_URL/docs/getting-started/" \
@@ -235,6 +243,7 @@ jobs:
             "$PRODUCTION_URL/demos/world-soccer/" \
             "$PRODUCTION_URL/demos/satellites/" \
             "$PRODUCTION_URL/demos/nyc-taxi/" \
+            "$PRODUCTION_URL/demos/sec-research/" \
             "https://exuvia.lobster.mp/docs/getting-started/"; do
             for _ in $(seq 1 24); do
               code=$(curl -sL -o /dev/null -w '%{http_code}' "$url" || true)
@@ -249,7 +258,7 @@ jobs:
           export -f answers
           # A demo's page can be there a moment before the files it names.
           # Check both newly-built and carried-forward hashed assets.
-          for demo in climate-warming world-soccer satellites nyc-taxi; do
+          for demo in climate-warming world-soccer satellites nyc-taxi sec-research; do
             files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "dist/demos/$demo/index.html" "dist/demos/$demo/manifest.json" | sort -u)
             [ -n "$files" ] || { echo "$demo names no files"; exit 1; }
             {
@@ -260,7 +269,7 @@ jobs:
               | xargs -P 16 -I{} bash -c "answers {}"
           done
           # The same for the workbenches, which name some hundreds of files each.
-          for demo in climate-warming world-soccer satellites nyc-taxi; do
+          for demo in climate-warming world-soccer satellites nyc-taxi sec-research; do
             echo "Workbench: $PRODUCTION_URL/demos/$demo/workbench/" | tee -a "$GITHUB_STEP_SUMMARY"
             (cd "dist/demos/$demo/workbench" && find . -type f ! -name index.html -printf '%P\n') \
               | sed "s|^|$PRODUCTION_URL/demos/$demo/workbench/|" \

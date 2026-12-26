@@ -1,28 +1,40 @@
 # Research desk: themes and search over 10-Ks
 
+> **Live demo:** **[exuvia.run/demos/sec-research/](https://exuvia.run/demos/sec-research/)**, built and refreshed every Monday on GitHub Actions with `exuvia publish-view` and served as static files with no backend ([how it works](https://exuvia.run/docs/deploy-free/)).
+
 A pilot for a team that takes in more research than it can read. It keeps an
 index of documents that grows by the day, tracks which themes they raise
 more or less over time, and searches them by meaning and by words. Here the
 documents are the annual reports (10-K) of 24 large U.S. companies since
-2021: 143 filings, about 19,000 passages.
+2021: 144 filings, about 19,000 passages.
 
 Every theme comes with a sentence that is in the filing word for word, and
 every search result with the filing it is from.
 
 ## Run it
 
-It needs one key, from [OpenRouter](https://openrouter.ai), for a small
-model that reads the filings and one that makes embeddings:
+The SEC asks a program that downloads filings for an address to write to, so
+give it yours:
 
 ```bash
-uvx exuvia env set OPENROUTER_API_KEY examples/sec_research   # asks for the key
+uvx exuvia env set SEC_CONTACT --plain examples/sec_research   # your email address
+uvx exuvia run examples/sec_research newest_reports reports_read theme_trends new_topics
 uvx exuvia serve examples/sec_research
 ```
 
-Open [http://127.0.0.1:7420](http://127.0.0.1:7420) and click **Run**.
-The first run downloads the filings and reads them with the model, about 4
-million tokens, in about 5 minutes. After that a run does only the days
-whose filings changed. Then open **Views → Research desk**.
+Open [http://127.0.0.1:7420](http://127.0.0.1:7420) and **Views → What could
+go wrong**. This much needs no model: the example comes with its readings of
+the filings, in `data/readings.parquet`.
+
+**For the search index**, and to read new filings or other themes, add a key
+from [OpenRouter](https://openrouter.ai) and click **Run** in the workbench:
+
+```bash
+uvx exuvia env set OPENROUTER_API_KEY examples/sec_research    # asks for the key
+```
+
+Then open **Views → Research desk**. The first run takes a few minutes. After
+that a run fetches, embeds and reads only the days whose filings changed.
 
 To use a gateway of your own instead, start the server with
 `EXUVIA_NODE_LLM_BASE_URL` (see [The agent](../../docs/agent.md)); the two
@@ -32,26 +44,26 @@ models are named in `lib/models.py`.
 
 | Stage | Node | What it does |
 |---|---|---|
-| Documents | `filing_list` | the filings to read, from `data/filings.csv` and `data/companies.csv` |
+| Documents | `filing_list` | the 10-Ks each company in `data/companies.csv` has filed since 2021, from the SEC |
 | Documents | `filings` | fetches each 10-K and keeps its risk factors and management's discussion, a partition per filing day |
 | Documents | `passages` | cuts them into passages of about 1,400 characters |
+| Documents | `newest_reports` | the risk factors of each company's latest 10-K, which the public page searches in the browser |
 | Search index | `passage_vectors` | an embedding per passage, made once |
 | Search index | `centroids`, `vector_index`, `cluster_contents` | the passages sorted by cluster of similar ones |
 | Search index | `keyword_index` | the passages of each word, with their BM25 weights, sorted by word |
 | Search index | `search` | turns the `question` parameter into one SQL query over the index |
 | Themes | `themes` | the themes and what counts as each, from `data/themes.csv` |
 | Themes | `readings` | what a model finds in each filing: themes, how much they matter, the quote, and topics no theme covers |
-| Themes | `theme_mentions`, `theme_trends`, `new_topics` | the readings of the filings in the list, counted by company and year |
+| Themes | `reports_read`, `theme_mentions`, `theme_trends`, `new_topics` | the filings that were read, and what was found, by company and year |
 
-**Change the themes** in `data/themes.csv`, then run `themes` again and what
-follows from it. All filings are read again, because an old reading can't
-say anything about a new theme. **Add a company** in `data/companies.csv`,
-then find its filings with `tools/find_filings.py 2021-01-01` (a scan of six
-years of daily files, about 6 minutes); without a date the tool looks only
-for new filings of the companies already there. An edited file in `data/`
-does not make a node stale by itself, so run `filing_list` or `themes` by
-hand (`exuvia run examples/sec_research filing_list --force`, then
-`exuvia run examples/sec_research`).
+**Change the themes** in `data/themes.csv` and every filing is read again,
+about 4 million tokens, because an old reading can't say anything about a new
+theme. **Add a company** in `data/companies.csv`, with its CIK, and only its
+own filings are fetched and read. An edited file in `data/` does not make a
+node stale by itself, so run `themes` or `filing_list` by hand
+(`exuvia run examples/sec_research filing_list --force`, then the rest). To
+pass the new readings on with the project, run
+`uv run python examples/sec_research/tools/keep_readings.py`.
 
 ## How the search works
 
@@ -116,6 +128,5 @@ everything in its index. If some people may not see some documents, set a
 remember that `theme_mentions` quotes them too. Check that your research
 licenses allow sending the text to the model you use.
 
-The filings come from [a public dataset](https://huggingface.co/datasets/lfqian/sec-edgar-feed)
-of EDGAR's daily feed, kept by a third party. The SEC serves the same files
-at sec.gov to programs that say who they are.
+The filings come from [EDGAR](https://www.sec.gov/search-filings), the SEC's
+public archive. `lib/feed.py` keeps under its limit of ten requests a second.

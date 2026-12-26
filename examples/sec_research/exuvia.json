@@ -11,7 +11,7 @@
     "documents": {
       "title": "Documents",
       "description": "Which 10-Ks to read, their risk factors and management's discussion, cut into passages",
-      "nodes": ["filing_list", "filings", "passages"]
+      "nodes": ["filing_list", "filings", "passages", "newest_reports"]
     },
     "index": {
       "title": "Search index",
@@ -21,8 +21,8 @@
     "themes": {
       "title": "Themes",
       "description": "What each year's risk factors talk about, against a list of themes people keep",
-      "nodes": ["themes", "readings", "theme_mentions", "theme_trends", "new_topics"]
+      "nodes": ["themes", "readings", "reports_read", "theme_mentions", "theme_trends", "new_topics"]
     }
   },
-  "instructions": "Annual reports (10-K) of the companies in data/companies.csv since 2021: their risk factors and management's discussion, from a public dataset of EDGAR filings. To search them, run the node `search` with the parameter `question`, read its `sql`, and pass that to query_data unchanged; to keep to some companies or years, replace /* filter */ (it stands twice or more) with conditions on ticker, sector or year, such as: and ticker = 'NVDA' and year >= 2023. Always cite ticker, filed_date and accession. theme_mentions holds what a model read in each filing's risk factors; every quote in it was found word for word in the filing, but the theme and weight are the model's judgement. Themes are edited in data/themes.csv. `year` is the year a report was filed, which is not its fiscal year; use filed_date for anything point in time. A 10-K lists risks every year whether or not they are news, so compare a theme's share of companies between years rather than counting mentions."
+  "instructions": "Annual reports (10-K) of the companies in data/companies.csv since 2021: their risk factors and management's discussion, from the SEC's EDGAR. To search them, run the node `search` with the parameter `question`, read its `sql`, and pass that to query_data unchanged; to keep to some companies or years, replace /* filter */ (it stands twice or more) with conditions on ticker, sector or year, such as: and ticker = 'NVDA' and year >= 2023. Always cite ticker and filed_date, with the url. theme_mentions holds what a model read in each filing's risk factors; every quote in it was found word for word in the filing, but the theme and weight are the model's judgement. Themes are edited in data/themes.csv. `year` is the year a report was filed, which is not its fiscal year; use filed_date for anything point in time. A 10-K lists risks every year whether or not they are news, so compare a theme's share of companies between years rather than counting mentions."
 }

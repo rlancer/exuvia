@@ -12,14 +12,14 @@ const steps = [
     <h2>Public apps for $0. No server at all.</h2>
     <p>
       Public apps don’t even need a hub. Push the project to GitHub and it refreshes itself within the free tiers of
-      two services you may already use. This site and all four live apps on it run this way.
+      two services you may already use. This site and all five live apps on it run this way.
     </p>
     <ol>
       {steps.map(([name, body]) => <li><h3>{name}</h3><p>{body}</p></li>)}
     </ol>
     <div class="actions">
       <a class="btn btn-primary" href={url("/docs/deploy-free/")}>Deploy for $0</a>
-      <a class="btn btn-quiet" href={url("/examples/")}>See the projects behind the four apps →</a>
+      <a class="btn btn-quiet" href={url("/examples/")}>See the projects behind the five apps →</a>
     </div>
     <p class="hub">
       Need sign-in, sharing or full run history? <a href={url("/docs/deploying/")}>Run the same project on a hub</a>.

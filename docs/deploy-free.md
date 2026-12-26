@@ -11,14 +11,16 @@ takes two free tiers:
   compressed. Requests for static files are free and unlimited, and none of
   them runs any Worker code.
 
-https://exuvia.run/ is deployed this way, with four apps on it:
+https://exuvia.run/ is deployed this way, with five apps on it:
 [Every month since 1850](https://exuvia.run/demos/climate-warming/), a 3D globe,
 [Every match since 1872](https://exuvia.run/demos/world-soccer/), 154 years of
 international soccer on one field,
 [Everything since Sputnik](https://exuvia.run/demos/satellites/), the sky filling
-up around the Earth since 1957, and
+up around the Earth since 1957,
 [New York, drawn by its cabs](https://exuvia.run/demos/nyc-taxi/), one Friday of
-taxi rides in a city drawn by their GPS spots.
+taxi rides in a city drawn by their GPS spots, and
+[What could go wrong](https://exuvia.run/demos/sec-research/), the risks 24 big
+companies have reported to investors since 2021.
 
 ## Set it up
 

@@ -6,6 +6,7 @@
 .desk h3 { font-size: 13.5px; font-weight: 600; margin: 0 0 2px; }
 .desk h3 .muted { font-weight: 400; margin-left: 6px; }
 .muted { color: var(--muted); font-size: 12.5px; }
+.desk a { color: inherit; }
 .error { color: var(--failed); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
 .desk button, .desk input, .desk select { font: inherit; color: var(--text); }
 .desk :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

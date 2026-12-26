@@ -106,7 +106,7 @@ def search_sql(vector: Any, words: list[str], limit: int = 40) -> str:
     from (select *, 'meaning' as way from by_meaning union all select *, 'words' as way from by_word)
     group by passage_id order by score desc, passage_id limit {limit}
 )
-select v.passage_id, v.ticker, v.company, v.sector, v.filed_date::date as filed_date, v.year, v.part, v.accession, v.text,
+select v.passage_id, v.ticker, v.company, v.sector, v.filed_date::date as filed_date, v.year, v.part, v.accession, v.url, v.text,
     b.score, b.by_meaning, b.by_words
 from best b join vector_index v on v.cluster = b.cluster and v.passage_id = b.passage_id
 order by b.score desc, v.passage_id"""

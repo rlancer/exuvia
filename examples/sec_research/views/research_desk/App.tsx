@@ -15,6 +15,8 @@ export interface Filing {
 
 export default function App() {
   const [tab, setTab] = useState<"themes" | "search">("themes");
+  // Opened once, it stays, so going back finds the search as it was.
+  const [searched, setSearched] = useState(false);
   const list = useTable("filing_list");
   const filings = rows<Filing>(list.data);
   const companies = new Set(filings.map((f) => f.ticker)).size;
@@ -24,7 +26,7 @@ export default function App() {
       <header>
         <div role="tablist" className="tabs">
           <button role="tab" aria-selected={tab === "themes"} onClick={() => setTab("themes")}>Themes</button>
-          <button role="tab" aria-selected={tab === "search"} onClick={() => setTab("search")}>Search</button>
+          <button role="tab" aria-selected={tab === "search"} onClick={() => (setTab("search"), setSearched(true))}>Search</button>
         </div>
         {filings.length > 0 && (
           <p className="muted">
@@ -33,9 +35,8 @@ export default function App() {
         )}
       </header>
       {list.error && <p className="error">{list.error}</p>}
-      {/* Both stay mounted, so going back finds the search or the theme as it was. */}
       <div hidden={tab !== "themes"}><Themes /></div>
-      <div hidden={tab !== "search"}><Search filings={filings} /></div>
+      {searched && <div hidden={tab !== "search"}><Search filings={filings} /></div>}
     </main>
   );
 }
