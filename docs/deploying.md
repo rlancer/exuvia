@@ -1467,11 +1467,11 @@ assertions (`exuvia/run_identity.py`, `exuvia/delegation.py`):
   shared hub database (`EXUVIA_DB`) so multi-replica hubs verify attempts even
   on a replica that has not loaded the project in memory. It confirms the same
   run attempt is currently running, has not completed, been cancelled, or been
-  superseded by a retry, and that the subject still has edit access (and, for
-  schedules, that the original approval and covered code/dependencies/env remain
-  active — revoking and re-granting approval does not revive an earlier
-  attempt). Reject expired, altered, inactive, or wrong-audience tokens, and
-  derive the user and project strictly from verified claims.
+  superseded by a retry, and that the subject still has edit access. For a
+  scheduled run, the original approval must still be active. Revoking and
+  re-granting approval does not revive an earlier attempt. Reject expired,
+  altered, inactive, or wrong-audience tokens, and derive the user and project
+  strictly from verified claims.
 - **User-confirmed project identity handoff (`EXUVIA_ACTIONS`, hub mode).**
   Alongside ordinary link actions, a hub admin can register a handoff action in
   `EXUVIA_ACTIONS` with a `handoff` object (`{"callback", "audience",
@@ -1492,9 +1492,21 @@ assertions (`exuvia/run_identity.py`, `exuvia/delegation.py`):
   run with no signed-in caller. In **Settings → Schedule** (or
   `POST /api/nodes/{name}/schedule/authorization`), a signed-in editor can
   explicitly authorize one scheduled node to run with their identity. Exuvia
-  shows who authorized it, which code, dependency, and environment settings are
-  covered, and who can see saved outputs (including hub admin access, warning
-  whenever shared). Set `EXUVIA_DELEGATED_OUTPUT_POLICY=private` (default
+  shows who authorized it, what changed since approval and who can see saved
+  outputs, including hub admins.
+
+  **Only authorize projects whose editors you trust.** Approval stays with the
+  scheduled node across changes to its code, dependencies, project settings
+  and environment variables. Any editor can change what the node does with
+  your connected account. **Manage → Revoke** removes the identity and leaves
+  the schedule running. Disabling the account or removing its edit access
+  also pauses delegated access. Copies and downstream nodes do not inherit it.
+
+  When upgrading, review existing approvals. A schedule paused solely because
+  files changed can use its approved identity again. Revoke unwanted approvals
+  before upgrading.
+
+  Set `EXUVIA_DELEGATED_OUTPUT_POLICY=private` (default
   `off`) to enforce a strict project-sharing boundary for delegated schedules:
   Exuvia refuses schedule authorization when the project is shared or sharing
   is disabled, rechecks visibility before executing and before saving/publishing

@@ -314,9 +314,10 @@ them and, when asked, sets them (`describe_project`); an agent connected to
 the hub reads them in its list of projects. Over HTTP it is `PATCH
 /api/project` with `description` and `tags` (the whole list).
 
-As with every change to `exuvia.json`, a rename included, a schedule that
-[runs as the person who authorized it](deploying.md#connecting-external-services-delegated-schedules-and-run-identity) asks to be authorized
-again after one.
+Renaming, describing, tagging or rearranging a project keeps its
+[schedules authorized](deploying.md#connecting-external-services-delegated-schedules-and-run-identity).
+This also applies to code changes by other editors. To stop a scheduled
+node using your identity, choose **Settings → Schedule → Manage → Revoke**.
 
 ## Copying a project
 

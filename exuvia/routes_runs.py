@@ -832,7 +832,7 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         name: str, body: ScheduleAuthReq | None = None, ctx: Ctx = Depends(get_ctx)
     ) -> dict[str, Any]:
         """Explicitly authorize scheduled node ``name`` to run with the
-        signed-in editor's identity for its current code and dependencies."""
+        signed-in editor's identity, including after edits by other editors."""
         req = body or ScheduleAuthReq()
         try:
             return ctx.ws.authorize_schedule(name, code_hash=req.code_hash)

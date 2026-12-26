@@ -2835,7 +2835,6 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     "revoked": "delegation_revoked",
                     "user_disabled": "user_disabled",
                     "access_lost": "access_lost",
-                    "code_changed": "code_changed",
                     "policy_violation": "policy_violation",
                 }
                 return False, reason_map.get(ev.get("reason") or "", "delegation_inactive")
@@ -3382,7 +3381,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
 
     def authorize_schedule(self, name: str, *, code_hash: str | None = None) -> dict[str, Any]:
         """Authorize scheduled node ``name`` to run with the signed-in editor's
-        identity for its current code, dependencies, and project env (#576)."""
+        identity across edits. An optional hash guards the approval preview."""
         self.graph = self.project.load()
         node = self.graph.nodes.get(name)
         if node is None:
@@ -3420,7 +3419,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         cur_hash = delegation.code_hash(files)
         if code_hash is not None and code_hash != cur_hash:
             raise RuntimeError(
-                "the node's code, dependencies, or environment changed since you opened this view: review the updated files and try again"
+                "The project changed since you opened this view. Review the updated files and try again."
             )
         self.store.set_schedule_authorization(
             name,
