@@ -139,6 +139,14 @@ function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: b
 }
 
 describe("agentSession (#735)", () => {
+  it("sends the view on screen with the message", async () => {
+    const view = { name: "board", params: { year: 2024 }, context: { region: "South" } };
+    const h = harness({ view });
+    h.stream.mockResolvedValue();
+    await h.session.send("why is this so high?");
+    expect(h.stream.mock.calls[0][0]).toEqual({ message: "why is this so high?", session_id: null, selected: null, view });
+  });
+
   it("waits for saved-chat restore before delivering a queued Ctrl+K prompt and preserves the transcript", async () => {
     const h = harness({ savedChat: "chat-1", selected: "prices" });
     const load = deferred<{ session_id: string; running: boolean; events: SavedEvent[] }>();
@@ -187,6 +195,7 @@ describe("agentSession (#735)", () => {
       message: "Why did prices spike?",
       session_id: "chat-1",
       selected: "prices",
+      view: null,
     });
     expect(h.items).toEqual([
       { kind: "user", text: "Earlier question" },
@@ -215,6 +224,7 @@ describe("agentSession (#735)", () => {
       message: "Start fresh",
       session_id: null,
       selected: null,
+      view: null,
     });
     expect(h.kept).toBe("chat-new");
   });
@@ -257,6 +267,7 @@ describe("agentSession (#735)", () => {
       message: "Second",
       session_id: "chat-live",
       selected: null,
+      view: null,
     });
   });
 
