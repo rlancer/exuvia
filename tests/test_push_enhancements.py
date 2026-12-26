@@ -486,3 +486,184 @@ def test_scoped_data_publisher_permissions(tmp_path: Path, monkeypatch: pytest.M
             content=valid_pq2,
             headers={**outsider, "Content-Type": "application/vnd.apache.parquet"},
         ).status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# #851: Dropping partitions on partitioned push nodes (HTTP, SDK, atomic batch)
+# ---------------------------------------------------------------------------
+
+
+def test_push_drop_partitions_http_and_sdk_and_batch(tmp_path: Path) -> None:
+    import socket
+    import uvicorn
+
+    import exuvia
+
+    _write_node(
+        tmp_path,
+        "chunks",
+        '''import exuvia
+
+@exuvia.node(push=True, partition_by="doc")
+def chunks():
+    ...
+''',
+    )
+    _write_node(
+        tmp_path,
+        "plain_push",
+        '''import exuvia
+
+@exuvia.node(push=True)
+def plain_push():
+    ...
+''',
+    )
+    _write_node(
+        tmp_path,
+        "index",
+        '''import exuvia
+
+@exuvia.node()
+def index(chunks):
+    if len(chunks) == 0:
+        return {"docs": [], "count": 0}
+    return {"docs": sorted(chunks["doc"].unique().tolist()), "count": len(chunks)}
+''',
+    )
+
+    app = create_app(tmp_path)
+    with TestClient(app) as client:
+        # 1. Seed "a" and "b"
+        raw, _ = encode(pd.DataFrame([
+            {"doc": "a", "text": "a1"},
+            {"doc": "a", "text": "a2"},
+            {"doc": "b", "text": "b1"},
+        ]))
+        r = client.post("/api/nodes/chunks/push", content=raw, headers={"Content-Type": "application/vnd.apache.parquet"})
+        assert r.status_code == 200, r.text
+        _wait_idle(client)
+        assert client.get("/api/nodes/index/data").json()["value"] == {"docs": ["a", "b"], "count": 3}
+
+        # 2. HTTP POST /push?drop_partitions=["a"] with empty body removes "a" and cascades downstream
+        runs_before = len(client.get("/api/nodes/index/runs").json())
+        r_drop = client.post(
+            "/api/nodes/chunks/push",
+            params={"drop_partitions": json.dumps(["a"]), "note": "deleted a"},
+            content=b"",
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_drop.status_code == 200, r_drop.text
+        body = r_drop.json()
+        assert body["cascade"] == ["index"]
+        assert body["receipt"]["removed_partitions"] == ["a"]
+        assert body["receipt"]["changed"] is True
+        assert body["receipt"]["total_rows"] == 1
+        _wait_idle(client)
+        assert len(client.get("/api/nodes/index/runs").json()) == runs_before + 1
+        assert client.get("/api/nodes/index/data").json()["value"] == {"docs": ["b"], "count": 1}
+
+        # 3. Idempotent replay of already-absent partition -> no-op, no cascade
+        runs_after = len(client.get("/api/nodes/index/runs").json())
+        r_replay = client.post(
+            "/api/nodes/chunks/push",
+            params={"drop_partitions": json.dumps(["a"])},
+            content=b"",
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_replay.status_code == 200, r_replay.text
+        assert r_replay.json()["cascade"] == []
+        assert r_replay.json()["receipt"]["changed"] is False
+        assert r_replay.json()["receipt"]["removed_partitions"] == []
+        assert len(client.get("/api/nodes/index/runs").json()) == runs_after
+
+        # 4. Combined push data ("c") + drop_partitions (["b"]) in one push
+        raw_c, _ = encode(pd.DataFrame([{"doc": "c", "text": "c1"}]))
+        r_comb = client.post(
+            "/api/nodes/chunks/push",
+            params={"drop_partitions": json.dumps(["b"])},
+            content=raw_c,
+            headers={"Content-Type": "application/vnd.apache.parquet"},
+        )
+        assert r_comb.status_code == 200, r_comb.text
+        assert r_comb.json()["receipt"]["changed_partitions"] == ["c"]
+        assert r_comb.json()["receipt"]["removed_partitions"] == ["b"]
+        _wait_idle(client)
+        assert client.get("/api/nodes/index/data").json()["value"] == {"docs": ["c"], "count": 1}
+
+        # 5. Conflict: both pushing rows for "c" and dropping "c" -> 422, data untouched
+        r_conf = client.post(
+            "/api/nodes/chunks/push",
+            params={"drop_partitions": json.dumps(["c"])},
+            content=raw_c,
+            headers={"Content-Type": "application/vnd.apache.parquet"},
+        )
+        assert r_conf.status_code == 422, r_conf.text
+        assert client.get("/api/nodes/index/data").json()["value"] == {"docs": ["c"], "count": 1}
+
+        # 6. Reject drop_partitions on a non-partitioned push node (400)
+        r_nonpart = client.post(
+            "/api/nodes/plain_push/push",
+            params={"drop_partitions": json.dumps(["a"])},
+            content=b"",
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_nonpart.status_code == 400 and "not partitioned" in r_nonpart.text
+
+        # 7. Atomic push batch supports staging drop_partitions with empty body
+        b = client.post("/api/push-batches", json={"nodes": ["chunks"]}).json()
+        bid = b["batch_id"]
+        st = client.post(
+            f"/api/push-batches/{bid}/nodes/chunks",
+            params={"drop_partitions": json.dumps(["c"])},
+            content=b"",
+            headers={"Content-Type": "application/json"},
+        )
+        assert st.status_code == 200, st.text
+        cm = client.post(f"/api/push-batches/{bid}/commit", json={"cascade": True})
+        assert cm.status_code == 200, cm.text
+        assert cm.json()["receipts"]["chunks"]["removed_partitions"] == ["c"]
+        assert cm.json()["receipts"]["chunks"]["total_rows"] == 0
+        _wait_idle(client)
+        assert client.get("/api/nodes/index/data").json()["value"] == {"docs": [], "count": 0}
+
+    # 8. SDK exuvia.push(url, "chunks", drop_partitions=...) against a live local server
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    srv_app = create_app(tmp_path)
+    server = uvicorn.Server(uvicorn.Config(srv_app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        import httpx
+
+        url = f"http://127.0.0.1:{port}"
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            try:
+                if httpx.get(f"{url}/api/config", timeout=1.0).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.05)
+
+        res1 = exuvia.push(
+            url,
+            "chunks",
+            pd.DataFrame([{"doc": "x", "text": "x1"}, {"doc": "y", "text": "y1"}]),
+            allow_http=True,
+        )
+        assert res1["receipt"]["changed"] is True
+
+        res2 = exuvia.push(url, "chunks", drop_partitions=["x"], allow_http=True)
+        assert res2["receipt"]["removed_partitions"] == ["x"]
+        assert res2["receipt"]["total_rows"] == 1
+        assert res2["receipt"]["changed"] is True
+
+        parts = httpx.get(f"{url}/api/nodes/chunks/partitions", timeout=5.0).json()["partitions"]
+        assert [p["value"] for p in parts] == ["y"]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)
+

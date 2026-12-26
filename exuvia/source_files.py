@@ -21,7 +21,6 @@ Security & correctness invariants:
 
 from __future__ import annotations
 
-import base64
 import csv
 import email
 import email.policy
@@ -36,7 +35,6 @@ import struct
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-import zlib
 from pathlib import Path
 from typing import Any
 
@@ -606,292 +604,164 @@ def _preview_pptx(raw: bytes) -> dict[str, Any]:
         return {"kind": "presentation", "slide_count": len(slide_paths), "slides": slides}
 
 
-# -- Safe PDF text/page extractor (pure Python, zero JS execution) -----------
+# -- Safe PDF text/page extractor (pure Python via pypdf, zero JS execution) -
 
-def _unescape_pdf_literal(raw: bytes) -> str:
-    out = bytearray()
-    i = 0
-    n = len(raw)
-    while i < n:
-        b = raw[i]
-        if b == 92 and i + 1 < n:  # backslash
-            nxt = raw[i + 1]
-            esc = {ord("n"): 10, ord("r"): 13, ord("t"): 9, ord("b"): 8, ord("f"): 12, ord("("): 40, ord(")"): 41, ord("\\"): 92}
-            if nxt in esc:
-                out.append(esc[nxt])
-                i += 2
-            elif 48 <= nxt <= 55:  # octal
-                oct_digits = bytes([nxt])
-                j = i + 2
-                while j < n and len(oct_digits) < 3 and 48 <= raw[j] <= 55:
-                    oct_digits += bytes([raw[j]])
-                    j += 1
-                out.append(int(oct_digits, 8) & 0xFF)
-                i = j
-            elif nxt in (10, 13):
-                i += 2
-            else:
-                out.append(nxt)
-                i += 2
-        else:
-            out.append(b)
-            i += 1
-    if out.startswith(b"\xfe\xff"):
-        return out[2:].decode("utf-16-be", errors="replace")
-    return out.decode("latin-1", errors="replace")
+_PDF_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_PDF_PUA_RE = re.compile(r"[\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
+_PDF_WS_RE = re.compile(r"[ \t\n]+")
+_PDF_UNDECODABLE_PAGE_NOTE = "(Text on this page could not be decoded)"
 
 
-def _extract_pdf_stream_text(stream_bytes: bytes) -> str:
-    # Pull text tokens inside BT ... ET blocks (Tj, TJ, ', ")
-    chunks: list[str] = []
-    for bt in re.finditer(rb"\bBT\b(.*?)\bET\b", stream_bytes, flags=re.DOTALL):
-        block = bt.group(1)
-        pos = 0
-        blen = len(block)
-        block_parts: list[str] = []
-        while pos < blen:
-            ch = block[pos:pos + 1]
-            if ch == b"(":
-                # Balanced PDF literal string
-                depth = 1
-                j = pos + 1
-                while j < blen and depth > 0:
-                    if block[j] == 92:
-                        j += 2
-                        continue
-                    if block[j] == 40:
-                        depth += 1
-                    elif block[j] == 41:
-                        depth -= 1
-                    j += 1
-                block_parts.append(_unescape_pdf_literal(block[pos + 1:j - 1]))
-                pos = j
-            elif ch == b"<" and block[pos:pos + 2] != b"<<":
-                end = block.find(b">", pos + 1)
-                if end == -1:
-                    break
-                hex_str = re.sub(rb"\s+", b"", block[pos + 1:end])
-                if len(hex_str) % 2 == 1:
-                    hex_str += b"0"
-                try:
-                    decoded = bytes.fromhex(hex_str.decode("ascii"))
-                    if decoded.startswith(b"\xfe\xff"):
-                        block_parts.append(decoded[2:].decode("utf-16-be", errors="replace"))
-                    else:
-                        block_parts.append(decoded.decode("latin-1", errors="replace"))
-                except ValueError:
-                    pass
-                pos = end + 1
-            elif block[pos:pos + 2] in (b"T*", b"Td", b"TD"):
-                if block_parts and not block_parts[-1].endswith("\n"):
-                    block_parts.append("\n")
-                pos += 2
-            else:
-                pos += 1
-        joined = "".join(block_parts).strip()
-        if joined:
-            chunks.append(joined)
-    return "\n".join(chunks).strip()
+def _is_unmapped_identity_font(font: Any) -> bool:
+    """True when a Type0 Identity-H/V font has no ``/ToUnicode`` CMap and uses
+    the raw Identity CID ordering (so extracted codes are glyph IDs, not text)."""
+    try:
+        if font.get("/Subtype") != "/Type0":
+            return False
+        if "/ToUnicode" in font:
+            return False
+        encoding = str(font.get("/Encoding") or "")
+        if encoding not in ("/Identity-H", "/Identity-V"):
+            return False
+        descendants = font.get("/DescendantFonts")
+        if descendants:
+            desc_list = descendants.get_object()
+            if desc_list:
+                desc = desc_list[0].get_object()
+                csi = desc.get("/CIDSystemInfo")
+                if csi:
+                    csi_obj = csi.get_object()
+                    ordering = str(csi_obj.get("/Ordering") or "")
+                    if ordering and ordering != "Identity":
+                        return False
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
-def _pdf_filters(header: bytes) -> list[str]:
-    """Extract ordered PDF stream filter names from an object's dictionary."""
-    arr = re.search(rb"/Filter\s*\[(.*?)\]", header, flags=re.DOTALL)
-    if arr:
-        return [m.decode("ascii", errors="ignore") for m in re.findall(rb"/([A-Za-z0-9]+)", arr.group(1))]
-    one = re.search(rb"/Filter\s*/([A-Za-z0-9]+)", header)
-    if one:
-        return [one.group(1).decode("ascii", errors="ignore")]
-    return []
-
-
-def _decode_pdf_ascii85(data: bytes) -> bytes:
-    chunk = data.strip()
-    if chunk.startswith(b"<~"):
-        chunk = chunk[2:]
-    end = chunk.find(b"~>")
-    if end != -1:
-        chunk = chunk[:end]
-    cleaned = re.sub(rb"\s+", b"", chunk)
-    if not cleaned:
-        return b""
-    return base64.a85decode(cleaned, adobe=False)
-
-
-def _decode_pdf_asciihex(data: bytes) -> bytes:
-    end = data.find(b">")
-    if end != -1:
-        data = data[:end]
-    cleaned = re.sub(rb"\s+", b"", data)
-    if not cleaned:
-        return b""
-    if len(cleaned) % 2 == 1:
-        cleaned += b"0"
-    return bytes.fromhex(cleaned.decode("ascii"))
-
-
-def _decode_pdf_flate(data: bytes) -> bytes:
-    for candidate, wbits in (
-        (data, zlib.MAX_WBITS),
-        (data.rstrip(b"\r\n"), zlib.MAX_WBITS),
-        (data, -zlib.MAX_WBITS),
-        (data.rstrip(b"\r\n"), -zlib.MAX_WBITS),
-    ):
-        try:
-            return zlib.decompress(candidate, wbits)
-        except zlib.error:
-            continue
-    return b""
-
-
-def _decode_pdf_runlength(data: bytes) -> bytes:
-    out = bytearray()
-    i = 0
-    n = len(data)
-    while i < n:
-        length = data[i]
-        i += 1
-        if length == 128:
-            break
-        if length < 128:
-            count = length + 1
-            out.extend(data[i:i + count])
-            i += count
-        else:
-            count = 257 - length
-            if i >= n:
+def _page_has_only_unmapped_identity_fonts(page: Any) -> bool:
+    """True when every font resource declared on ``page`` (or inherited from
+    its ``/Parent``) is an unmapped Type0 Identity-H/V font lacking ``/ToUnicode``."""
+    try:
+        resources = None
+        cur = page
+        seen: set[int] = set()
+        while cur is not None and id(cur) not in seen:
+            seen.add(id(cur))
+            res = cur.get("/Resources")
+            if res is not None:
+                resources = res.get_object()
                 break
-            out.extend(bytes([data[i]]) * count)
-            i += 1
-    return bytes(out)
+            parent = cur.get("/Parent")
+            cur = parent.get_object() if parent is not None else None
+        if not resources or resources.get("/XObject"):
+            return False
+        fonts = resources.get("/Font")
+        if not fonts:
+            return False
+        font_dict = fonts.get_object()
+        if not font_dict:
+            return False
+        found = False
+        for ref in font_dict.values():
+            font = ref.get_object()
+            found = True
+            if not _is_unmapped_identity_font(font):
+                return False
+        return found
+    except Exception:  # noqa: BLE001
+        return False
 
 
-def _apply_pdf_filters(data: bytes, filters: list[str]) -> bytes:
-    """Apply PDF stream filters in exact declared order."""
-    cur = data
-    for name in filters:
-        if name in ("ASCII85Decode", "A85"):
-            try:
-                cur = _decode_pdf_ascii85(cur)
-            except ValueError:
-                return b""
-        elif name in ("ASCIIHexDecode", "AHx"):
-            try:
-                cur = _decode_pdf_asciihex(cur)
-            except ValueError:
-                return b""
-        elif name in ("FlateDecode", "Fl"):
-            cur = _decode_pdf_flate(cur)
-            if not cur:
-                return b""
-        elif name in ("RunLengthDecode", "RL"):
-            cur = _decode_pdf_runlength(cur)
-        else:
-            return b""
-    return cur
+def _clean_pdf_page_text(raw_text: str, page: Any) -> tuple[str, bool]:
+    """Sanitize extracted PDF page text and detect undecodable/garbled pages.
+
+    Returns ``(text, unreadable)``. Never returns C0/C1 control characters
+    (other than ``\\n`` and ``\\t``). Genuinely empty pages return ``("", False)``;
+    undecodable pages return ``("", True)``.
+    """
+    normalized = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    non_ws = _PDF_WS_RE.sub("", normalized)
+    if not non_ws:
+        return "", False
+
+    ctrl_count = len(_PDF_CTRL_RE.findall(non_ws))
+    repl_count = non_ws.count("\ufffd")
+    pua_count = len(_PDF_PUA_RE.findall(non_ws))
+    total = len(non_ws)
+
+    cleaned = _PDF_CTRL_RE.sub("", normalized).strip()
+    meaningful = _PDF_PUA_RE.sub("", cleaned).replace("\ufffd", "").strip()
+
+    if not meaningful:
+        return "", True
+    if (ctrl_count + repl_count) >= 3 and (ctrl_count + repl_count) / total >= 0.15:
+        return "", True
+    if pua_count >= 4 and pua_count / total >= 0.5:
+        return "", True
+    if _page_has_only_unmapped_identity_fonts(page):
+        return "", True
+
+    return cleaned, False
 
 
 def _preview_pdf(raw: bytes) -> dict[str, Any]:
-    if not raw.startswith(b"%PDF-"):
+    if b"%PDF-" not in raw[:1024]:
         raise ValueError("not a valid PDF file (missing %PDF- header)")
-    # Parse indirect objects: `<num> <gen> obj ... endobj`
-    objects: dict[int, bytes] = {}
-    for m in re.finditer(rb"(\d+)\s+\d+\s+obj\b(.*?)\bendobj\b", raw, flags=re.DOTALL):
-        objects[int(m.group(1))] = m.group(2)
 
-    def _resolve_length(header: bytes) -> int | None:
-        m_ref = re.search(rb"/Length\s+(\d+)\s+\d+\s+R\b", header)
-        if m_ref:
-            ref_body = objects.get(int(m_ref.group(1)), b"").strip()
-            if ref_body.isdigit():
-                return int(ref_body)
-            return None
-        m_int = re.search(rb"/Length\s+(\d+)\b", header)
-        return int(m_int.group(1)) if m_int else None
+    import pypdf
 
-    def _stream_of(obj_num: int) -> bytes:
-        body = objects.get(obj_num, b"")
-        sm = re.search(rb"\bstream(?:\r\n|\n)", body)
-        if not sm:
-            return b""
-        header = body[:sm.start()]
-        start = sm.end()
-        data: bytes | None = None
-        declared_len = _resolve_length(header)
-        if declared_len is not None and start + declared_len <= len(body):
-            tail = body[start + declared_len:]
-            if re.match(rb"(?:\r\n|\r|\n|\s)*endstream\b", tail):
-                data = body[start:start + declared_len]
-        if data is None:
-            end_pos = body.find(b"endstream", start)
-            if end_pos == -1:
-                return b""
-            data = body[start:end_pos]
-            if data.endswith(b"\r\n"):
-                data = data[:-2]
-            elif data.endswith((b"\n", b"\r")):
-                data = data[:-1]
-        filters = _pdf_filters(header)
-        return _apply_pdf_filters(data, filters) if filters else data
+    reader = pypdf.PdfReader(io.BytesIO(raw), strict=False)
+    if reader.is_encrypted:
+        try:
+            decrypted = reader.decrypt("")
+        except Exception:  # noqa: BLE001
+            return {"kind": "fallback", "reason": "PDF is encrypted and could not be decrypted"}
+        if not decrypted:
+            return {"kind": "fallback", "reason": "PDF is password-protected"}
 
-    # Find Page objects in document order (respecting /Pages /Kids when present).
-    page_nums: list[int] = []
-    pages_roots = [
-        num for num, body in objects.items()
-        if re.search(rb"/Type\s*/Pages\b", body) and b"/Parent" not in body
-    ]
-
-    def _walk_pages(obj_num: int, seen: set[int]) -> None:
-        if obj_num in seen or len(page_nums) >= MAX_PREVIEW_PAGES:
-            return
-        seen.add(obj_num)
-        body = objects.get(obj_num, b"")
-        if re.search(rb"/Type\s*/Page\b(?!s)", body):
-            page_nums.append(obj_num)
-            return
-        km = re.search(rb"/Kids\s*\[(.*?)\]", body, flags=re.DOTALL)
-        if km:
-            for ref in re.findall(rb"(\d+)\s+\d+\s+R", km.group(1)):
-                _walk_pages(int(ref), seen)
-
-    for root_num in pages_roots:
-        _walk_pages(root_num, set())
-    if not page_nums:
-        page_nums = [
-            num for num, body in sorted(objects.items())
-            if re.search(rb"/Type\s*/Page\b(?!s)", body)
-        ]
-
+    total_pages = len(reader.pages)
+    truncated = total_pages > MAX_PREVIEW_PAGES
     pages: list[dict[str, Any]] = []
-    for idx, pnum in enumerate(page_nums[:MAX_PREVIEW_PAGES], 1):
-        pbody = objects.get(pnum, b"")
-        content_refs: list[int] = []
-        cm_arr = re.search(rb"/Contents\s*\[(.*?)\]", pbody, flags=re.DOTALL)
-        if cm_arr:
-            content_refs = [int(r) for r in re.findall(rb"(\d+)\s+\d+\s+R", cm_arr.group(1))]
+    remaining_chars = MAX_PREVIEW_TEXT_CHARS
+
+    for idx, page in enumerate(reader.pages[:MAX_PREVIEW_PAGES], 1):
+        if remaining_chars <= 0:
+            truncated = True
+            break
+        try:
+            raw_text = page.extract_text() or ""
+        except Exception:  # noqa: BLE001
+            pages.append({
+                "page": idx,
+                "text": _PDF_UNDECODABLE_PAGE_NOTE,
+                "unreadable": True,
+            })
+            continue
+
+        page_text, unreadable = _clean_pdf_page_text(raw_text, page)
+        if unreadable:
+            pages.append({
+                "page": idx,
+                "text": _PDF_UNDECODABLE_PAGE_NOTE,
+                "unreadable": True,
+            })
+            continue
+
+        if len(page_text) > remaining_chars:
+            page_text = page_text[:remaining_chars].rstrip()
+            remaining_chars = 0
+            truncated = True
         else:
-            cm_one = re.search(rb"/Contents\s+(\d+)\s+\d+\s+R", pbody)
-            if cm_one:
-                content_refs = [int(cm_one.group(1))]
-        texts = [_extract_pdf_stream_text(_stream_of(ref)) for ref in content_refs]
-        page_text = "\n".join(t for t in texts if t).strip()
+            remaining_chars -= len(page_text)
         pages.append({"page": idx, "text": page_text})
 
-    if not pages:
-        # Fallback: scan all streams if PDF uses compressed object streams
-        all_texts = []
-        for num in sorted(objects):
-            st = _stream_of(num)
-            if st and b"BT" in st:
-                t = _extract_pdf_stream_text(st)
-                if t:
-                    all_texts.append(t)
-        if all_texts:
-            pages = [{"page": i, "text": t} for i, t in enumerate(all_texts[:MAX_PREVIEW_PAGES], 1)]
-        else:
-            pages = [{"page": 1, "text": ""}]
-
-    return {"kind": "pdf", "page_count": len(pages), "pages": pages}
+    return {
+        "kind": "pdf",
+        "page_count": len(pages),
+        "pages": pages,
+        "truncated": truncated,
+    }
 
 
 # -- Email (.eml and Outlook .msg) extractors with nested attachments --------

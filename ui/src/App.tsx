@@ -20,7 +20,7 @@ import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, type HubProject, set
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
-import { AdminBanner, useAccess, ViewOnlyBanner } from "./Access";
+import { AdminBanner, agentAccess, sideTabFor, useAccess, ViewOnlyBanner } from "./Access";
 import { Canvas } from "./Canvas";
 import { Overview } from "./Overview";
 import { StartPanel } from "./StartPanel";
@@ -317,8 +317,8 @@ export function Workbench() {
   // Counts tags made or deleted (here or by anyone else): the Tags list is read again.
   const [tagTick, setTagTick] = useState(0);
   const [sideTabKept, setSideTab] = usePersisted<SideTab>("exuvia-side", "agent", sideTabs);
-  // A viewer has no agent (it changes the project): the panel opens on Files.
-  const sideTab: SideTab = !canEdit && sideTabKept === "agent" ? "files" : sideTabKept;
+  // A viewer has no agent: the panel opens on Files. An editor on a locked project still gets its read and run tools.
+  const sideTab: SideTab = sideTabFor(sideTabKept, canRun);
   const [dark, toggleTheme] = useColorMode();
   const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
   const promptSeq = useRef(0);
@@ -381,8 +381,8 @@ export function Workbench() {
   const [backfill, setBackfill] = useState<Backfill | null>(null);
   // Scripts the server asked this page to replay in a view, oldest first.
   const [viewTasks, setViewTasks] = useState<ViewTask[]>([]);
-  const mayEdit = useRef(canEdit);
-  mayEdit.current = canEdit;
+  const mayRun = useRef(canRun);
+  mayRun.current = canRun;
   const pending = useRef<number | null>(null);
   const refreshSoon = useCallback(() => {
     if (pending.current) return;
@@ -419,7 +419,7 @@ export function Workbench() {
       if (e.type === "tags") setTagTick((n) => n + 1);
       if (e.type === "backfill") setBackfill(e.backfill ?? null);
       // A script to replay in a view (the agent's interact_view): the first page to take it runs it (ViewTask.tsx).
-      if (e.type === "view_task" && mayEdit.current) {
+      if (e.type === "view_task" && mayRun.current) {
         api.claimViewTask(e.view, e.id).then(
           (task) => setViewTasks((q) => [...q, task]),
           () => {}, // another page took it, or it is no longer wanted
@@ -642,6 +642,7 @@ export function Workbench() {
   }, []);
 
   const aiOn = !!cfg?.ai_enabled;
+  const agent = agentAccess({ canEdit, canRun }, aiOn);
   // The bars give up their words before their controls.
   const compact = useMediaQuery("(max-width: 900px)");
   // A phone: the bar keeps its tabs' words before anything that can be told another way.
@@ -871,7 +872,7 @@ export function Workbench() {
     add(mode !== "settings" && { id: "go:settings", label: "Settings", group: "Go to", icon: <IconGear />, keywords: ["packages", "environment", "preferences"], run: () => openPage("settings") });
     add(mode !== "schedule" && { id: "go:schedule", label: "Schedule", group: "Go to", icon: <IconClock />, keywords: ["cron"], run: () => openPage("schedule") });
     add(mode !== "storage" && { id: "go:storage", label: "Storage", group: "Go to", icon: <IconDisk />, keywords: ["disk", "outputs"], run: () => openPage("storage") });
-    add(canEdit && aiOn && !sideIs("agent") && { id: "side:agent", label: "Agent", group: "Go to", icon: <IconSpark />, keywords: ["chat", "ai", "side panel"], run: () => openSide("agent") });
+    add(agent.ask && !sideIs("agent") && { id: "side:agent", label: "Agent", group: "Go to", icon: <IconSpark />, keywords: ["chat", "ai", "side panel"], run: () => openSide("agent") });
     add(!sideIs("files") && { id: "side:files", label: "Files", group: "Go to", icon: <IconFolder />, keywords: ["side panel"], run: () => openSide("files") });
     add(!sideIs("history") && { id: "side:history", label: "History and tags", group: "Go to", icon: <IconTag />, keywords: ["side panel"], run: () => openSide("history") });
     for (const n of nodes) {
@@ -1058,7 +1059,7 @@ export function Workbench() {
                     envRefreshKey={env}
                     canEdit={canEdit}
                     canConnect={canRun}
-                    canPrompt={aiOn}
+                    canPrompt={agent.ask}
                     onTable={(t) => setMode("data", t)}
                     onSource={openSource}
                     onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
@@ -1247,7 +1248,7 @@ export function Workbench() {
               <SidePanel
                 sheet={sheet}
                 enabled={aiOn}
-                agent={canEdit}
+                agent={agent.tab}
                 model={cfg?.model ?? ""}
                 selected={sel}
                 view={onScreen.view}
@@ -1277,7 +1278,7 @@ export function Workbench() {
               />
               </div>
             ) : (
-              <SideRail agent={canEdit} bar={sheet} onOpen={railTo} takeFocus={sideFocus.current ? sideTab : null} />
+              <SideRail agent={agent.tab} bar={sheet} onOpen={railTo} takeFocus={sideFocus.current ? sideTab : null} />
             )}
           </div>
         </div>
@@ -1331,13 +1332,13 @@ export function Workbench() {
             onClose={() => setEnvOpen(null)}
           />
         )}
-        {canEdit && project && viewTasks.length > 0 && (
+        {agent.tab && project && viewTasks.length > 0 && (
           <Suspense fallback={null}>
             <ViewTasks project={project} dark={dark} tasks={viewTasks} onDone={(id) => setViewTasks((q) => q.filter((t) => t.id !== id))} />
           </Suspense>
         )}
         {/* Each new version of a view is rendered out of sight once, so its errors reach the agent (ViewCheck.tsx): not in a published workbench, which has none. */}
-        {canEdit && !SNAPSHOT && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (
+        {agent.tab && !SNAPSHOT && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (
           <Suspense fallback={null}>
             <ViewCheck project={project} dark={dark} />
           </Suspense>
@@ -1364,7 +1365,7 @@ export function Workbench() {
             isOpen
             onOpenChange={setMenuOpen}
             commands={commands}
-            onAsk={canEdit && aiOn ? askAI : undefined}
+            onAsk={agent.ask ? askAI : undefined}
             placeholder={HUB_PROJECT ? "Go to a node, view, doc or project, or run a command" : undefined}
           />
         </Suspense>

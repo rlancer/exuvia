@@ -56,7 +56,7 @@ const titleOf = (a: AskedRequest): ReactNode =>
  * made: the same one the Settings page lists, so an answer in either place
  * is seen in both (`state`, from asked.ts).
  */
-export function RequestCard({ asked, state, error, onAnswer }: {
+export function RequestCard({ asked, state, error, onAnswer, canEdit = true, locked = false }: {
   asked: AskedRequest;
   /** Undefined until it is known. */
   state?: AskedState;
@@ -64,6 +64,9 @@ export function RequestCard({ asked, state, error, onAnswer }: {
   error: string | null;
   /** The person has answered here, with a yes or a no. */
   onAnswer: (approves: boolean) => Promise<void>;
+  /** Whether packages and environment variables may be changed here (false on a locked project). */
+  canEdit?: boolean;
+  locked?: boolean;
 }) {
   const [busy, setBusy] = useState<"yes" | "no" | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -112,6 +115,12 @@ export function RequestCard({ asked, state, error, onAnswer }: {
               {state ? answeredText(asked, state, ago) : `Couldn't read whether this still waits: ${error}`}
             </Text>
           )
+        ) : !canEdit ? (
+          <Text type="supporting" color="secondary" role="status">
+            {locked
+              ? "This project's code is managed elsewhere, so packages and environment variables can't be changed here."
+              : "You can't change this project's packages or environment variables."}
+          </Text>
         ) : asked.kind === "secret" ? (
           <SecretForm asked={asked} busy={busy} onSave={(value) => void answer(true, () => api.setEnv(asked.name, { value, secret: true }))} decline={decline} />
         ) : (

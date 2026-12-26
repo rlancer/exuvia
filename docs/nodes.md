@@ -290,10 +290,31 @@ could not build.
 type (PDF, Word, Excel, CSV, PowerPoint, EML, Outlook `.msg`, images, or
 arbitrary binaries) with `exuvia.attach_file(data_or_path, filename=..., media_type=...)`
 (alias `exuvia.file(...)`). The returned `SourceFile` carries an opaque
-`exf_...` id (use `sf.id` in table columns or return `sf.to_dict()` in JSON
-outputs). Files are stored byte-for-byte on run success, versioned with the
-run, and rendered safely in views with `<DocumentViewer />` (see
+`exf_...` id (use `sf.id` in table columns or return `sf` in JSON outputs).
+Files are stored byte-for-byte on run success, versioned with the run, and
+rendered safely in views with `<DocumentViewer />` (see
 [Views](views.md#versioned-source-files)).
+
+A downstream Python node can read files attached to its declared upstream
+inputs (including files uploaded to a push node) with `exuvia.open_file(ref)`
+(returns a seekable binary file object usable as a context manager) or
+`exuvia.read_file(ref)` (returns `bytes`). Both accept either an `exf_...` id
+string or a `SourceFile` / dict containing `"id"` or `"$exuvia_file"`, and
+refuse files from nodes that are not declared inputs or that have been
+superseded or expired:
+
+```python
+@exuvia.node()
+def extracted_text(documents):
+    from pypdf import PdfReader
+
+    rows = []
+    for row in documents.itertuples():
+        with exuvia.open_file(row.file_id) as f:
+            text = "\n".join(page.extract_text() or "" for page in PdfReader(f).pages)
+        rows.append({"file_id": row.file_id, "text": text})
+    return pd.DataFrame(rows)
+```
 
 **Shared helpers** — code several nodes need lives in Python modules under
 `lib/` (`lib/stats.py`, `lib/vol/surface.py`; no `__init__.py` needed), and

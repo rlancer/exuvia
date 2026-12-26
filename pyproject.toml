@@ -33,6 +33,7 @@ dependencies = [
     "tzdata>=2024.1",
     "websockets>=13",  # drives a headless Chrome over CDP for pictures in emails (exuvia/render.py); uvicorn[standard] has it too
     "exuvia-rolldown>=0.1.0",  # in-process Rolldown bundler for views (exuvia/view_bundle.py)
+    "pypdf>=5.0",  # pure-Python PDF text preview extraction with font/ToUnicode and TJ spacing (exuvia/source_files.py)
 ]
 
 [project.optional-dependencies]

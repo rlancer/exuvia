@@ -227,19 +227,17 @@ the file you are editing) lists every saved version of the view's files,
 deleted files included, and restores one (see "Browsing and restoring code"
 under "Execution model").
 
-A view runs in an `<iframe sandbox="allow-scripts">` built from a `srcdoc`:
-an opaque origin, so no cookies, no API token and no access to the page. The
-frame fetches nothing at all: its Content-Security-Policy names no address
-(`default-src 'none'`; images, fonts, media and `fetch` only from
-`data:`/`blob:`, bytes the frame already holds) and lets only its own bootstrap script run (by nonce), plus
-code that script evaluates. Nor can its code send the frame to another
-address (`location.href = "https://…"`, which would carry data out in the
-URL): the workbench's own policy (`frame-src 'none'`) lets the frame hold
-only its `srcdoc`. The page fetches the runtime once and posts its
-source to the bootstrap. (Chromium does not let an opaque-origin frame load
-scripts from a local server anyway, so `<script src>` from the frame would
-fail for `exuvia serve` on localhost.) The view's only way to data is asking
-the page, and the page answers only for the nodes in `reads`.
+A view runs in an `<iframe sandbox="allow-scripts allow-forms">` built from a
+`srcdoc`: an opaque origin, so no cookies, API token or page access.
+`allow-forms` lets React `<form onSubmit={(e) => { e.preventDefault(); … }}>`
+and Enter-to-submit work, while the frame's CSP (`form-action 'none'`) still
+blocks form navigation or network submission if `preventDefault()` is omitted.
+The CSP names no address (`default-src 'none'`; images, fonts, media and
+`fetch` only from `data:`/`blob:`) and runs only its nonced bootstrap and code
+it evaluates; the workbench's `frame-src 'none'` stops `location.href` from
+leaving `srcdoc`. The page fetches the runtime once and posts its source to the
+bootstrap (opaque-origin frames cannot load localhost scripts anyway). The view
+gets data only by asking the page, which answers only for `reads`.
 
 The runtime (`ui/src/views/runtime.tsx`, built to
 `exuvia/static/view-runtime/runtime.js` and served at

@@ -13,7 +13,7 @@ import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { api, type GraphNode, type Preview, type Project, type ProjectDoc, type ProjectView } from "./api";
-import { useAccess } from "./Access";
+import { agentAccess, useAccess } from "./Access";
 import { chartedPart, NodeChart, OutputPicker, useNodePreview, useOutputPart, useTableStats } from "./NodeOutput";
 import { OutputChartPick, OutputRows, useOutputTable } from "./OutputTable";
 import { PAGE_ROWS } from "./rowWindow";
@@ -768,8 +768,8 @@ function Source({ node, onOpen }: { node: GraphNode; onOpen: () => void }) {
  */
 function Output({ node, dark }: { node: GraphNode; dark: boolean }) {
   const { parts, shown, pick } = useOutputPart(node);
-  const { canEdit } = useAccess();
-  const canPrompt = useContext(CanPrompt) && canEdit;
+  const { canEdit, canRun } = useAccess();
+  const canPrompt = agentAccess({ canEdit, canRun }, useContext(CanPrompt)).ask;
   // A node with several outputs charts its first table: the chart shows over that one.
   const chart = !!node.chart && !!node.artifact_id && shown === chartedPart(node);
   const { preview, failed } = useNodePreview(node, PAGE_ROWS, shown);

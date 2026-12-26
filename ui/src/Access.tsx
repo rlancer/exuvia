@@ -29,7 +29,7 @@ export interface AccessState {
   isAppReader: boolean;
   /** Change the project's code and settings: an editor, unless its code is managed elsewhere (`locked`). */
   canEdit: boolean;
-  /** Run its nodes (and stop and backfill them): an editor, locked project or not. */
+  /** Run its nodes (and stop and backfill them) and talk to the agent: an editor, locked project or not. */
   canRun: boolean;
   canManage: boolean;
   /** Its code is managed outside the hub (exuvia/locks.py), or null. */
@@ -58,6 +58,29 @@ export function accessState(a: Access | null): AccessState {
   const locked = a?.locked ?? null;
   const canRun = !isAppReader && role !== "viewer";
   return { role, isAppReader, canEdit: canRun && !locked, canRun, canManage: !isAppReader && role === "owner", locked, access: a };
+}
+
+/**
+ * What the agent UI offers for this access state (exuvia/locks.py).
+ * Viewers get none of it; an editor on a locked project gets the tab, the
+ * command menu, natural-language table filters and view tasks, while
+ * code-editing affordances ("Fix with AI", approving package/env requests)
+ * stay gated on `canEdit`.
+ */
+export function agentAccess(a: Pick<AccessState, "canEdit" | "canRun">, aiOn: boolean) {
+  return {
+    /** Side panel Agent tab, SideRail button, AppView Ask button, and view tasks/checks. */
+    tab: a.canRun,
+    /** Command menu Agent / Ask the agent, and natural-language table filters (`POST /nodes/{n}/filter`). */
+    ask: a.canRun && aiOn,
+    /** Code-changing AI actions such as Inspector's "Fix with AI". */
+    edit: a.canEdit && aiOn,
+  };
+}
+
+/** Side panel tab to display: falls back from "agent" to "files" when this user has no Agent tab. */
+export function sideTabFor<T extends string>(kept: T, hasAgent: boolean): T | "files" {
+  return !hasAgent && kept === "agent" ? "files" : kept;
 }
 
 /**

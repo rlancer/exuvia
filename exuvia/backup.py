@@ -75,7 +75,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .db import HubRecordStore
-from .mirror import BRANCH, Git, MirrorError, check_prefix, find, mirror
+from .mirror import BRANCH, Git, MirrorError, MirrorSession, check_prefix, find, mirror, open_repo
 
 DELAY_ENV = "EXUVIA_BACKUP_DELAY"
 REMOTE_ENV = "EXUVIA_BACKUP_REMOTE"
@@ -651,18 +651,60 @@ class GitTarget:
             error: str | None = None
             if todo:
                 try:
-                    repo = self._repo(remote, branch)
+                    repo, fresh = self._open_cache(remote, branch)
                 except (MirrorError, OSError) as e:
-                    repo, error = None, str(e)
+                    repo, fresh, error = None, False, str(e)
                 if repo is not None:
                     env = self.git_env(settings)
+                    session: MirrorSession | None = (
+                        MirrorSession(
+                            Git(find("git") or "git", repo, env=env, bare=True, shallow=False, empty=True),
+                            branch,
+                            remote,
+                        )
+                        if fresh
+                        else None
+                    )
+
+                    def get_session() -> MirrorSession:
+                        nonlocal session
+                        if session is None:
+                            git = open_repo(repo, branch)
+                            git.env = env
+                            session = MirrorSession(git, branch, remote)
+                        return session
+
+                    staged: list[tuple[dict[str, Any], str]] = []
                     for pid, row in todo:
                         # Checked as each one is pushed: access can change while a run goes.
                         if not self.allowed(pid):
                             continue
-                        result = self._one(pid, row, repo, remote, branch, env, force, now)
+                        result = self._one(
+                            pid, row, repo, remote, branch, env, force, now,
+                            get_session=get_session, staged=staged,
+                        )
                         if result is not None:
                             results.append(result)
+                    if staged:
+                        assert session is not None
+                        try:
+                            session.flush()
+                        except MirrorError as e:
+                            err = str(e)
+                            for res, head in staged:
+                                res["ok"] = False
+                                res["revision"] = None
+                                res["commit"] = None
+                                res["error"] = err
+                                self.store.record(
+                                    res["id"], ok=False, head=head, revision=None, commit=None, error=err, now=now
+                                )
+                        else:
+                            for res, head in staged:
+                                self.store.record(
+                                    res["id"], ok=True, head=head, revision=res["revision"], commit=res["commit"],
+                                    error=None, now=now,
+                                )
             ok = error is None and all(r["ok"] for r in results)
             message = error or "; ".join(f"{r['folder']}: {r['error']}" for r in results if not r["ok"])
             if only is not None:
@@ -694,8 +736,20 @@ class GitTarget:
                 )
             return Outcome(ok, None if ok else message[:ERROR_CHARS], results)
 
-    def _one(self, pid: str, row: dict[str, Any], repo: Path, remote: str, branch: str, env: dict[str, str],
-             force: bool, now: float) -> dict[str, Any] | None:
+    def _one(
+        self,
+        pid: str,
+        row: dict[str, Any],
+        repo: Path,
+        remote: str,
+        branch: str,
+        env: dict[str, str],
+        force: bool,
+        now: float,
+        *,
+        get_session: Callable[[], MirrorSession] | None = None,
+        staged: list[tuple[dict[str, Any], str]] | None = None,
+    ) -> dict[str, Any] | None:
         """Push one project; None when it had nothing new."""
         with project_store(self.hub, pid) as store:
             try:
@@ -709,17 +763,27 @@ class GitTarget:
             revision = commit = None
             if head is not None:
                 try:
-                    out = mirror(StoreSource(store, pid), repo, branch=branch, remote=remote, prefix=row["folder"], env=env)
+                    session = get_session() if get_session is not None else None
+                    out = mirror(
+                        StoreSource(store, pid), repo, branch=branch, remote=remote, prefix=row["folder"], env=env,
+                        session=session,
+                    )
                     revision = store.code_head()["revision"]
                     commit = out["tip"] if out["commits"] else row["commit_sha"]
                 except MirrorError as e:
                     error = str(e)
         ok = error is None
-        self.store.record(pid, ok=ok, head=head, revision=revision, commit=commit, error=error, now=now)
-        return {"id": pid, "folder": row["folder"], "ok": ok, "revision": revision, "commit": commit, "error": error}
+        res = {"id": pid, "folder": row["folder"], "ok": ok, "revision": revision, "commit": commit, "error": error}
+        if ok and staged is not None and head is not None:
+            # Recorded once the shared session's push succeeds (or fails) in _run_sync.
+            staged.append((res, head))
+        else:
+            self.store.record(pid, ok=ok, head=head, revision=revision, commit=commit, error=error, now=now)
+        return res
 
-    def _repo(self, remote: str, branch: str) -> Path:
-        """The local bare repository for this target's remote and branch (a cache)."""
+    def _open_cache(self, remote: str, branch: str) -> tuple[Path, bool]:
+        """The local bare repository for this target's remote and branch, and
+        whether it was freshly initialized."""
         if find("git") is None:
             raise MirrorError("the hub's machine has no git: install it to push code")
         key = hashlib.sha256("\n".join((*map(str, self.store.key[1:]), remote, branch)).encode()).hexdigest()[:16]
@@ -728,7 +792,12 @@ class GitTarget:
             shutil.rmtree(repo, ignore_errors=True)
             repo.mkdir(parents=True)
             init_bare(repo, branch)
-        return repo
+            return repo, True
+        return repo, False
+
+    def _repo(self, remote: str, branch: str) -> Path:
+        """The local bare repository for this target's remote and branch (a cache)."""
+        return self._open_cache(remote, branch)[0]
 
     # -- the download --------------------------------------------------------------------------
     def bundle(self, log: Callable[[str], None] = lambda _: None) -> tuple[Path, list[str]]:
@@ -736,7 +805,8 @@ class GitTarget:
         or left out), its history in its folder on one branch, as a ``git
         bundle`` file (the caller deletes it), and the projects that could
         not be added. MirrorError when there is nothing to bundle."""
-        if find("git") is None:
+        exe = find("git")
+        if exe is None:
             raise MirrorError("the hub's machine has no git")
         settings = self.store.settings()
         branch = self.branch(settings)
@@ -746,11 +816,12 @@ class GitTarget:
             repo = work / "repo.git"
             repo.mkdir()
             init_bare(repo, branch)
+            session = MirrorSession(Git(exe, repo, bare=True, shallow=False, empty=True), branch)
             failed = []
             for pid, row in rows.items():
                 with project_store(self.hub, pid) as store:
                     try:
-                        mirror(StoreSource(store, pid), repo, branch=branch, prefix=row["folder"], log=log)
+                        mirror(StoreSource(store, pid), repo, branch=branch, prefix=row["folder"], log=log, session=session)
                     except MirrorError as e:
                         log(f"{pid}: {e}")
                         failed.append(pid)
@@ -758,10 +829,9 @@ class GitTarget:
             os.close(fd)
             out = Path(name)
             try:
-                git = Git(find("git") or "git", repo)
-                if git.sha(f"refs/heads/{branch}") is None:
+                if session.local is None:
                     raise MirrorError("there is no saved code to put in a bundle yet")
-                git.run("bundle", "create", "-q", str(out), "--all")
+                session.git.run("bundle", "create", "-q", str(out), "--all")
             except BaseException:
                 out.unlink(missing_ok=True)
                 raise

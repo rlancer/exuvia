@@ -54,7 +54,7 @@ const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m
  * navigation stay around the view so pinned apps live seamlessly inside the hub.
  */
 export default function AppView(props: { view: string; frame?: AppFrame }) {
-  const { canRun, canEdit, isAppReader, access: acc } = useAccess();
+  const { canRun, isAppReader, access: acc } = useAccess();
   const framed = props.frame === "hub" && !isAppReader && Boolean(HUB_PROJECT) && !APP_HOST;
   const who = useMe();
   const [hubListing, setHubListing] = useState<HubListing | null>(null);
@@ -89,7 +89,7 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
   const [errors, setErrors] = useState<FrameError[]>([]);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
-  // The agent, for those it answers (an editor, where a model is set up): its chat opens beside the view.
+  // The agent, for those it answers (an editor, locked project or not, where a model is set up): its chat opens beside the view.
   const [model, setModel] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const asked = useRef(false);
@@ -97,13 +97,16 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
   const sheet = useMediaQuery("(max-width: 1100px)");
   const onScreen = useScreen();
   useEffect(() => {
-    if (!canEdit) return;
+    if (!canRun) {
+      setModel(null);
+      return;
+    }
     let live = true;
     api.config().then((c) => live && setModel(c.ai_enabled ? c.model : null), () => {});
     return () => {
       live = false;
     };
-  }, [canEdit]);
+  }, [canRun]);
   const [copied, copy] = useCopy();
   const firstLoad = useRef(true);
   const etagRef = useRef<{ paramsKey: string; tag: string | null }>({ paramsKey: "", tag: null });

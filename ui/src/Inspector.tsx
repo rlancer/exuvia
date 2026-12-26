@@ -28,7 +28,7 @@ import { formatRunProgress, resolveRunProgress } from "./runProgress";
 import { IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
 import { failed } from "./toast";
 import { HistoryBrowser } from "./History";
-import { useAccess } from "./Access";
+import { agentAccess, useAccess } from "./Access";
 import { declined } from "./runGate";
 import { codeGroup, DownloadMenu, outputGroups } from "./Export";
 import { nodeExportUrl, saveUrl } from "./download";
@@ -81,7 +81,8 @@ export function Inspector(props: {
   const runProgress = props.runProgress ?? {};
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
   const { canEdit, canRun } = useAccess();
-  const aiEnabled = props.aiEnabled && canEdit;
+  const agent = agentAccess({ canEdit, canRun }, props.aiEnabled);
+  const aiEnabled = agent.edit;
   const [tab, setTab] = useState<Tab>("code");
   // Edits left unsaved when this node's editor was last closed (nodeDrafts.ts). It is mounted anew for each node.
   const [kept] = useState(() => nodeDraft(node.name));
@@ -520,7 +521,7 @@ export function Inspector(props: {
             </div>
           </div>
         )}
-        {tab === "data" && <DataTab node={node} dark={dark} canPrompt={aiEnabled} />}
+        {tab === "data" && <DataTab node={node} dark={dark} canPrompt={agent.ask} />}
         {tab === "runs" && <RunsTab node={node} logs={logs} runProgress={runProgress} posted={posted} />}
         {tab === "history" && (
           <HistoryBrowser

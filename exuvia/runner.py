@@ -1270,55 +1270,58 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
     # module is imported, so module-level code reads them too.
     os.environ.update(spec.get("env") or {})
     params = spec.get("params") or {}
-    exuvia._runtime = {
+    prev_runtime = exuvia._runtime
+    rt: dict[str, Any] = {
         "node": spec["node"],
         "params": params,
         "run_identity": spec.get("run_identity"),
         "out_dir": spec.get("out_dir"),
-    }  # what exuvia.param(), exuvia.identity_token(), and exuvia.attach_file() read
+        "input_files": dict(spec.get("input_files") or {}),
+    }  # what exuvia.param(), exuvia.identity_token(), exuvia.attach_file(), and exuvia.open_file() read
     # What the node kept from its last runs (exuvia.state()); saved by the
     # control plane only if this run succeeds.
-    exuvia._runtime["state"] = exuvia.State(spec.get("state") if isinstance(spec.get("state"), dict) else None)
+    rt["state"] = exuvia.State(spec.get("state") if isinstance(spec.get("state"), dict) else None)
+    exuvia._runtime = rt
     progress_writer = None
-    if spec.get("progress_path"):
-        from exuvia.run_progress import ProgressWriter
-
-        progress_writer = ProgressWriter(Path(spec["progress_path"]))
-        exuvia._runtime["progress"] = progress_writer
-    partition_by = spec.get("partition_by")
-    have: list[str] = list(spec.get("partitions") or [])
-    if partition_by:
-        exuvia._runtime["partitions"] = have  # what exuvia.partitions() reads
-    memory_limit = spec.get("duckdb_memory_limit") or None
-    if spec["kind"] != "python":
-        # A SQL node runs entirely in DuckDB: it always returns one table,
-        # which is what a partitioned node must return too.
-        sql = (root / spec["path"]).read_text(encoding="utf-8")
-        # Declared parameters are bound as DuckDB named parameters: `$as_of`.
-        # DuckDB rejects values the statement does not use, so bind only those.
-        bound = dict(params)
-        if partition_by:  # the newest partition already stored (null when there is none)
-            bound["last_partition"] = have[-1] if have else None
-        used = {name: bound[name] for name in bound if re.search(rf"\${name}\b", sql)}
-        from exuvia.project import sql_header
-
-        header = sql_header(sql)
-        if header.connection:
-            raise ValueError("Run this SQL source on a hub with access to its connection.")
-        has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
-        if header.attach or has_view_inputs:
-            _project_on_path(root)  # a connector under lib/
-        return _run_sql(
-            sql,
-            used,
-            spec["inputs"],
-            Path(spec["out_dir"]),
-            header.attach,
-            memory_limit=memory_limit,
-            project_root=root,
-            store_mode=header.store,
-        )
     try:
+        if spec.get("progress_path"):
+            from exuvia.run_progress import ProgressWriter
+
+            progress_writer = ProgressWriter(Path(spec["progress_path"]))
+            rt["progress"] = progress_writer
+        partition_by = spec.get("partition_by")
+        have: list[str] = list(spec.get("partitions") or [])
+        if partition_by:
+            rt["partitions"] = have  # what exuvia.partitions() reads
+        memory_limit = spec.get("duckdb_memory_limit") or None
+        if spec["kind"] != "python":
+            # A SQL node runs entirely in DuckDB: it always returns one table,
+            # which is what a partitioned node must return too.
+            sql = (root / spec["path"]).read_text(encoding="utf-8")
+            # Declared parameters are bound as DuckDB named parameters: `$as_of`.
+            # DuckDB rejects values the statement does not use, so bind only those.
+            bound = dict(params)
+            if partition_by:  # the newest partition already stored (null when there is none)
+                bound["last_partition"] = have[-1] if have else None
+            used = {name: bound[name] for name in bound if re.search(rf"\${name}\b", sql)}
+            from exuvia.project import sql_header
+
+            header = sql_header(sql)
+            if header.connection:
+                raise ValueError("Run this SQL source on a hub with access to its connection.")
+            has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
+            if header.attach or has_view_inputs:
+                _project_on_path(root)  # a connector under lib/
+            return _run_sql(
+                sql,
+                used,
+                spec["inputs"],
+                Path(spec["out_dir"]),
+                header.attach,
+                memory_limit=memory_limit,
+                project_root=root,
+                store_mode=header.store,
+            )
         with tempfile.TemporaryDirectory(prefix="exuvia-py-", ignore_cleanup_errors=True) as scratch:
             scratch_dir = Path(scratch)
             has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
@@ -1401,16 +1404,21 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
                             except Exception:  # noqa: BLE001 - best-effort cleanup
                                 pass
                     _reset_duckdb(con, memory_limit=bool(memory_limit))
+        # What the node published with exuvia.post and exuvia.email: kept with
+        # the run, only if it succeeds.
+        extra = {
+            k: rt[k]
+            for k in ("posts", "emails", "source_files", "drop_partitions")
+            if rt.get(k)
+        }
+        changed = rt["state"]._changed()  # ValueError when too big: the run fails, the state stays
+        if changed is not None:
+            extra["state"] = changed
+        return {**saved, **extra}
     finally:
         if progress_writer is not None:
             progress_writer.close()
-    # What the node published with exuvia.post and exuvia.email: kept with
-    # the run, only if it succeeds.
-    extra = {k: exuvia._runtime[k] for k in ("posts", "emails", "source_files") if exuvia._runtime.get(k)}
-    changed = exuvia._runtime["state"]._changed()  # ValueError when too big: the run fails, the state stays
-    if changed is not None:
-        extra["state"] = changed
-    return {**saved, **extra}
+        exuvia._runtime = prev_runtime
 
 
 def _check_partitioned(value: Any, column: str) -> None:

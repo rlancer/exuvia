@@ -257,6 +257,51 @@ export const STARTERS = [
   "Compare the weather in three cities",
 ];
 
+/** Suggestions in a new chat: read and run prompts when the project's code is locked (`!canEdit`). */
+export function agentSuggestions(opts: { hasNodes: boolean; canEdit: boolean; view: string | null; node: string | null }): string[] {
+  const { hasNodes, canEdit, view, node } = opts;
+  if (!hasNodes) return canEdit ? STARTERS : ["What's in this project?"];
+  if (view) {
+    return [
+      `What stands out in ${view}?`,
+      `Explain how the figures in ${view} are made`,
+      "What changed since the runs before?",
+    ];
+  }
+  if (node) {
+    return canEdit
+      ? [
+          `Explain what ${node} does and what its output looks like`,
+          `Add a chart to ${node}`,
+          `Build a node downstream of ${node} that flags outliers`,
+        ]
+      : [
+          `Explain what ${node} does and what its output looks like`,
+          `Run ${node} and summarize what it produced`,
+          `What changed in ${node}'s latest runs?`,
+        ];
+  }
+  // Any project's, not one example's: nothing here assumes what the data is.
+  return canEdit
+    ? [
+        "Summarize this pipeline and what the latest data shows",
+        "Add a check that the latest data is complete and flag what's missing",
+        "Schedule the source nodes to refresh every weekday morning",
+      ]
+    : [
+        "Summarize this pipeline and what the latest data shows",
+        "Which nodes are stale or failing, and why?",
+        "Run the stale nodes and report what changed",
+      ];
+}
+
+/** Composer placeholder for the agent chat, matching whether code edits are allowed. */
+export function agentPlaceholder(opts: { hasNodes: boolean; canEdit: boolean; view: boolean }): string {
+  if (opts.view) return "Ask about this view…";
+  if (!opts.canEdit) return "Ask about the data, the code, or to run a node…";
+  return opts.hasNodes ? "Ask for a node, a fix, a chart, an analysis…" : "Describe what you want to build…";
+}
+
 /** The project's chat this browser had open last, kept per project. */
 export function chatKey(apiBase: string): string {
   return `exuvia-chat:${apiBase}`;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answeredText, approvedText, blocks, chatKey, itemsOf, requestsOf, usageOf, usageText, type Asked, type AskedEnv, type SavedEvent } from "./chat";
+import { agentPlaceholder, agentSuggestions, answeredText, approvedText, blocks, chatKey, itemsOf, requestsOf, usageOf, usageText, type Asked, type AskedEnv, type SavedEvent } from "./chat";
 
 describe("itemsOf", () => {
   it("redraws a saved conversation", () => {
@@ -119,5 +119,25 @@ describe("usage", () => {
     expect(usageText({ ...one, cost: 0.004 }).line).toBe("12.3K tokens · under $0.01");
     expect(usageText({ ...one, cost: 0.126 }).rows).toContainEqual(["Cost", "$0.13"]);
     expect(usageText(one).rows[1]).toEqual(["Of that, from its cache", "9,000 (75%)"]);
+  });
+});
+
+describe("agentSuggestions and agentPlaceholder", () => {
+  it("offers read and run prompts on a locked project instead of code edits", () => {
+    const lockedNode = agentSuggestions({ hasNodes: true, canEdit: false, view: null, node: "orders" });
+    expect(lockedNode.some((s) => /Add a chart|Build a node/.test(s))).toBe(false);
+    expect(lockedNode.some((s) => /Run orders/.test(s))).toBe(true);
+
+    const lockedProject = agentSuggestions({ hasNodes: true, canEdit: false, view: null, node: null });
+    expect(lockedProject.some((s) => /Add a check|Schedule/.test(s))).toBe(false);
+    expect(lockedProject.some((s) => /stale/.test(s))).toBe(true);
+
+    const unlockedNode = agentSuggestions({ hasNodes: true, canEdit: true, view: null, node: "orders" });
+    expect(unlockedNode.some((s) => /Add a chart to orders/.test(s))).toBe(true);
+
+    expect(agentPlaceholder({ hasNodes: true, canEdit: false, view: false })).toMatch(/data|run/i);
+    expect(agentPlaceholder({ hasNodes: true, canEdit: false, view: false })).not.toMatch(/fix|build/i);
+    expect(agentPlaceholder({ hasNodes: true, canEdit: true, view: false })).toMatch(/fix/i);
+    expect(agentPlaceholder({ hasNodes: true, canEdit: false, view: true })).toBe("Ask about this view…");
   });
 });

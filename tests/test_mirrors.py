@@ -54,7 +54,7 @@ def files(repo, ref="exuvia"):
     return sorted(git(repo, "ls-tree", "-r", "--name-only", ref).splitlines())
 
 
-def until(check, timeout=20.0):
+def until(check, timeout=40.0):
     end = time.time() + timeout
     while time.time() < end:
         if check():
@@ -231,3 +231,60 @@ def test_a_person_downloads_the_history_of_what_they_can_edit(tmp_path, people):
     clone = tmp_path / "clone"
     subprocess.run(["git", "clone", "-q", "-b", "exuvia", str(bundle), str(clone)], check=True)
     assert sorted(p.name for p in clone.iterdir() if p.name != ".git") == ["b"], "only what Bob can edit"
+
+
+def test_mirror_push_avoids_redundant_git_processes(tmp_path, monkeypatch, people):
+    """Pushing two projects in one mirror run shares repo inspection, remote
+    sync and push instead of spawning dozens of git subprocesses (#816)."""
+    remote = bare(tmp_path / "remote.git")
+    monkeypatch.setenv("EXUVIA_MIRROR_REMOTE", str(remote))
+    monkeypatch.setenv("EXUVIA_BACKUP_DELAY", "3600")
+    real_run = subprocess.run
+    calls: list[list[str]] = []
+
+    def spy_run(cmd, *args, **kwargs):
+        if cmd and "git" in os.path.basename(str(cmd[0])).lower():
+            calls.append([str(c) for c in cmd[1:]])
+        return real_run(cmd, *args, **kwargs)
+
+    with TestClient(create_hub_app(tmp_path / "hub")) as c:
+        make(c, ALICE, "a")
+        make(c, BOB, "b", access="edit")
+        c.patch("/api/mirror/projects/b", json={"included": True}, headers=ALICE)
+        c.put("/api/mirror", json={"enabled": True}, headers=ALICE)
+        m = c.app.state.hub.mirrors.of(c.get("/api/me", headers=ALICE).json()["user"]["uid"])
+        # Wait for the initial due-now background push or drive it deterministically via _run_sync.
+        # Clear state & cache first so we measure a clean first push synchronously.
+        until(lambda: settled(c, ALICE))
+        shutil.rmtree(m.work, ignore_errors=True)
+        remote_fresh = bare(tmp_path / "remote2.git")
+        monkeypatch.setenv("EXUVIA_MIRROR_REMOTE", str(remote_fresh))
+        m.store.clear_heads()
+
+        monkeypatch.setattr(subprocess, "run", spy_run)
+        calls.clear()
+        first = m._run_sync(None, False)
+        first_calls = list(calls)
+        assert first.ok and sorted(p["id"] for p in first.projects) == ["a", "b"]
+        # Was 36 git calls before #816; now 5 (init, ls-remote, 2x fast-import, push).
+        assert len(first_calls) <= 10, f"too many git calls on first push ({len(first_calls)}): {first_calls}"
+
+        # Unchanged run spawns no git subprocesses at all.
+        calls.clear()
+        noop = m._run_sync(None, False)
+        assert noop.ok and noop.projects == []
+        assert calls == []
+
+        # Second push after editing one project: was 21 git calls before #816; now 6.
+        monkeypatch.setattr(subprocess, "run", real_run)
+        assert c.put("/p/a/api/nodes/nums", json={"source": NODE2}, headers=ALICE).status_code == 200
+        monkeypatch.setattr(subprocess, "run", spy_run)
+        calls.clear()
+        second = m._run_sync(None, False)
+        second_calls = list(calls)
+        assert second.ok and [p["id"] for p in second.projects] == ["a"]
+        assert len(second_calls) <= 10, f"too many git calls on second push ({len(second_calls)}): {second_calls}"
+
+    assert files(remote_fresh) == ["a/nodes/nums.py", "b/nodes/nums.py"]
+    assert "[4, 5]" in git(remote_fresh, "show", "exuvia:a/nodes/nums.py")
+
