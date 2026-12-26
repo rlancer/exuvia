@@ -188,7 +188,7 @@ def sync():
         v_done = client.post("/api/identity/verify", json={"token": tok1, "audience": AUD_A, "check_active": True}).json()
         assert v_done == {"valid": False, "active": False, "reason": "run_completed"}
 
-        # 4. Change a covered helper mid-run -> immediately rejected with code_changed.
+        # 4. A helper edit during a run leaves the original approval active.
         tok_file.unlink()
         rel_file.unlink()
         ws.store.set_schedule_state("sync", "* * * * *", time.time() - 120)
@@ -198,7 +198,7 @@ def sync():
         assert client.post("/api/identity/verify", json={"token": tok2, "audience": AUD_A, "check_active": True}).json()["active"] is True
         assert client.put("/p/live/api/files/lib/fmt.py", json={"source": "def tag():\n    return 'v2'\n"}, headers=ALICE).status_code == 200
         v_chg = client.post("/api/identity/verify", json={"token": tok2, "audience": AUD_A, "check_active": True}).json()
-        assert v_chg == {"valid": False, "active": False, "reason": "code_changed"}
+        assert v_chg["valid"] is True and v_chg["active"] is True and v_chg["reason"] == "active"
         rel_file.write_text("go", encoding="utf-8")
         tick_thread2.join(timeout=15)
         _wait_run_done(client, "live", "sync", ALICE, min_count=2)

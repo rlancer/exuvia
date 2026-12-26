@@ -7,16 +7,14 @@ that one scheduled node to run with their identity.
 
 Approvals live in the project's record store (``schedule_authorizations`` in
 ``store.py``), never in editable project files, and are never carried by project
-copies (``Hub.fork``) or project exports (``transfer.py``). They cover the
-node's file, every ``lib/`` helper it imports, every upstream ancestor node and
-its helpers, the project's ``pyproject.toml``, ``uv.lock`` and ``exuvia.json``,
-and a digest of the project's own environment variables so another editor cannot
-redirect outbound requests without invalidating approval.
+copies (``Hub.fork``) or project exports (``transfer.py``). Approval follows the
+scheduled node across edits by any editor (#842). The file and environment
+digests record what changed since approval and guard against a stale preview
+when granting it.
 
-Delegated execution is evaluated live before every scheduled attempt: if the
-approval was revoked, the authorizing user is disabled or loses edit access, or
-any covered code, dependency, or project env variable changes, delegated
-identity is paused. Under ``EXUVIA_DELEGATED_OUTPUT_POLICY=private``, delegated
+Delegated execution is evaluated live before every scheduled attempt. Revocation,
+a disabled account or loss of edit access pauses delegated identity.
+Under ``EXUVIA_DELEGATED_OUTPUT_POLICY=private``, delegated
 schedules may only run on a private project and widening project access (direct
 members, general access, ownership transfer, share links, or shared groups) is
 blocked until all restricted delegated outputs and derived state are cleared.
@@ -402,8 +400,8 @@ def evaluate_project(
     record: dict[str, Any] | None = _UNSET,
 ) -> dict[str, Any]:
     """Evaluate delegated schedule authorization for ``node_name`` against live
-    user status, live edit access, live visibility policy, live project files,
-    and live project env variables. Works with or without a loaded ``Workspace``."""
+    user status, edit access and visibility policy. File and environment changes
+    are reported for review. Works with or without a loaded ``Workspace``."""
     if record is _UNSET:
         record = store.schedule_authorization(node_name)
     files = covered_files(root, graph, node_name, store=store)
@@ -486,17 +484,6 @@ def evaluate_project(
                 "message": f"Delegated execution is paused because {display_name} no longer has edit access to this project. {hint}",
                 "reauthorize_hint": hint,
             }
-
-    if cur_code_hash != record["code_hash"]:
-        what = ", ".join(diff_files[:5]) + (f" (+{len(diff_files) - 5} more)" if len(diff_files) > 5 else "")
-        detail = f" ({what})" if what else ""
-        return {
-            **base,
-            "status": "paused",
-            "reason": "code_changed",
-            "message": f"Delegated execution is paused because approved code, dependencies, or environment changed{detail}. {hint}",
-            "reauthorize_hint": hint,
-        }
 
     if output_policy() == "private" and (not visibility.get("enforceable", True) or visibility.get("shared")):
         msg = visibility.get("policy_error") or (

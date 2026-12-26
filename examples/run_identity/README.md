@@ -17,7 +17,8 @@ without storing personal API tokens in project secrets.
   2. Bob's manual run is verified as Bob even when the parameter asks for Alice.
   3. Alice explicitly authorizes a scheduled node to run with her identity (and sees a warning because the project is shared with Bob).
   4. A scheduled run executes with `trigger="schedule"` and `authorized_by_user=<alice>` recorded separately in run history.
-  5. When Bob edits the node code, delegated identity pauses (`code_changed`) and the next scheduled run fails cleanly on `exuvia.identity_token()` without falling back to any account until reauthorized.
+  5. When Bob edits the node, the change appears in `changed_files` and the next scheduled run still uses Alice's identity.
+  6. Alice revokes approval. The next scheduled run fails cleanly on `exuvia.identity_token()` without falling back to another account.
 
 ## Run it
 
