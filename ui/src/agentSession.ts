@@ -4,8 +4,9 @@
  * from outside the panel (Ctrl+K, StartPanel, Inspector) without racing
  * panel mount or saved-chat restore (#735).
  */
-import type { AgentEvent } from "./api";
+import type { AgentEvent, AgentMessage } from "./api";
 import { addUsage, itemsOf, usageOf, type Item, type SavedEvent, type Usage } from "./chat";
+import type { OnScreen } from "./onScreen";
 import type { PageEvent } from "./pageEvents";
 
 /** A prompt handed to the side panel from elsewhere in the workbench (Ctrl+K, StartPanel, Inspector). */
@@ -17,7 +18,7 @@ export interface PendingPrompt {
 export interface ChatSessionDeps {
   loadChat: (id: string) => Promise<{ session_id: string; running: boolean; events: SavedEvent[] }>;
   stream: (
-    body: { message: string; session_id: string | null; selected: string | null },
+    body: AgentMessage,
     onEvent: (e: AgentEvent) => void,
     signal: AbortSignal,
   ) => Promise<void>;
@@ -26,6 +27,8 @@ export interface ChatSessionDeps {
   keptChat: () => string | null;
   onPageEvent: (fn: (e: PageEvent) => void) => () => void;
   getSelected: () => string | null;
+  /** The view on screen, when the question is about it. */
+  getView: () => OnScreen | null;
   isEnabled: () => boolean;
   isAgent: () => boolean;
   onItems: (update: Item[] | ((prev: Item[]) => Item[])) => void;
@@ -265,7 +268,7 @@ export function createChatSession(getDeps: () => ChatSessionDeps): ChatSession {
     abort = ctrl;
     try {
       await getDeps().stream(
-        { message: msg, session_id: sessionId, selected: getDeps().getSelected() },
+        { message: msg, session_id: sessionId, selected: getDeps().getSelected(), view: getDeps().getView() },
         onEvent,
         ctrl.signal,
       );

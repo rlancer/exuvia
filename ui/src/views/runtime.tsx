@@ -225,6 +225,7 @@ function load(msg: Extract<ToFrame, { type: "load" }>): void {
   setTheme(msg.dark);
   document.title = msg.view.title || msg.view.name;
   currentLineMap = msg.view.bundle.line_map;
+  sdk.internal.onContext((context) => post({ type: "context", context }));
   sdk.internal.connect(request, msg.view, msg.params, msg.dark, msg.refreshing ?? [], msg.session);
   let Entry: unknown;
   try {

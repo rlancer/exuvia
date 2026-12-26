@@ -27,7 +27,7 @@ import { HelpMenu } from "./Help";
 import { HostHome } from "./HostLinks";
 import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMenuOpen } from "./hubCommands";
 import { HubNav } from "./HubNav";
-import { IconCopy, IconExpand, IconMoon, IconPlay, IconRerun, IconShare, IconSliders, IconSun } from "./icons";
+import { IconCopy, IconExpand, IconMoon, IconPlay, IconRerun, IconShare, IconSliders, IconSpark, IconSun } from "./icons";
 import { SignedInAs } from "./Me";
 import { appUpdateMode, pollIntervalMs } from "./appRefresh";
 import { SearchField } from "./SearchField";
@@ -41,9 +41,11 @@ import type { FrameError, FrameStatus } from "./views/host";
 import type { Params } from "./views/protocol";
 import { busy, projectOpener, Refreshing, useLiveRefresh, ViewFrame, ViewOpenContext, ViewPageContext, workbenchLinks, type ViewPage } from "./views/frame";
 import { ParamBar, paramsState, useParamChange } from "./views/params";
+import { useScreen } from "./onScreen";
 import { publishPageEvent } from "./pageEvents";
 import { useAwake } from "./awake";
 
+const SidePanel = lazy(() => import("./AgentPanel").then((m) => ({ default: m.SidePanel })));
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
 
 /**
@@ -52,7 +54,7 @@ const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m
  * navigation stay around the view so pinned apps live seamlessly inside the hub.
  */
 export default function AppView(props: { view: string; frame?: AppFrame }) {
-  const { canRun, isAppReader, access: acc } = useAccess();
+  const { canRun, canEdit, isAppReader, access: acc } = useAccess();
   const framed = props.frame === "hub" && !isAppReader && Boolean(HUB_PROJECT) && !APP_HOST;
   const who = useMe();
   const [hubListing, setHubListing] = useState<HubListing | null>(null);
@@ -87,6 +89,21 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
   const [errors, setErrors] = useState<FrameError[]>([]);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
+  // The agent, for those it answers (an editor, where a model is set up): its chat opens beside the view.
+  const [model, setModel] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const asked = useRef(false);
+  const corner = useRef<HTMLDivElement>(null);
+  const sheet = useMediaQuery("(max-width: 1100px)");
+  const onScreen = useScreen();
+  useEffect(() => {
+    if (!canEdit) return;
+    let live = true;
+    api.config().then((c) => live && setModel(c.ai_enabled ? c.model : null), () => {});
+    return () => {
+      live = false;
+    };
+  }, [canEdit]);
   const [copied, copy] = useCopy();
   const firstLoad = useRef(true);
   const etagRef = useRef<{ paramsKey: string; tag: string | null }>({ paramsKey: "", tag: null });
@@ -179,6 +196,14 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
   const view = views.find((v) => v.name === name) ?? null;
   const state = useMemo(() => paramsState(project?.params ?? []), [project]);
   const refreshing = useLiveRefresh(view, overrides);
+  const viewTitle = view && (view.title || view.name);
+  const { screen } = onScreen;
+  useEffect(() => screen.show(view && overrides && { name: view.name, title: viewTitle!, params: overrides }), [screen, view?.name, viewTitle, overrides]);
+  // The Ask button is back once the chat is closed: the focus returns to it.
+  useEffect(() => {
+    if (asking) asked.current = true;
+    else if (asked.current) corner.current?.querySelector("button")?.focus();
+  }, [asking]);
 
   // Anonymous share-link app views poll GET /api/project with ETag / 304 while awake.
   useEffect(() => {
@@ -457,47 +482,73 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
   return wrapFramed(
     <div {...stylex.props(framed ? styles.appFramed : styles.app)} data-view-phase={status.phase}>
       <ViewOpenContext.Provider value={opener}>
-        <ViewPageContext.Provider value={viewPage}>
-          <ViewFrame
-            key={view.name + view.hash}
-            view={view}
-            nodes={project.nodes}
-            actions={project.actions}
-            params={state}
-            dark={dark}
-            hidden={false}
-            refreshing={refreshing}
-            onParams={changeParams}
-            onStatus={onStatus}
-            surface="app"
-          />
-        </ViewPageContext.Provider>
-      </ViewOpenContext.Provider>
-      {status.phase !== "loading" && refreshing.length > 0 && (
-        <div {...stylex.props(styles.refreshing, framed && styles.overlayFramed)}>
-          <Refreshing view={view} nodes={refreshing} />
+        <div {...stylex.props(styles.view)}>
+          <ViewPageContext.Provider value={viewPage}>
+            <ViewFrame
+              key={view.name + view.hash}
+              view={view}
+              nodes={project.nodes}
+              actions={project.actions}
+              params={state}
+              dark={dark}
+              hidden={false}
+              refreshing={refreshing}
+              onParams={changeParams}
+              onStatus={onStatus}
+              surface="app"
+              onContext={screen.tell}
+            />
+          </ViewPageContext.Provider>
+          {status.phase !== "loading" && refreshing.length > 0 && (
+            <div {...stylex.props(styles.refreshing)}>
+              <Refreshing view={view} nodes={refreshing} />
+            </div>
+          )}
+          {status.phase === "loading" && (
+            <div {...stylex.props(styles.loading)}>
+              <Spinner aria-label="Loading the view" />
+            </div>
+          )}
+          <div ref={corner} {...stylex.props(styles.tools, toolsOpen && styles.toolsOpen)} data-view-tools>
+            {model && !asking && <Button label="Ask" tooltip={`Ask the agent about ${title}`} icon={<IconSpark />} onClick={() => setAsking(true)} xstyle={styles.toolsButton} />}
+            <span {...stylex.props(styles.toolsAt)}>
+              <Popover label={`Tools for ${title}`} placement="above" alignment="end" width={360} isOpen={toolsOpen} onOpenChange={setToolsOpen} content={tools}>
+                <IconButton
+                  label="Tools"
+                  tooltip="Parameters, views, download, share and the workbench"
+                  icon={<IconSliders size={16} />}
+                  xstyle={styles.toolsButton}
+                />
+              </Popover>
+              {problem && (
+                <span {...stylex.props(styles.dot)}>
+                  {errors.length > 0 ? <Badge variant="error" label={errors.length} /> : <StatusDot variant={badAddress ? "warning" : "neutral"} label="Something to look at" />}
+                </span>
+              )}
+            </span>
+          </div>
         </div>
-      )}
-      {status.phase === "loading" && (
-        <div {...stylex.props(styles.loading)}>
-          <Spinner aria-label="Loading the view" />
-        </div>
-      )}
-      <div {...stylex.props(styles.tools, framed && styles.overlayFramed, toolsOpen && styles.toolsOpen)} data-view-tools>
-        <Popover label={`Tools for ${title}`} placement="above" alignment="end" width={360} isOpen={toolsOpen} onOpenChange={setToolsOpen} content={tools}>
-          <IconButton
-            label="Tools"
-            tooltip="Parameters, views, download, share and the workbench"
-            icon={<IconSliders size={16} />}
-            xstyle={styles.toolsButton}
-          />
-        </Popover>
-        {problem && (
-          <span {...stylex.props(styles.dot)}>
-            {errors.length > 0 ? <Badge variant="error" label={errors.length} /> : <StatusDot variant={badAddress ? "warning" : "neutral"} label="Something to look at" />}
-          </span>
+        {asking && model && (
+          <div {...stylex.props(!sheet && styles.chat)}>
+            <Suspense fallback={null}>
+              <SidePanel
+                enabled
+                model={model}
+                selected={null}
+                view={onScreen.view}
+                readView={onScreen.read}
+                hasNodes={project.nodes.length > 0}
+                onTouch={() => {}}
+                onSelect={(node) => workbenchLinks(project).onOpenNode(node)}
+                onCollapse={() => setAsking(false)}
+                sheet={sheet}
+                tab="agent"
+                takeFocus
+              />
+            </Suspense>
+          </div>
         )}
-      </div>
+      </ViewOpenContext.Provider>
       <Suspense fallback={null}>
         {sharing && HUB_PROJECT && (
           <ShareDialog project={HUB_PROJECT} name={project.name} self={acc?.user?.uid ?? null} views={views} view={name} onClose={() => setSharing(false)} />
@@ -525,15 +576,18 @@ const styles = stylex.create({
   body: { display: "flex", flexGrow: 1, minHeight: 0, overflow: "hidden" },
   stage: { position: "relative", display: "flex", flexDirection: "column", flexGrow: 1, minWidth: 0, minHeight: 0 },
   // The view has the whole window: no bars, no borders.
-  app: { position: "fixed", inset: 0, display: "flex", flexDirection: "column", backgroundColor: colorVars["--color-background-body"] },
-  appFramed: { position: "relative", flexGrow: 1, minHeight: 0, display: "flex", flexDirection: "column", backgroundColor: colorVars["--color-background-body"] },
+  app: { position: "fixed", inset: 0, display: "flex", backgroundColor: colorVars["--color-background-body"] },
+  appFramed: { position: "relative", flexGrow: 1, minHeight: 0, display: "flex", backgroundColor: colorVars["--color-background-body"] },
+  // The view, and what lies over it.
+  view: { position: "relative", display: "flex", flexDirection: "column", flexGrow: 1, minWidth: 0, minHeight: 0 },
+  // The agent's chat beside it: as wide as the workbench's to begin with.
+  chat: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "minmax(0, 1fr)", width: "360px", flexShrink: 0, minHeight: 0 },
   center: { minHeight: "100dvh", display: "grid", placeItems: "center", padding: spacingVars["--spacing-6"] },
   centerFramed: { minHeight: 0, flexGrow: 1 },
   loading: { position: "absolute", inset: 0, display: "grid", placeItems: "center", pointerEvents: "none" },
-  overlayFramed: { position: "absolute" },
   // Over the view's top corner while newer data is on its way: the view stays readable under it.
   refreshing: {
-    position: "fixed",
+    position: "absolute",
     insetBlockStart: spacingVars["--spacing-3"],
     insetInlineEnd: spacingVars["--spacing-3"],
     paddingBlock: spacingVars["--spacing-1"],
@@ -542,15 +596,18 @@ const styles = stylex.create({
     backgroundColor: colorVars["--color-background-surface"],
     boxShadow: shadowVars["--shadow-med"],
   },
-  // The one control on the page: in a corner, quiet until it is wanted.
+  // The page's controls: in a corner, quiet until they are wanted.
   tools: {
-    position: "fixed",
+    position: "absolute",
+    display: "flex",
+    gap: spacingVars["--spacing-2"],
     insetBlockEnd: spacingVars["--spacing-4"],
     insetInlineEnd: spacingVars["--spacing-4"],
     opacity: { default: 0.72, ":hover": 1, ":focus-within": 1 },
     transitionProperty: "opacity",
     transitionDuration: "150ms",
   },
+  toolsAt: { position: "relative" },
   toolsOpen: { opacity: 1 },
   toolsButton: { borderRadius: radiusVars["--radius-full"], boxShadow: shadowVars["--shadow-med"] },
   dot: { position: "absolute", insetBlockStart: `calc(${spacingVars["--spacing-1"]} * -1)`, insetInlineEnd: `calc(${spacingVars["--spacing-1"]} * -1)`, pointerEvents: "none" },

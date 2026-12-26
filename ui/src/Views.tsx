@@ -24,7 +24,8 @@ import { fileOrder, missingNpmPackage } from "./views/files";
 import type { FrameError, FrameStatus } from "./views/host";
 import { busy, Refreshing, useLiveRefresh, ViewFrame } from "./views/frame";
 import { ParamBar, paramsState, useParamChange } from "./views/params";
-import type { Params, ParamsState } from "./views/protocol";
+import type { AgentContext, Params, ParamsState } from "./views/protocol";
+import type { Screen } from "./onScreen";
 import { IconChevronRight, IconExpand, IconPlay, MOD } from "./icons";
 import { language } from "./lang";
 import { HistoryBrowser } from "./History";
@@ -78,6 +79,8 @@ export function Views(props: {
   open?: OpenView | null;
   /** Told which view is shown. */
   onShown?: (view: string | null) => void;
+  /** Told the view shown, its parameters and what it says of itself, for the agent's chat. */
+  screen?: Screen;
   /** A view picked here, in the list or the tabs. */
   onPick?: (view: string) => void;
 }) {
@@ -133,6 +136,10 @@ export function Views(props: {
   const state = useMemo(() => paramsState(at?.params ?? []), [at]);
   useEffect(() => onShown?.(view?.name ?? null), [onShown, view?.name]);
   const refreshing = useLiveRefresh(at ? view : null, overrides);
+  const { screen } = props;
+  const title = view && (view.title || view.name);
+  useEffect(() => screen?.show(view && { name: view.name, title: title!, params: overrides }), [screen, view?.name, title, overrides]);
+  useEffect(() => () => screen?.show(null), [screen]);
 
   /** Change parameters (from the bar or from a view); throws on a bad value. */
   const changeParams = useParamChange(overrides, (next, p) => {
@@ -222,6 +229,7 @@ export function Views(props: {
             file={openFiles[view.name]}
             onFile={(path) => setOpenFiles((f) => ({ ...f, [view.name]: path }))}
             refreshing={refreshing}
+            onContext={screen?.tell}
           />
         ) : at ? (
           <div {...stylex.props(styles.placeholder)}>
@@ -271,6 +279,7 @@ function ViewPane(props: {
   onFile: (path: string) => void;
   /** Read nodes being re-run (useLiveRefresh). */
   refreshing: string[];
+  onContext?: (context: AgentContext | null) => void;
 }) {
   const { view, params, dark, pane } = props;
   const { canEdit } = useAccess();
@@ -489,6 +498,7 @@ function ViewPane(props: {
             refreshing={props.refreshing}
             onParams={props.onParams}
             onStatus={onStatus}
+            onContext={props.onContext}
           />
         )}
       </div>
