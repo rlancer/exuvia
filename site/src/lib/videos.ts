@@ -7,7 +7,7 @@
  * (the script in layouts/Base.astro), so a visitor who never presses play
  * loads nothing from YouTube. Without JavaScript the link opens YouTube.
  *
- * Each poster is `src/assets/videos/<name>.jpg`, 1280x720. The three films have
+ * Each poster is `src/assets/videos/<name>.jpg`, 1280x720. The four films have
  * their own. A walkthrough's is its subject beside its title (POSTERS, drawn
  * by pages/card/[...name].astro and photographed by `bun tools/capture.mjs
  * cards`): fifteen title cards in a row all look like the same video.
@@ -57,6 +57,13 @@ export const VIDEOS = {
     length: "2:16",
     summary: "How the city's own taxi records become a map nobody drew: one Friday of 2010 ride by ride, the years since, and the seventeen SQL and Python files behind a page published for $0.",
     docs: "data-sources",
+  },
+  "sec-research": {
+    id: "VIDEO_ID",
+    title: "What could go wrong: how it was made",
+    length: "2:35",
+    summary: "How 144 annual reports become a page: Python fetches them from the SEC, a model sorts the risks into twelve themes, code drops any quote that is not in the report, and two searches find the rest.",
+    docs: "partitioned-nodes",
   },
   "climate-warming": {
     id: "xyVGri4ct10",

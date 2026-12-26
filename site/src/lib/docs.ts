@@ -492,6 +492,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   ],
   "partitioned-nodes": [
     { video: "schedules", caption: "A node that gets only the days it doesn't have yet, on a schedule, and two weeks replayed in one go." },
+    { video: "sec-research", caption: "144 annual reports kept by filing day, so that a run downloads and reads only the new ones." },
   ],
   "execution-model": [
     { video: "history", caption: "Every save is kept, a tag names a version you can go back to, and one command brings it all into git." },
