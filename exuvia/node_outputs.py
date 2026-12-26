@@ -1387,6 +1387,14 @@ class NodeOutputsMixin:
             sql, limit, 0, False, None, params, only=list(runs), pinned=runs, until=until, scope="shown", post_id=key
         )
 
+    def pinned_query_arrow(
+        self, sql: str, runs: dict[str, dict[str, Any]], until: float, params: dict[str, Any], *, key: str,
+        limit: int | None = None,
+    ) -> ArrowStream:
+        return self._run_pooled_arrow(
+            sql, limit, 0, None, params, only=list(runs), pinned=runs, until=until, scope="shown", post_id=key
+        )
+
     def query(
         self, sql: str, limit: int = 500, params: dict[str, Any] | None = None, offset: int = 0, raw: bool = False
     ) -> dict[str, Any]:

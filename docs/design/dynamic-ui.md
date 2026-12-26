@@ -178,7 +178,7 @@ In order. Each item ships alone and is useful alone.
 
 | | Item | Size | Needs | Done when |
 |---|---|---|---|---|
-| 1 | **Answers with tables, charts and views in them** | M | | An editor asks for a trend and sees a chart in the chat; it is still there after a reload. **Charts and tables are done** (`exuvia/shown.py`); views are not |
+| 1 | **Answers with tables, charts and views in them** (done: `exuvia/shown.py`) | M | | An editor asks for a trend and sees a chart in the chat; it is still there after a reload |
 | 2 | **The chat knows the view**: view, parameters, `useAgentContext`; an Ask button on a view shown as an app | M | | "Why is this so high?" on a filtered dashboard is answered for what is filtered |
 | 3 | **Choices and approvals in the chat** | S | 1 | A variable change the agent proposes is approved without leaving the chat |
 | 4 | **Drafts, for editors**: the agent can change a view as a draft, with Keep and Discard | L | | Nothing changes for others until Keep |

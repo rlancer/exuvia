@@ -49,7 +49,7 @@ access as a project editor; see [Project grants for secrets and databases](hub.m
 what it writes, reads the traceback when something fails, and fixes it. Every
 tool call shows up in the chat, and nodes it touches flash on the canvas.
 
-**Charts and tables in the chat.** Asked something that figures answer, it
+**Charts, tables and views in the chat.** Asked something that figures answer, it
 draws them in its answer with `show`: a table from SQL, or a chart from SQL
 and a Vega-Lite spec. That changes nothing in the project. A chart opens full
 screen with its rows and its query, and saves as an image; a table shows up to
@@ -57,6 +57,10 @@ screen with its rows and its query, and saves as an image; a table shows up to
 rows, so a chat opened again draws the figures the answer was about. When a
 node has made another output since, the chart says so and offers the current
 figures; when [retention](storage.md) has removed the output, only those.
+A [view](views.md) of the project shows in the chat the same way, working, for
+the parameters you asked about: at the files and the runs it had then, with
+its current version one click away. As in a timeline post, its own parameters,
+downloads and runs are in the current version, in Views.
 `show` is for this chat alone: an MCP client draws its own answers.
 
 The model does not carry all of this in every request. It gets the tools for

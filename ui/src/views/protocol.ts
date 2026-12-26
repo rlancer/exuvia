@@ -143,7 +143,7 @@ export interface ConnectResult {
 }
 
 /** Where a view is shown: Views mode, as an app (`?app=`), pinned on the canvas or in the notebook, or in a timeline post. */
-export type Surface = "workbench" | "app" | "canvas" | "timeline";
+export type Surface = "workbench" | "app" | "canvas" | "timeline" | "chat";
 
 /**
  * Who is looking at the view and where, as the page knows it (`useSession`).
