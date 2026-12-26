@@ -93,7 +93,7 @@ export type ScheduleVisibility = {
 export type ScheduleAuthorization = {
   node: string;
   status: "none" | "active" | "paused";
-  reason: "revoked" | "user_disabled" | "access_lost" | "code_changed" | "policy_violation" | null;
+  reason: "revoked" | "user_disabled" | "access_lost" | "policy_violation" | null;
   message: string | null;
   reauthorize_hint: string | null;
   authorized_by: { id: string; name: string; email: string | null } | null;

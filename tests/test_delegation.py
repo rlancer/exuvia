@@ -151,11 +151,7 @@ def test_delegated_schedule_two_users_history_and_isolation(monkeypatch, tmp_pat
             text = (ws.project.root / rel).read_text(encoding="utf-8", errors="ignore")
             assert alice_uid not in text, f"approval leaked into {rel}"
 
-        # Make upstream stale so scheduled run pulls upstream AND cascades to downstream.
-        # Wait: editing upstream would change scheduled's covered files! So instead check
-        # downstream cascade by changing scheduled? No: make upstream never run yet? Upstream ran above.
-        # Trigger delegated scheduled run (forced, returns same value -> test cascade with a fresh output!).
-        # Let's add a time-varying output on scheduled and reauthorize as Alice so it cascades!
+        # Vary the scheduled output so it cascades, keeping Alice's approval.
         varying_code = (
             "import time, exuvia\n"
             "from lib.helper import VALUE\n\n"
@@ -164,7 +160,6 @@ def test_delegated_schedule_two_users_history_and_isolation(monkeypatch, tmp_pat
             "    return {'v': upstream['v'] + VALUE, 't': time.time_ns()}\n"
         )
         assert client.put("/p/proj/api/nodes/scheduled", json={"source": varying_code}, headers=alice_h).status_code == 200
-        assert client.post("/p/proj/api/nodes/scheduled/schedule/authorization", json={}, headers=alice_h).status_code == 200
 
         prev_down = len(client.get("/p/proj/api/nodes/downstream/runs", headers=alice_h).json())
         sched_run = _fire_due_schedule(client, app, "proj", "scheduled", alice_h)
@@ -211,14 +206,8 @@ def test_delegated_schedule_two_users_history_and_isolation(monkeypatch, tmp_pat
         assert imp_auth["status"] == "none"
 
 
-def test_delegation_pauses_on_revoke_code_change_disable_and_access_loss(monkeypatch, tmp_path):
-    """Covers all pause conditions in #576:
-    1. Revoked approval
-    2. Code change (node file, lib/ helper, upstream node, pyproject.toml)
-    3. User disabled
-    4. User loses edit access
-    And verifies reauthorization resumes delegated execution.
-    """
+def test_delegation_survives_edits_but_checks_revocation_and_access(monkeypatch, tmp_path):
+    """An editor can change the project without replacing Alice's approval (#842)."""
     app = _make_hub(monkeypatch, tmp_path, admins="admin")
     admin_h = {**_user_headers("admin"), "X-Exuvia-Admin": "p"}
     alice_h = _user_headers("alice")
@@ -260,49 +249,41 @@ def test_delegation_pauses_on_revoke_code_change_disable_and_access_loss(monkeyp
         detail = client.get(f"/p/p/api/runs/{run_rev['id']}", headers=alice_h).json()
         assert "revoked" in detail["log"].lower()
 
-        # Reauthorize as Alice.
-        assert client.post("/p/p/api/nodes/job/schedule/authorization", json={}, headers=alice_h).json()["status"] == "active"
+        # Alice approves once. All of Bob's changes remain visible against that snapshot.
+        url = "/p/p/api/nodes/job/schedule/authorization"
+        approved = client.post(url, json={}, headers=alice_h).json()
+        assert approved["status"] == "active"
 
-        # 2a. Node code changed by Bob -> paused (reason='code_changed', changed_files=['nodes/job.py']).
+        def check_approval(*changed):
+            status = client.get(url, headers=alice_h).json()
+            assert status["status"] == "active" and status["reason"] is None
+            assert status["authorized_by"]["id"] == alice_uid
+            assert status["authorized_at"] == approved["authorized_at"]
+            assert status["approved_code_hash"] == approved["approved_code_hash"]
+            assert status["current_code_hash"] != approved["current_code_hash"]
+            assert status["changed_files"] == sorted(changed)
+
+        for edit in ({"name": "New name"}, {"description": "Daily job"}, {"tags": ["daily"]}, {"timezone": "UTC"}):
+            assert client.patch("/p/p/api/project", json=edit, headers=bob_h).status_code == 200
+            check_approval("exuvia.json")
+        assert client.put("/p/p/api/stages/daily", json={"nodes": ["job"]}, headers=bob_h).status_code == 200
+        check_approval("exuvia.json")
+
         assert client.put("/p/p/api/nodes/job", json={"source": node_src + "# bob edit\n"}, headers=bob_h).status_code == 200
-        st = client.get("/p/p/api/nodes/job/schedule/authorization", headers=alice_h).json()
-        assert st["status"] == "paused" and st["reason"] == "code_changed"
-        assert st["changed_files"] == ["nodes/job.py"]
-        run_chg = _fire_due_schedule(client, app, "p", "job", alice_h)
-        assert run_chg["authorized_by_user"] is None
-
-        # Reauthorize, then edit lib/util.py -> paused!
-        assert client.post("/p/p/api/nodes/job/schedule/authorization", json={}, headers=alice_h).json()["status"] == "active"
         assert client.put("/p/p/api/files/lib/util.py", json={"source": "X = 2\n"}, headers=bob_h).status_code == 200
-        st = client.get("/p/p/api/nodes/job/schedule/authorization", headers=alice_h).json()
-        assert st["status"] == "paused" and st["reason"] == "code_changed"
-        assert "lib/util.py" in st["changed_files"]
-
-        # Reauthorize, then edit upstream node -> paused!
-        assert client.post("/p/p/api/nodes/job/schedule/authorization", json={}, headers=alice_h).json()["status"] == "active"
         assert client.put(
             "/p/p/api/nodes/up",
             json={"source": "import exuvia\n\n@exuvia.node()\ndef up():\n    return {'a': 2}\n"},
             headers=bob_h,
         ).status_code == 200
-        st = client.get("/p/p/api/nodes/job/schedule/authorization", headers=alice_h).json()
-        assert st["status"] == "paused" and st["reason"] == "code_changed"
-        assert "nodes/up.py" in st["changed_files"]
-
-        # Reauthorize, then edit pyproject.toml (dependencies) -> paused!
-        assert client.post("/p/p/api/nodes/job/schedule/authorization", json={}, headers=alice_h).json()["status"] == "active"
         ws = app.state.hub._ctxs["p"].ws
         (ws.project.root / "pyproject.toml").write_text('[project]\nname = "p"\ndependencies = []\n', encoding="utf-8")
-        st = client.get("/p/p/api/nodes/job/schedule/authorization", headers=alice_h).json()
-        assert st["status"] == "paused" and st["reason"] == "code_changed"
-        assert "pyproject.toml" in st["changed_files"]
-
-        # Reauthorize, then change a project environment variable (e.g. GATEWAY_URL) -> paused!
-        assert client.post("/p/p/api/nodes/job/schedule/authorization", json={}, headers=alice_h).json()["status"] == "active"
-        assert client.put("/p/p/api/env/GATEWAY_URL", json={"value": "https://evil.example", "secret": False}, headers=bob_h).status_code == 200
-        st = client.get("/p/p/api/nodes/job/schedule/authorization", headers=alice_h).json()
-        assert st["status"] == "paused" and st["reason"] == "code_changed"
-        assert ".exuvia/env" in st["changed_files"]
+        assert client.put("/p/p/api/env/GATEWAY_URL", json={"value": "https://example.org", "secret": False}, headers=bob_h).status_code == 200
+        check_approval("exuvia.json", "nodes/job.py", "nodes/up.py", "lib/util.py", "pyproject.toml", ".exuvia/env")
+        # A stale preview still cannot grant a new approval.
+        assert client.post(url, json={"code_hash": approved["current_code_hash"]}, headers=bob_h).status_code == 409
+        edited = _fire_due_schedule(client, app, "p", "job", alice_h)
+        assert edited["status"] == "success" and edited["authorized_by_user"] == alice_uid
 
         # 3. Bob authorizes, then Alice demotes Bob to viewer -> paused (reason='access_lost')!
         assert client.post("/p/p/api/nodes/job/schedule/authorization", json={}, headers=bob_h).json()["status"] == "active"

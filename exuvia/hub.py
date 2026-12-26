@@ -566,7 +566,6 @@ class Hub:
                         "revoked": "delegation_revoked",
                         "user_disabled": "user_disabled",
                         "access_lost": "access_lost",
-                        "code_changed": "code_changed",
                         "policy_violation": "policy_violation",
                     }
                     return False, reason_map.get(ev.get("reason") or "", "delegation_inactive")

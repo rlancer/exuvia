@@ -157,27 +157,35 @@ def sync_portfolio():
 
                 # 4. Trigger a scheduled run -> executes with trigger='schedule' and authorized_by_user=alice_uid!
                 ws = hub_app.state.hub._ctxs["demo"].ws
-                ws.store.set_schedule_state("sync_portfolio", "* * * * *", time.time() - 120)
-                prev = len(client.get("/p/demo/api/nodes/sync_portfolio/runs", headers=alice_h).json())
-                client.post("/api/schedule/tick", headers=alice_h).raise_for_status()
-                sched_run = _wait_run(client, "demo", "sync_portfolio", alice_h, prev)
+
+                def fire_schedule():
+                    ws.store.set_schedule_state("sync_portfolio", "* * * * *", time.time() - 120)
+                    prev = len(client.get("/p/demo/api/nodes/sync_portfolio/runs", headers=alice_h).json())
+                    client.post("/api/schedule/tick", headers=alice_h).raise_for_status()
+                    return _wait_run(client, "demo", "sync_portfolio", alice_h, prev)
+
+                sched_run = fire_schedule()
                 assert sched_run["status"] == "success", sched_run
                 assert sched_run["trigger"] == "schedule"
                 assert sched_run["authorized_by_user"] == alice_uid
                 assert sched_run["started_by_user"] is None
                 print("4. Delegated scheduled run succeeded with trigger='schedule' and authorized_by_user=Alice!")
 
-                # 5. Bob edits the node -> approval pauses; next scheduled run fails cleanly without falling back!
+                # 5. Edits are visible without interrupting Alice's delegated schedule.
                 client.put("/p/demo/api/nodes/sync_portfolio", json={"source": node_code + "\n# bob edit\n"}, headers=bob_h).raise_for_status()
                 auth_after = client.get("/p/demo/api/nodes/sync_portfolio/schedule/authorization", headers=alice_h).json()
-                assert auth_after["status"] == "paused" and auth_after["reason"] == "code_changed"
-                ws.store.set_schedule_state("sync_portfolio", "* * * * *", time.time() - 120)
-                prev = len(client.get("/p/demo/api/nodes/sync_portfolio/runs", headers=alice_h).json())
-                client.post("/api/schedule/tick", headers=alice_h).raise_for_status()
-                paused_run = _wait_run(client, "demo", "sync_portfolio", alice_h, prev)
+                assert auth_after["status"] == "active"
+                assert auth_after["changed_files"] == ["nodes/sync_portfolio.py"]
+                edited_run = fire_schedule()
+                assert edited_run["status"] == "success" and edited_run["authorized_by_user"] == alice_uid
+                print("5. After Bob edited the code, the schedule still ran as Alice.")
+
+                # 6. Revocation takes effect on the next scheduled run.
+                client.delete("/p/demo/api/nodes/sync_portfolio/schedule/authorization", headers=alice_h).raise_for_status()
+                paused_run = fire_schedule()
                 assert paused_run["status"] == "failed"
                 assert paused_run["authorized_by_user"] is None
-                print(f"5. After Bob edited code, scheduled run failed cleanly without identity: {paused_run['error']}")
+                print(f"6. After revocation, scheduled run failed cleanly without identity: {paused_run['error']}")
         finally:
             gw_srv.should_exit = True
             hub_srv.should_exit = True

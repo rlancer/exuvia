@@ -32,7 +32,6 @@ const PAUSE_REASONS: Record<string, string> = {
   revoked: "revoked",
   user_disabled: "user disabled",
   access_lost: "edit access lost",
-  code_changed: "code or dependencies changed",
   policy_violation: "output visibility policy",
 };
 
@@ -533,11 +532,16 @@ function ScheduleAuthDialog(props: { node: string; meName: string; onChanged: ()
                 title={`Authorized as ${info.authorized_by.name}`}
                 description={
                   info.authorized_at
-                    ? `Approved ${ago(info.authorized_at)} for code hash ${info.approved_code_hash?.slice(0, 12)}. Downstream nodes and project copies never inherit this approval.`
+                    ? `Approved ${ago(info.authorized_at)}. Downstream nodes and project copies never inherit this approval.`
                     : undefined
                 }
               />
             )}
+            <Banner
+              status="warning"
+              title="Approval includes future edits"
+              description="Any project editor can change this node’s code, dependencies, settings or environment. Scheduled runs will still use the approved account. Only authorize projects whose editors you trust."
+            />
             {blockedByPolicy && info.visibility.policy_error ? (
               <Banner
                 status="error"
@@ -575,11 +579,10 @@ function ScheduleAuthDialog(props: { node: string; meName: string; onChanged: ()
             )}
             <VStack gap={1}>
               <Heading level={5} accessibilityLevel={4}>
-                Covered code and dependencies
+                Files and environment tracked for changes
               </Heading>
               <Text type="supporting" color="secondary">
-                Any edit to these files pauses delegated execution until reauthorized (current hash{" "}
-                <Code>{info.current_code_hash.slice(0, 12)}</Code>).
+                Current hash <Code>{info.current_code_hash.slice(0, 12)}</Code>
               </Text>
               <List density="compact" hasDividers>
                 {info.covered_files.map((f) => (
