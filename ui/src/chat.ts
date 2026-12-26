@@ -4,10 +4,21 @@
  * shows what was said.
  */
 
+/** A chart (with `chart`) or table the agent showed (exuvia/shown.py): how it was made. Its rows are read when it is drawn. */
+export interface Shown {
+  id: string;
+  title: string;
+  sql: string;
+  /** A Vega-Lite spec without data; null for a table. */
+  chart: Record<string, unknown> | null;
+  /** When it was shown, in seconds. */
+  at: number;
+}
+
 export type Item =
   | { kind: "user"; text: string }
   | { kind: "ai"; text: string }
-  | { kind: "tool"; id: string; name: string; input?: Record<string, unknown>; ok?: boolean; summary?: string; node?: string }
+  | { kind: "tool"; id: string; name: string; input?: Record<string, unknown>; ok?: boolean; summary?: string; node?: string; shown?: Shown }
   | { kind: "error"; text: string }
   /** Where a person stopped a turn: what is above it was cut short. */
   | { kind: "stopped" };
@@ -28,7 +39,7 @@ export type SavedEvent =
   | { type: "user"; text: string; at?: number }
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; input?: Record<string, unknown> }
-  | { type: "tool_result"; id: string; name: string; ok: boolean; summary?: string; node?: string }
+  | { type: "tool_result"; id: string; name: string; ok: boolean; summary?: string; node?: string; shown?: Shown }
   | ({ type: "usage" } & Usage)
   | { type: "error"; error: string }
   | { type: "stopped" };
@@ -52,7 +63,7 @@ export function itemsOf(events: SavedEvent[]): Item[] {
       case "tool_result": {
         let i = out.length - 1;
         while (i >= 0 && !(out[i].kind === "tool" && (out[i] as { id: string }).id === e.id)) i--;
-        const result = { ok: e.ok, summary: e.summary, node: e.node };
+        const result = { ok: e.ok, summary: e.summary, node: e.node, shown: e.shown };
         if (i >= 0) out[i] = { ...(out[i] as Extract<Item, { kind: "tool" }>), ...result };
         else out.push({ kind: "tool", id: e.id, name: e.name, ...result });
         break;
@@ -64,6 +75,23 @@ export function itemsOf(events: SavedEvent[]): Item[] {
         out.push({ kind: "stopped" });
         break;
     }
+  }
+  return out;
+}
+
+type Step = Extract<Item, { kind: "tool" }>;
+
+/** A run of the agent's steps, one after the other, drawn as one list; what a step showed stands on its own. */
+export type Block = Exclude<Item, Step> | { kind: "tools"; tools: Step[] } | { kind: "shown"; shown: Shown };
+
+export function blocks(items: Item[]): Block[] {
+  const out: Block[] = [];
+  for (const it of items) {
+    const last = out[out.length - 1];
+    if (it.kind !== "tool") out.push(it);
+    else if (it.shown) out.push({ kind: "shown", shown: it.shown });
+    else if (last?.kind === "tools") last.tools.push(it);
+    else out.push({ kind: "tools", tools: [it] });
   }
   return out;
 }

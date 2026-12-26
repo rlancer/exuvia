@@ -35,7 +35,7 @@ visitors** may not be signed in at all.
 
 **In what the agent can show**
 
-1. **An answer is text.** The chat draws Markdown and one line per tool call.
+1. **An answer is text** (until item 1 of the roadmap). The chat draws Markdown and one line per tool call.
    `query_data` rows, a chart, `screenshot_view` pictures: the model sees
    them, the person does not.
 2. **The agent does not know what you are looking at.** A message carries the
@@ -178,7 +178,7 @@ In order. Each item ships alone and is useful alone.
 
 | | Item | Size | Needs | Done when |
 |---|---|---|---|---|
-| 1 | **Answers with tables, charts and views in them** | M | | An editor asks for a trend and sees a chart in the chat; it is still there after a reload |
+| 1 | **Answers with tables, charts and views in them** | M | | An editor asks for a trend and sees a chart in the chat; it is still there after a reload. **Charts and tables are done** (`exuvia/shown.py`); views are not |
 | 2 | **The chat knows the view**: view, parameters, `useAgentContext`; an Ask button on a view shown as an app | M | | "Why is this so high?" on a filtered dashboard is answered for what is filtered |
 | 3 | **Choices and approvals in the chat** | S | 1 | A variable change the agent proposes is approved without leaving the chat |
 | 4 | **Drafts, for editors**: the agent can change a view as a draft, with Keep and Discard | L | | Nothing changes for others until Keep |

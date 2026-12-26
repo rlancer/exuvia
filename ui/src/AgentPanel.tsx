@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, shadowVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -18,12 +18,15 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type GraphNode } from "./api";
 import { onPageEvent } from "./pageEvents";
 import { createChatSession, mergeDraft, type ChatSessionDeps, type PendingPrompt } from "./agentSession";
-import { STARTERS, chatKey, usageText, type Item, type Usage } from "./chat";
+import { STARTERS, blocks, chatKey, usageText, type Item, type Usage } from "./chat";
 import { AgentMcpDialog } from "./AgentMcp";
 import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSpark } from "./icons";
 import { stepDetail, toolLabel, type ToolStep } from "./toolWords";
 import { ago } from "./util";
 import { Markdown } from "./ui/Markdown";
+
+// A chart or table in the chat: fetched when the first one is shown.
+const ShownBlock = lazy(() => import("./ShownBlock"));
 
 /**
  * What the Agent tab says while no model is set up, and who can set one up.
@@ -99,20 +102,6 @@ function keepChat(id: string | null) {
 
 /** What the side panel shows: the agent's chat, the project's files or its code history. */
 export type SideTab = "agent" | "files" | "history";
-
-/** A run of the agent's steps, one after the other, as Astryx's list of tool calls. */
-type Block = Exclude<Item, ToolStep> | { kind: "tools"; tools: ToolStep[] };
-
-function blocks(items: Item[]): Block[] {
-  const out: Block[] = [];
-  for (const it of items) {
-    const last = out[out.length - 1];
-    if (it.kind !== "tool") out.push(it);
-    else if (last?.kind === "tools") last.tools.push(it);
-    else out.push({ kind: "tools", tools: [it] });
-  }
-  return out;
-}
 
 /** What the conversation has used, in one quiet line that opens to the figures. */
 function UsageLine({ usage }: { usage: Usage }) {
@@ -445,6 +434,16 @@ export function SidePanel({
                           <Markdown density="compact" headingLevelStart={3} isStreaming={busy && i === all.length - 1}>
                             {b.text}
                           </Markdown>
+                        </ChatMessageBubble>
+                      </ChatMessage>
+                    );
+                  if (b.kind === "shown")
+                    return (
+                      <ChatMessage key={b.shown.id} sender="assistant">
+                        <ChatMessageBubble variant="ghost" width="100%">
+                          <Suspense fallback={<Spinner size="sm" />}>
+                            <ShownBlock chat={chat.id() ?? ""} shown={b.shown} />
+                          </Suspense>
                         </ChatMessageBubble>
                       </ChatMessage>
                     );

@@ -25,6 +25,8 @@ describe("the agent's steps in words", () => {
     expect(toolLabel(step("request_secret", { input: { name: "API_KEY" }, ok: true }))).toBe("asked for the secret API_KEY");
     expect(toolLabel(step("request_packages", { input: { packages: ["scipy", "humanize"] }, ok: true }))).toBe("asked for the package scipy, humanize");
     expect(toolLabel(step("edit_view_file", { input: { name: "sales", path: "App.tsx" }, ok: true }))).toBe("edited sales/App.tsx");
+    expect(toolLabel(step("show", { input: { title: "Sales by month", chart: true } }))).toBe("drawing a chart: Sales by month");
+    expect(toolLabel(step("show", { ok: false, input: { title: "Sales", chart: false } }))).toBe("drew a table: Sales · failed");
     expect(toolLabel(step("tracker__find_issue", { ok: true }))).toBe("tracker: find_issue");
     expect(toolLabel(step("brand_new"))).toBe("brand new");
   });
