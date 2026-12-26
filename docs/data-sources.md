@@ -136,6 +136,28 @@ Google plugins (**Google Sheets** and **Google BigQuery**):
    all the plugins: add the callback URL of each.
 5. Enter the client ID and secret in exuvia and choose **Install**.
 
+### Hand it to an agent
+
+Paste this into an agent that can control a browser. Replace
+`<your-hub-url>` with your hub's address (or copy the prompt with your hub's
+exact callback URL already filled in from **Admin → Integrations → Set up →
+Hand it to an agent**):
+
+```text
+Use browser automation to set up a Google OAuth 2.0 Web application client for my exuvia hub at <your-hub-url> (for Google Sheets and/or Google BigQuery).
+
+1. If <your-hub-url> is still a placeholder, ask me for my hub's public URL and which Google plugins I want (Google Sheets, Google BigQuery, or both) before going on.
+2. Open https://console.cloud.google.com/apis/credentials in the browser. If Google asks to sign in, complete 2FA, or choose an account or project, pause and let me do that first.
+3. Confirm the selected Google Cloud project is the one I want (note its Project ID if setting up BigQuery, for BIGQUERY_BILLING_PROJECT later), then enable the APIs I need under APIs & Services → Library:
+   - Google Sheets API: https://console.cloud.google.com/apis/library/sheets.googleapis.com
+   - BigQuery API: https://console.cloud.google.com/apis/library/bigquery.googleapis.com
+4. Check the Google Auth Platform / OAuth consent screen (https://console.cloud.google.com/auth/overview or APIs & Services → OAuth consent screen). If it is not configured yet, ask me which audience to choose — Internal (Google Workspace only), Personal (single Gmail account only; cannot be changed later), or External — and if External, publish the app rather than leaving it in Testing (Testing sign-ins expire after 7 days).
+5. Return to https://console.cloud.google.com/apis/credentials. Create an OAuth client ID of type Web application named "exuvia" (or edit an existing one I choose) and add the exact Authorized redirect URI for each plugin I want:
+   - <your-hub-url>/api/integrations/google_sheets/callback
+   - <your-hub-url>/api/integrations/bigquery/callback
+6. Create or save the client and copy the Client ID and Client secret. Don't write the secret to a file or log it; give me both values (or paste them into exuvia's Set up dialog at <your-hub-url>/admin?section=integrations if you have it open) so I can click Install.
+```
+
 A person who connects chooses the account, and has to leave the permission
 ticked on Google's page: exuvia refuses a sign-in without it. To read with two
 accounts in one project, use **Manage → Install a copy** with a variable of
@@ -160,6 +182,25 @@ is one for each plugin, so a hub that nears it needs a second client.
    to connect. Local projects can supply an OAuth bearer token through
    `ALPACA_ACCESS_TOKEN`. Keep tokens out of node files.
 
+### Hand it to an agent
+
+Paste this into an agent that can control a browser. Replace `<your-hub-url>`
+with your hub's address (or copy the prompt with your exact callback URL
+already filled in from **Admin → Integrations → Set up → Hand it to an agent**):
+
+```text
+Use browser automation to register an Alpaca Connect OAuth 2.0 app for my exuvia hub's Alpaca Market Data integration at <your-hub-url>.
+
+1. If <your-hub-url> is still a placeholder, ask me for my hub's public URL before going on.
+2. Open https://app.alpaca.markets in the browser. If Alpaca asks to sign in or complete 2FA, pause and let me sign in first.
+3. Open the Alpaca Connect / OAuth Apps section (see https://docs.alpaca.markets/us/docs/registering-your-app if the menu moved) and start creating a new OAuth application.
+4. Name the app "exuvia" (ask me for any required organization, website or description fields), set this exact Redirect URI / Callback URL:
+   <your-hub-url>/api/integrations/alpaca/callback
+   and request only the `data` scope (do not enable trading or account-write scopes).
+5. Ask me to review the form before submitting (Alpaca reviews Connect apps before they work).
+6. Once created, copy the Client ID and Client secret. Don't write the secret to a file or log it; give me both values (or paste them into exuvia's Set up Alpaca Market Data dialog at <your-hub-url>/admin?section=integrations if you have it open) and tell me whether the app is pending review.
+```
+
 ```python
 import exuvia
 
@@ -183,6 +224,42 @@ For public US crypto bars, use
 `alpaca.crypto_bars("BTC/USD", start="2024-01-01", end="2024-12-31")`.
 The [backtest example](https://github.com/rlancer/exuvia/blob/main/examples/alpaca/README.md)
 compares a moving-average strategy with buy and hold after fees and slippage.
+
+## Charles Schwab
+
+1. On a hub, open **Admin → Integrations** and choose **Set up** beside
+   **Charles Schwab**. Register an app at
+   [developer.schwab.com](https://developer.schwab.com) with the exact HTTPS
+   callback URL shown there (Schwab rejects `http://` URLs and trailing
+   slashes) and enable the **Accounts and Trading Production** and **Market
+   Data Production** APIs.
+2. Once Schwab approves the app, enter its App Key as **Client ID** and its
+   Secret as **Client secret** in exuvia and choose **Install**.
+3. In the project, use **Data → Connections & OAuth → Charles Schwab** to
+   connect. Access tokens last 30 minutes and refresh automatically from the
+   7-day refresh token; reconnect every 7 days when the refresh token expires.
+
+### Hand it to an agent
+
+Paste this into an agent that can control a browser. Replace `<your-hub-url>`
+with your hub's HTTPS address (or copy the prompt with your exact callback URL
+already filled in from **Admin → Integrations → Set up → Hand it to an agent**):
+
+```text
+Use browser automation to register a Charles Schwab OAuth 2.0 app for my exuvia hub's Charles Schwab integration at <your-hub-url>.
+
+1. If <your-hub-url> is still a placeholder, ask me for my hub's public HTTPS URL before going on.
+2. Open https://developer.schwab.com in the browser. If Schwab asks to sign in or complete 2FA, pause and let me sign in first.
+3. Go to Dashboard → Apps and click Create App.
+4. Enable both "Accounts and Trading Production" and "Market Data Production", name the app "exuvia", and enter this exact HTTPS Callback URL with no trailing slash (Schwab rejects http:// URLs and trailing slashes):
+   <your-hub-url>/api/integrations/schwab/callback
+5. Ask me to confirm before submitting if there are terms to accept or optional fields to review.
+6. Once created, open the app to copy its App Key (Client ID) and Secret (Client secret). Don't write the secret to a file or log it; give me both values (or paste them into exuvia's Set up Charles Schwab dialog at <your-hub-url>/admin?section=integrations if you have it open) and tell me the app's approval status (Schwab must approve it before sign-in works).
+```
+
+Connected projects receive `SCHWAB_ACCESS_TOKEN` and `SCHWAB_API`
+(`https://api.schwabapi.com`). Keep `SCHWAB_ACCESS_TOKEN` out of node files
+and logs.
 
 ## Live catalog browsing and agent tools
 

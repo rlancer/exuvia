@@ -1377,7 +1377,9 @@ Public data catalogs) and let project nodes fetch data on their behalf:
   `client_secret`). A manifest is a secret-free JSON object with
   `schema_version: 1`, `id`, `name`, `env_var`, and `config` (including optional
   non-secret companion variables in `config.env`, `config.spec` /
-  `config.spec_url`, `config.setup_notes`, `config.packages`, and an optional
+  `config.spec_url`, `config.setup_notes`, `config.agent_setup` for copy-pasteable
+  browser-automation setup instructions with `{callback_url}` / `{hub_url}` /
+  `{name}` / `{scopes}` placeholders, `config.packages`, and an optional
   RFC 7591 `config.registration_url`). When `config.registration_url` is set and
   no `client_id` is supplied, Exuvia automatically registers an OAuth client for
   the hub's callback URL on install. Exuvia bundles read-only
@@ -1389,7 +1391,7 @@ Public data catalogs) and let project nodes fetch data on their behalf:
   paired with `bigquery_public` in **Data → Connections & OAuth**) and
   [**Google Sheets**](data-sources.md#google-sheets) (`GOOGLE_SHEETS_ACCESS_TOKEN`)
   plugins ([setting up Google sign-in](data-sources.md#set-up-google-sign-in)) and
-  a **Charles Schwab** one (`exuvia/plugins/schwab.json`,
+  a [**Charles Schwab**](data-sources.md#charles-schwab) one (`exuvia/plugins/schwab.json`,
   `SCHWAB_ACCESS_TOKEN` + `SCHWAB_API`), and discovers third-party Python packages exposing `exuvia.integrations`
   (manifests), `exuvia.catalogs` (data catalog manifests), or
   `exuvia.connectors` (SQL `-- attach:` connectors) entry points.

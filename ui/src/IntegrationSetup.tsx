@@ -18,8 +18,9 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { integrationApi, type AdminIntegration, type IntegrationPlugin } from "./api";
+import { Code as CodeBlock } from "./Code";
 import { IconCopy } from "./icons";
-import { callbackUrl, copyOf, hostsOf, idProblem, linked, setupOf, sourceOf, variablesOf } from "./integrationCatalog";
+import { agentSetupPrompt, callbackUrl, copyOf, hostsOf, idProblem, linked, setupOf, sourceOf, variablesOf } from "./integrationCatalog";
 import { useCopyToast } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 
@@ -289,6 +290,7 @@ export function InstallDialog({
   const [scopes, setScopes] = useState(String(plugin.config.scopes ?? ""));
   const [clientId, setClientId] = useState(String(plugin.config.client_id ?? ""));
   const [clientSecret, setClientSecret] = useState("");
+  const [how, setHow] = useState<"manual" | "agent">("manual");
   const [more, setMore] = useState(false);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -303,6 +305,7 @@ export function InstallDialog({
   const registers = plugin.supports_dcr && !clientId.trim();
   const url = callbackUrl(slug || plugin.id, location.origin, plugin.callback_url);
   const notes = typeof plugin.config.setup_notes === "string" ? plugin.config.setup_notes : "";
+  const prompt = setup === "client" ? agentSetupPrompt({ name: name.trim() || plugin.name, callbackUrl: url, scopes, config: plugin.config }) : "";
 
   const install = async () => {
     if (busy) return;
@@ -411,8 +414,30 @@ export function InstallDialog({
         )}
         {setup === "client" && (
           <>
-            <Part title="1. Register an app with the provider" about={notes ? <Notes text={notes} /> : <Text>Create an OAuth 2.0 app on the provider&apos;s site, with this callback URL.</Text>}>
-              <CallbackUrl url={url} />
+            <Part title="1. Register an app with the provider">
+              <SegmentedControl
+                size="sm"
+                label="How to register the app"
+                value={how}
+                onChange={(v) => setHow(v === "agent" ? "agent" : "manual")}
+                xstyle={styles.start}
+              >
+                <SegmentedControlItem value="manual" label="By hand" />
+                <SegmentedControlItem value="agent" label="Hand it to an agent" />
+              </SegmentedControl>
+              {how === "manual" ? (
+                <>
+                  {notes ? <Notes text={notes} /> : <Text>Create an OAuth 2.0 app on the provider&apos;s site, with this callback URL.</Text>}
+                  <CallbackUrl url={url} />
+                </>
+              ) : (
+                <VStack gap={2}>
+                  <Text color="secondary">
+                    Paste this into an agent that can control a browser. It sets up the app on the provider&apos;s site and brings back the client ID and secret for step 2.
+                  </Text>
+                  <CodeBlock text={prompt} wrap />
+                </VStack>
+              )}
             </Part>
             <Part title="2. Enter what it gave you" about={<Text>The secret is kept encrypted. Leave it empty if there is none.</Text>}>
               {client}
@@ -709,6 +734,7 @@ export function IntegrationForm({
 }
 
 const styles = stylex.create({
+  start: { alignSelf: "flex-start" },
   // An address or a variable has no spaces to wrap at.
   breaks: { overflowWrap: "anywhere" },
   whole: { flexShrink: 0 },

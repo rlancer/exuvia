@@ -54,10 +54,14 @@ function bundled(id: string, name: string, method: string, description: string, 
 const CATALOG_DOCS: Record<string, string> = { google_sheets: "data-sources/#google-sheets", public_s3: "/datasets/" };
 const bundledCatalogs = catalogs.map((c) =>
   bundled(c.id, c.name, c.integration_id ? "Catalog + OAuth" : "Catalog plugin", c.description, CATALOG_DOCS[c.id] ?? "data-sources/#bundled-data-catalogs"));
+const PLUGIN_DOCS: Record<string, string> = {
+  alpaca: "data-sources/#alpaca-market-data",
+  schwab: "data-sources/#charles-schwab",
+};
 // A plugin that is a catalog's sign-in is in that catalog's entry.
 const bundledPlugins = plugins
   .filter((p) => !catalogs.some((c) => c.integration_id === p.id))
-  .map((p) => bundled(p.id, p.name, "OAuth plugin", p.description, p.id === "alpaca" ? "data-sources/#alpaca-market-data" : oauthDocs));
+  .map((p) => bundled(p.id, p.name, "OAuth plugin", p.description, PLUGIN_DOCS[p.id] ?? oauthDocs));
 const bundledServers = mcpPresets.map((m) => bundled(m.name, m.title, "MCP server", m.description, "agent"));
 export const catalog: { title: string; entries: Entry[] }[] = [
   {

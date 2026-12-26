@@ -1372,3 +1372,36 @@ def test_a_google_permission_left_unticked_is_not_a_connection(tmp_path: Path, m
         assert not connected and "leave every box ticked" in page and wanted.rsplit("/", 1)[-1] in page
         assert connect()[1] is True
         assert connect()[1] is True, "an answer that names no scopes gave what was asked"
+
+
+def test_agent_setup_manifest_and_bundled_plugins() -> None:
+    """Every bundled plugin requiring provider app setup ships browser-automation agent instructions,
+    and custom manifests preserve config.agent_setup through validation and export."""
+    bundled = integrations.discover_plugins()
+    client_plugins = [p for p in bundled if p["needs_client_id"]]
+    assert {p["id"] for p in client_plugins} >= {"alpaca", "bigquery", "google_sheets", "schwab"}
+    for plugin in client_plugins:
+        prompt = plugin["config"].get("agent_setup", "")
+        assert "browser automation" in prompt.lower(), plugin["id"]
+        assert "{callback_url}" in prompt, plugin["id"]
+        assert "{hub_url}" in prompt, plugin["id"]
+
+    # Top-level alias and config field both survive validation and export, truncated to MAX_AGENT_SETUP.
+    raw = {
+        "schema_version": 1,
+        "id": "custom",
+        "name": "Custom",
+        "env_var": "CUSTOM_TOKEN",
+        "agent_setup": "  Use browser automation at https://example.com with {callback_url}.  ",
+        "config": {
+            "authorize_url": "https://example.com/oauth/authorize",
+            "token_url": "https://example.com/oauth/token",
+        },
+    }
+    manifest = integrations.validate_manifest(raw)
+    assert manifest["config"]["agent_setup"] == "Use browser automation at https://example.com with {callback_url}."
+    exported = integrations.export_manifest(manifest)
+    assert exported["config"]["agent_setup"] == manifest["config"]["agent_setup"]
+
+    long_raw = {**raw, "agent_setup": "x" * (integrations.MAX_AGENT_SETUP + 200)}
+    assert len(integrations.validate_manifest(long_raw)["config"]["agent_setup"]) == integrations.MAX_AGENT_SETUP

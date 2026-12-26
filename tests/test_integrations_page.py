@@ -149,6 +149,30 @@ def test_a_plugin_that_needs_a_client_id_is_set_up_managed_and_copied(page):
     wait_for(page, f"!document.querySelector('dialog[open]') && !{named('Manage Globex 2')} && !!{named('Manage Globex')}")
 
 
+def test_agent_setup_instructions_for_bundled_and_custom_plugins(page):
+    """Set up dialogs offer a copy-pasteable browser-automation prompt with the live callback URL."""
+    press(page, "Set up Google Sheets")
+    wait_for(page, f"{DIALOG}.includes('https://hub.example.com/api/integrations/google_sheets/callback')")
+    press(page, "Hand it to an agent")
+    wait_for(page, f"{DIALOG}.includes('Use browser automation to set up a Google OAuth 2.0 Web application client')")
+    assert page.eval(f"{DIALOG}.includes('https://hub.example.com/api/integrations/google_sheets/callback')")
+    assert page.eval(f"{DIALOG}.includes('https://hub.example.com/admin?section=integrations')")
+    assert page.eval(f"!!{named('Copy')}")
+    # Switching back to By hand restores the manual callback URL and link.
+    press(page, "By hand")
+    wait_for(page, f"!!{named('Copy callback URL')}")
+    press(page, "Cancel")
+
+    # A custom plugin with only setup_notes still gets a browser-automation prompt with its portal URL and callback.
+    press(page, "Set up Globex")
+    press(page, "Hand it to an agent")
+    wait_for(page, f"{DIALOG}.includes('https://globex.example.com/apps') && {DIALOG}.includes('https://hub.example.com/api/integrations/globex/callback')")
+    page.size(390, 844)
+    wait_for(page, "innerWidth === 390")
+    assert page.eval("document.documentElement.scrollWidth") == 390
+    press(page, "Cancel")
+
+
 def test_a_failed_save_says_why_and_keeps_what_was_typed(page):
     press(page, "New integration")
     for label, text in (("Name", "Acme"), ("Integration ID", "acme"), ("Environment variable", "1 BAD"), ("Client ID", "made-up"),
