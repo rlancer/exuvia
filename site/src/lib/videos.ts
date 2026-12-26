@@ -59,7 +59,7 @@ export const VIDEOS = {
     docs: "data-sources",
   },
   "sec-research": {
-    id: "VIDEO_ID",
+    id: "U6KtvDqFpbA",
     title: "What could go wrong: how it was made",
     length: "2:49",
     summary: "How 144 annual reports become a page, step by step in one graph: Python fetches them from the SEC, a model sorts the risks into twelve themes, code drops any quote that is not in the report, and a React view shows the rest.",
