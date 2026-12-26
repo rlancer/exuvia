@@ -16,6 +16,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { api, type Column, type ColumnStats, type GraphNode, type Preview, type TableStats } from "./api";
 import { columnChars, MAX_ROWS_HEIGHT, PAGE_ROWS, pagesFor, pagesToDrop, rowWindow } from "./rowWindow";
 import { inlineOnly } from "./chart/inlineOnly";
+import { dayFormat, isDay } from "./chart/localDates";
 import { IconExpand, IconFilter, IconFilterOn, IconSort, IconSortDown, IconSortUp } from "./icons";
 import { DownloadMenu } from "./Export";
 import { saveAs } from "./download";
@@ -859,8 +860,9 @@ export type ChartSelection = { columns: Column[]; rows: unknown[][]; of: number;
 
 type Enc = { field?: unknown; type?: unknown; aggregate?: unknown; bin?: unknown; timeUnit?: unknown } | undefined;
 
-/** A row's value on a continuous axis, as a number (a time as its milliseconds). */
-const asNumber = (v: unknown): number => (typeof v === "number" ? v : v instanceof Date ? v.getTime() : typeof v === "string" ? Date.parse(v) : NaN);
+/** A row's value on a continuous axis, as a number: a time as its milliseconds, a date as the chart reads it (`dayFormat`). */
+const asNumber = (v: unknown): number =>
+  typeof v === "number" ? v : v instanceof Date ? v.getTime() : typeof v === "string" ? Date.parse(isDay(v) ? `${v}T00:00:00` : v) : NaN;
 
 /**
  * The selection a chart gets so it can pick rows, or null when its spec is
@@ -918,7 +920,7 @@ const literal = (v: unknown) => `'${String(v).replace(/'/g, "''")}'`;
 /**
  * A selection's value (as `selectedRows` reads it) as a SQL condition on the
  * output's columns, keeping what `selectedRows` keeps. A time on the chart is
- * the instant the browser read a cell's text as: a date is midnight UTC, a
+ * the instant the chart read a cell's text as: a date is local midnight, a
  * time without a zone is local time, one with a zone is that instant. Null
  * for an empty selection.
  */
@@ -937,11 +939,10 @@ export function selectionWhere(brush: { kind: "interval" | "point"; fields: stri
     const [lo, hi] = [asNumber(got[0]), asNumber(got[1])].sort((a, b) => a - b);
     const type = col.type.toUpperCase();
     if (/WITH TIME ZONE|TIMESTAMPTZ/.test(type)) parts.push(`${c} between to_timestamp(${lo / 1000}) and to_timestamp(${hi / 1000})`);
-    else if (type === "DATE") parts.push(`cast(${c} as timestamp) between make_timestamp(${Math.round(lo * 1000)}) and make_timestamp(${Math.round(hi * 1000)})`);
-    else if (/TIMESTAMP|DATETIME/.test(type)) {
+    else if (type === "DATE" || /TIMESTAMP|DATETIME/.test(type)) {
       // A local instant back to the wall-clock time the cell holds.
       const wall = (ms: number) => Math.round((ms - new Date(ms).getTimezoneOffset() * 60_000) * 1000);
-      parts.push(`${c} between make_timestamp(${wall(lo)}) and make_timestamp(${wall(hi)})`);
+      parts.push(`${type === "DATE" ? `cast(${c} as timestamp)` : c} between make_timestamp(${wall(lo)}) and make_timestamp(${wall(hi)})`);
     } else parts.push(`${c} between ${lo} and ${hi}`);
   }
   return parts.length ? parts.join(" and ") : null;
@@ -1123,6 +1124,7 @@ export function RowsChart({
         "--color-border-emphasized",
         ...SERIES,
       ]);
+      const format = dayFormat(chart, values);
       // Linked to a table: a selection on the chart picks the rows it shows.
       const brush = linked ? chartBrush(chart) : null;
       const spec = {
@@ -1135,7 +1137,7 @@ export function RowsChart({
         ...(brush && {
           params: [brush.kind === "interval" ? { ...brush.param, select: { ...(brush.param.select as object), mark: { fill: series[0], fillOpacity: 0.12, stroke: series[0] } } } : brush.param],
         }),
-        data: { values },
+        data: { values, ...(format && { format }) },
         config: {
           background: "transparent",
           font: getComputedStyle(ref.current!).fontFamily || "sans-serif",

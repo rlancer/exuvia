@@ -38,7 +38,7 @@ SHOW_TOOL: dict[str, Any] = {
             "sql": {"type": "string"},
             "chart": {"type": "object", "description": "e.g. {\"mark\": \"line\", \"encoding\": {...}}; no data, size or colours of its own"},
             "view": {"type": "string", "description": "a view's name, instead of `sql`"},
-            "params": {"type": "object", "description": "run parameters"},
+            "params": {"type": "object", "description": "the project's run parameters; what is picked inside a view is not one"},
         },
         "required": [],
         "additionalProperties": False,
@@ -50,7 +50,8 @@ SHOW_NOTE = """
 
 ## Showing figures in the chat
 - When the answer is figures, show them with `show`: a chart for a trend, a comparison or a distribution, a table for rows to read or look up. Then say in a sentence or two what they mean; don't write the same rows out again as a Markdown table. One figure needs only a sentence.
-- The chat is narrow (about 350px): few series, few columns, short names (`as` in SQL); horizontal bars for long labels, `"title": null` on an axis whose labels say what they are. The chart's `title` is the tool's `title`: leave it out of the spec.
+- The chat is narrow (about 350px): few series, few columns, short names (`as` in SQL); horizontal bars for long labels, `"title": null` on an axis whose labels say what they are. Bars over dates are hairlines without a `timeUnit` (`yearmonth`, `yearmonthdate`) on that axis: give it one, and `"title": null`. The chart's `title` is the tool's `title`: leave it out of the spec.
+- Asked why a figure moved, find what moved it before you answer: break it down by the other columns of the nodes it comes from, those upstream of a view's too (which product, how many, at what price). A cause the data does not show (a season, a campaign) is a guess: leave it out, or say the data can't tell.
 - Asked about a view or a dashboard, or to see one, show it (`view`), with the `params` it was asked for; and after you build or change one here. Where it has an error, show it all the same and say so: fix it only when asked to. Don't build a view to answer a question: a chart does.
 - Give a node a `chart` only when asked to change the node: `show` is for answering."""
 
@@ -208,7 +209,8 @@ def _make_view(ws: "Workspace", args: dict[str, Any]) -> tuple[bool, str, dict[s
         said["error_in_the_browser"] = seen["error"]
     said["note"] = (
         "The user sees the view above your answer: their browser draws it now, so don't tell them to open it or that it has not "
-        "been rendered yet. You don't see it: `query_data` over the nodes it reads for any figure you state."
+        "been rendered yet. You have not seen what is in it: say in a sentence what it is for, and state no figure you did not get from "
+        "`query_data` over the nodes it reads."
     )
     return True, json.dumps(said, default=str, separators=(",", ":")), {
         "shown": _block({"title": info["title"] or name, **{k: v for k, v in args.items() if v}}, params, runs, view=snap)

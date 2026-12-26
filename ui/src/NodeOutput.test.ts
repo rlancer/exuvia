@@ -101,6 +101,11 @@ describe("selectedRows", () => {
     const lo = new Date("2024-01-15T00:00:00"), hi = new Date("2024-03-15T00:00:00");
     expect(selectedRows(brush, { d: [hi, lo], v: [0, 6] }, columns, rows)).toEqual([rows[1]]);
   });
+  it("reads a date as the chart does: local midnight", () => {
+    const days = [["2024-01-01"], ["2024-02-01"]];
+    const at = Date.parse("2024-01-01T00:00:00");
+    expect(selectedRows({ kind: "interval", fields: ["d"] }, { d: [at, at] }, [{ name: "d", type: "DATE" }], days)).toEqual([days[0]]);
+  });
   it("keeps the rows of the picked categories", () => {
     expect(selectedRows({ kind: "point", fields: ["t"] }, { t: ["A"] }, columns, rows)).toEqual([rows[0], rows[2]]);
   });
@@ -122,16 +127,16 @@ describe("selectionWhere", () => {
     expect(selectionWhere({ kind: "interval", fields: ["n"] }, { n: [5, 1] }, columns)).toBe(`"n" between 1 and 5`);
     expect(selectionWhere({ kind: "point", fields: ["t"] }, { t: ["A", "O'Neil"] }, columns)).toBe(`cast("t" as varchar) in ('A', 'O''Neil')`);
   });
-  it("reads times as the browser read the cells: dates in UTC, zoned instants as they are, the rest in local time", () => {
+  it("reads times as the browser read the cells: zoned instants as they are, dates and the rest in local time", () => {
     const lo = Date.parse("2024-01-01T00:00:00Z"), hi = Date.parse("2024-02-01T00:00:00Z");
-    expect(selectionWhere({ kind: "interval", fields: ["day"] }, { day: [lo, hi] }, columns)).toBe(
-      `cast("day" as timestamp) between make_timestamp(${lo * 1000}) and make_timestamp(${hi * 1000})`,
-    );
     expect(selectionWhere({ kind: "interval", fields: ["utc"] }, { utc: [new Date(lo), new Date(hi)] }, columns)).toBe(
       `"utc" between to_timestamp(${lo / 1000}) and to_timestamp(${hi / 1000})`,
     );
     // A local midnight is the wall-clock midnight the cell holds, whatever the zone.
     const local = Date.parse("2024-01-01T00:00:00");
+    expect(selectionWhere({ kind: "interval", fields: ["day"] }, { day: [local, local] }, columns)).toBe(
+      `cast("day" as timestamp) between make_timestamp(${lo * 1000}) and make_timestamp(${lo * 1000})`,
+    );
     expect(selectionWhere({ kind: "interval", fields: ["at"] }, { at: [local, local] }, columns)).toBe(
       `"at" between make_timestamp(${lo * 1000}) and make_timestamp(${lo * 1000})`,
     );
