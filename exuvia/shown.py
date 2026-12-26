@@ -188,6 +188,11 @@ def _make_view(ws: "Workspace", args: dict[str, Any]) -> tuple[bool, str, dict[s
     if name not in ws.graph.views:
         have = ", ".join(f"`{v}`" for v in sorted(ws.graph.views)) or "none"
         return False, f"There is no view named {name}. The project's views: {have}", {}
+    # In a project with no run parameters, one asked for is a choice made inside the view (a region
+    # picked with its buttons): the view is shown, and the model told what it opens on.
+    meant = args.get("params") if not ws.project.params else None
+    if meant:
+        args = {k: v for k, v in args.items() if k != "params"}
     try:
         params = ws.resolve_params(args.get("params"))
         info = ws.view_info(name, params)
@@ -212,6 +217,11 @@ def _make_view(ws: "Workspace", args: dict[str, Any]) -> tuple[bool, str, dict[s
         "been rendered yet. You have not seen what is in it: say in a sentence what it is for, and state no figure you did not get from "
         "`query_data` over the nodes it reads."
     )
+    if meant:
+        said["not_applied"] = (
+            f"{', '.join(map(str, meant))}: not a run parameter, the project has none. The view opens as it does by itself; "
+            "what is picked in it the user picks there."
+        )
     return True, json.dumps(said, default=str, separators=(",", ":")), {
         "shown": _block({"title": info["title"] or name, **{k: v for k, v in args.items() if v}}, params, runs, view=snap)
     }
