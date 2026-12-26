@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DateDay, Decimal, Field, Int64, Schema, Table, Timestamp, TimeUnit, Uint64, Utf8, makeData, makeVector, vectorFromArray } from "apache-arrow";
 import { internal, onRun, rows, run, runStatus, waitForRun, type RunRequest } from "./sdk";
 
@@ -191,5 +191,33 @@ describe("run tracking", () => {
     expect(seen.map((s) => s.status)).toEqual(["queued", "running", "succeeded"]);
     // Calling waitForRun on an already-terminal request resolves immediately.
     await expect(waitForRun("req-42")).resolves.toMatchObject({ id: "req-42", status: "succeeded" });
+  });
+});
+
+describe("useAgentContext", () => {
+  it("tells the page once what every component says, and that nothing is said any more", async () => {
+    const told: unknown[] = [];
+    internal.onContext((c) => told.push(c));
+    internal.context("filter", { region: "North" });
+    internal.context("filter", { region: "South" });
+    internal.context("table", { selected: 3 });
+    await Promise.resolve();
+    expect(told).toEqual([{ region: "South", selected: 3 }]);
+    internal.context("filter", null);
+    internal.context("table", null);
+    await Promise.resolve();
+    expect(told[1]).toBeNull();
+  });
+
+  it("says nothing rather than too much, and warns whoever wrote the view", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const told: unknown[] = [];
+    internal.onContext((c) => told.push(c));
+    internal.context("table", { rows: "x".repeat(5000) });
+    await Promise.resolve();
+    expect(told).toEqual([null]);
+    expect(warn.mock.calls[0][0]).toContain("4000 at most");
+    internal.context("table", null);
+    warn.mockRestore();
   });
 });

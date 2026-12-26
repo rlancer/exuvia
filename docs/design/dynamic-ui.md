@@ -38,13 +38,13 @@ visitors** may not be signed in at all.
 1. **An answer is text** (until item 1 of the roadmap). The chat draws Markdown and one line per tool call.
    `query_data` rows, a chart, `screenshot_view` pictures: the model sees
    them, the person does not.
-2. **The agent does not know what you are looking at.** A message carries the
+2. **The agent does not know what you are looking at** (until item 2). A message carries the
    selected node (`AgentReq.selected`) and nothing else: not the open view, its
    parameters, or what is filtered or selected inside it.
 3. **It cannot ask with anything but prose.** No choices to click, and its
    requests (a variable, a package, a secret) wait on the Settings page, away
    from the conversation that raised them.
-4. **A view shown as an app has no chat.** `AppView.tsx` has Tools and nothing
+4. **A view shown as an app has no chat** (until item 2, for editors). `AppView.tsx` has Tools and nothing
    more, and that is where a dashboard's readers are.
 5. **Outside tools' UI is dropped.** The agent takes text from MCP servers
    (`agent_mcp.py`, `result_text`), and exuvia's own MCP endpoint gives other
@@ -179,7 +179,7 @@ In order. Each item ships alone and is useful alone.
 | | Item | Size | Needs | Done when |
 |---|---|---|---|---|
 | 1 | **Answers with tables, charts and views in them** (done: `exuvia/shown.py`) | M | | An editor asks for a trend and sees a chart in the chat; it is still there after a reload |
-| 2 | **The chat knows the view**: view, parameters, `useAgentContext`; an Ask button on a view shown as an app | M | | "Why is this so high?" on a filtered dashboard is answered for what is filtered |
+| 2 | **The chat knows the view**: view, parameters, `useAgentContext`; an Ask button on a view shown as an app (done: `ui/src/onScreen.ts`, for editors) | M | | "Why is this so high?" on a filtered dashboard is answered for what is filtered |
 | 3 | **Choices and approvals in the chat** | S | 1 | A variable change the agent proposes is approved without leaving the chat |
 | 4 | **Drafts, for editors**: the agent can change a view as a draft, with Keep and Discard | L | | Nothing changes for others until Keep |
 | 5 | **Contributor**: the role, the smaller agent, the budget | L | 2, 4 | A contributor asks and tries a change; every write and run is refused by the server, over HTTP and MCP alike |

@@ -63,6 +63,15 @@ its current version one click away. As in a timeline post, its own parameters,
 downloads and runs are in the current version, in Views.
 `show` is for this chat alone: an MCP client draws its own answers.
 
+**Asking about a view.** With a view open, a question is about it: the message
+carries the view, its run parameters and what the view says is chosen in it
+([`useAgentContext`](views.md#rendering-a-view)), so "why is this so
+high?" is answered for what is filtered. The box above the message names the
+view; take it away to ask about something else. What is on screen is read when
+you send, and nothing is sent until you do. A view shown as an app has an
+**Ask** button that opens the same chat beside it, for people who can edit the
+project, on a server with a model set up.
+
 The model does not carry all of this in every request. It gets the tools for
 nodes, runs, queries and `docs` as they are, and the others behind two more,
 `read` and `write`, as in the

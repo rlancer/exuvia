@@ -26,6 +26,7 @@ import { Overview } from "./Overview";
 import { StartPanel } from "./StartPanel";
 import { keptChat, SidePanel, SideRail, type SideTab } from "./AgentPanel";
 import type { PendingPrompt } from "./agentSession";
+import { useScreen } from "./onScreen";
 import type { OpenView } from "./Views";
 import { FileTree } from "./Files";
 import { useDocs, type DocLinkHandlers } from "./Doc";
@@ -284,6 +285,8 @@ export function Workbench() {
   const came = useCallback(() => setBring(null), []);
   // The view Views mode shows: what Share offers as an app first.
   const shownView = useRef<string | null>(null);
+  // The view in Views mode, for the agent's chat: a question asked there is about it.
+  const onScreen = useScreen();
   const [showCode, setShowCode] = useState(0);
   /** Show what an address names, as the page does when it is opened on it. */
   const openAt = useCallback((at: Landing) => {
@@ -1146,7 +1149,7 @@ export function Workbench() {
                 </Suspense>
               ) : mode === "views" ? (
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
-                  <Views project={project} nodes={nodes} dark={dark} open={viewOpen} onOpenNode={openNode} onShown={viewShown} onPick={(view) => goTo({ page: "views", view })} />
+                  <Views project={project} nodes={nodes} dark={dark} open={viewOpen} onOpenNode={openNode} onShown={viewShown} screen={onScreen.screen} onPick={(view) => goTo({ page: "views", view })} />
                 </Suspense>
               ) : !answered ? (
                 <div />
@@ -1247,6 +1250,8 @@ export function Workbench() {
                 agent={canEdit}
                 model={cfg?.model ?? ""}
                 selected={sel}
+                view={onScreen.view}
+                readView={onScreen.read}
                 hasNodes={nodes.length > 0}
                 onTouch={touch}
                 onSelect={openNode}

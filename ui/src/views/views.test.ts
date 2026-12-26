@@ -114,6 +114,11 @@ describe("evaluateBundle", () => {
 describe("protocol", () => {
   it("accepts only well-formed messages on its channel", () => {
     expect(isToHost({ channel: CHANNEL, type: "ready" })).toBe(true);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: { region: "South" } })).toBe(true);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: null })).toBe(true);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: ["South"] })).toBe(false);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: { rows: "x".repeat(5000) } })).toBe(false);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: { n: 1n } })).toBe(false); // not JSON
     expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "table", args: { node: "prices" } })).toBe(true);
     expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "query", args: { sql: "select 1" } })).toBe(true);
     expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "setParams", args: { params: { as_of: "x" } } })).toBe(true);

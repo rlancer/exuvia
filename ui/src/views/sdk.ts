@@ -4,12 +4,14 @@
  * (see protocol.ts); the host answers only for nodes in the view's `reads`
  * and documents in its `docs`, and does only the actions in its `actions`.
  */
-import { createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { createElement, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { DataType, tableFromIPC, type Table } from "apache-arrow";
 import { decimal, integer } from "../numbers";
 import {
+  AGENT_CONTEXT_CHARS,
   NO_ACTIONS,
   openTarget,
+  type AgentContext,
   type ActionOutcome,
   type ActionResult,
   type ConnectOutcome,
@@ -50,6 +52,7 @@ import { createDocumentViewer, registerDocumentRenderer, resolveFileId } from ".
 export { registerDocumentRenderer };
 
 export type {
+  AgentContext,
   ActionOutcome,
   ActionResult,
   ConnectOutcome,
@@ -108,6 +111,26 @@ const NO_SESSION: ViewSession = {
   actions: NO_ACTIONS,
 };
 
+/** What each `useAgentContext` on the page says, in the order they were mounted. */
+const contexts = new Map<string, AgentContext>();
+let tell: (context: AgentContext | null) => void = () => {};
+let telling = false;
+
+/** Tell the page once, however many components changed theirs together. */
+function tellContext(): void {
+  if (telling) return;
+  telling = true;
+  queueMicrotask(() => {
+    telling = false;
+    const all: AgentContext = Object.assign({}, ...contexts.values());
+    const size = JSON.stringify(all).length;
+    if (size > AGENT_CONTEXT_CHARS) {
+      console.warn(`useAgentContext: ${size} characters is too much to tell the agent (${AGENT_CONTEXT_CHARS} at most), so it is told nothing. Say what is chosen, not the data.`);
+      tell(null);
+    } else tell(size > 2 ? all : null);
+  });
+}
+
 let call: Call = () => Promise.reject(new Error("The view runtime is not connected."));
 let state: State = {
   view: { name: "", title: "", reads: [], docs: [], actions: [] },
@@ -149,6 +172,15 @@ export const internal = {
   },
   session(session: ViewSession) {
     set({ session });
+  },
+  /** Where what the view tells the agent goes, and what one component says (null: nothing any more). */
+  onContext(fn: (context: AgentContext | null) => void) {
+    tell = fn;
+  },
+  context(id: string, said: AgentContext | null) {
+    if (said) contexts.set(id, said);
+    else contexts.delete(id);
+    tellContext();
   },
   refreshing(nodes: string[]) {
     set({ refreshing: nodes });
@@ -468,6 +500,19 @@ export function useParams(): [Params, (p: Params) => Promise<ParamsState>, Param
 /** Who is looking at the view and where, and the actions it may ask for here (see `session`); updates when that changes. */
 export function useSession(): ViewSession {
   return useStore().session;
+}
+
+/** What is chosen or shown in the view right now, for the agent: `useAgentContext({ region, selected })`. The
+ * page passes it on with a question someone asks about the view, and with nothing else; without it the agent
+ * knows only the view and its run parameters. JSON values, a few choices rather than data; several components
+ * may each say theirs. */
+export function useAgentContext(context: AgentContext | null): void {
+  const id = useId();
+  const said = JSON.stringify(context, (_, v: unknown) => (typeof v === "bigint" ? String(v) : v)) ?? "null";
+  useEffect(() => {
+    internal.context(id, JSON.parse(said) as AgentContext | null);
+    return () => internal.context(id, null);
+  }, [id, said]);
 }
 
 /** The view's name, title, reads, docs and actions. */
