@@ -88,6 +88,10 @@ export function toolLabel(it: ToolStep): string {
       const sql = text(i.sql).replace(/\s+/g, " ").slice(0, 80);
       return sql ? `query: ${sql}` : say(["querying the data", "queried the data"]);
     }
+    case "show": {
+      const what = i.chart ? "chart" : "table";
+      return `${say([`drawing a ${what}`, `drew a ${what}`])}${text(i.title) ? `: ${text(i.title)}` : ""}${it.ok === false ? " · failed" : ""}`;
+    }
     case "read_data_file":
       return text(i.path) ? `${say(["looking into", "looked into"])} ${text(i.path)}` : say(["looking at the data files", "looked at the data files"]);
     case "docs":

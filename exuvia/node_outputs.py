@@ -1377,6 +1377,16 @@ class NodeOutputsMixin:
             sql, limit, 0, None, snap["params"], only=reads, pinned=runs, until=at, scope="post", post_id=post_id
         )
 
+    def pinned_query(
+        self, sql: str, runs: dict[str, dict[str, Any]], until: float, params: dict[str, Any], *, key: str, limit: int
+    ) -> dict[str, Any]:
+        """``query`` over the outputs of ``runs`` (node -> its run) instead of
+        the current ones, and their history up to ``until``: what the agent
+        showed in a chat, read again (shown.py). ``key`` names it."""
+        return self._run_pooled_json(
+            sql, limit, 0, False, None, params, only=list(runs), pinned=runs, until=until, scope="shown", post_id=key
+        )
+
     def query(
         self, sql: str, limit: int = 500, params: dict[str, Any] | None = None, offset: int = 0, raw: bool = False
     ) -> dict[str, Any]:

@@ -1,5 +1,5 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
-import type { SavedEvent, Usage } from "./chat";
+import type { SavedEvent, Shown, Usage } from "./chat";
 import type { CompiledBundle, RequestSeen, StepResult, ViewActionEntry, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
@@ -1379,6 +1379,9 @@ export const api = {
   /** One saved conversation's transcript, and whether a turn is running in it. */
   agentChat: (id: string) =>
     req<{ session_id: string; running: boolean; events: SavedEvent[] }>("GET", `/api/agent/${encodeURIComponent(id)}`),
+  /** The rows of a chart or table shown in a conversation: as they were then, or the `current` ones. */
+  shownRows: (chat: string, id: string, current: boolean) =>
+    req<ShownRows>("GET", `/api/agent/${encodeURIComponent(chat)}/shown/${encodeURIComponent(id)}${current ? "?current=true" : ""}`),
   /** Stop the turn running in a conversation. */
   cancelAgent: (id: string) => req<{ ok: boolean }>("POST", `/api/agent/${encodeURIComponent(id)}/cancel`),
   /** Saved versions newest first: one node's, one view's files (deleted ones too), or every file's. */
@@ -2684,13 +2687,22 @@ export interface AgentChat {
   running: boolean;
 }
 
+/** What `api.shownRows` answers. `changed`: nodes whose output is another one since; `gone`: those whose output then is not kept any more (no rows, unless current). */
+export interface ShownRows {
+  columns: Column[];
+  rows: unknown[][];
+  truncated: boolean;
+  changed: string[];
+  gone: string[];
+}
+
 export type AgentEvent =
   | { type: "session"; session_id: string }
   | { type: "thinking" }
   | { type: "text"; text: string }
   | { type: "tool_start"; id: string; name: string }
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string }
+  | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string; shown?: Shown }
   | ({ type: "usage" } & Usage)
   | { type: "error"; error: string }
   | { type: "stopped" }

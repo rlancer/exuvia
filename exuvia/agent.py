@@ -24,7 +24,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, AsyncIterator, NamedTuple
 
-from . import auth, datafiles, docs, feedback, timeline
+from . import auth, datafiles, docs, feedback, shown, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
 from .llm import DYNAMIC_SYSTEM_SPLIT, AnthropicProvider, OpenAICompatProvider, Provider, resolve_provider
@@ -39,6 +39,7 @@ from .project import (
     NODE_NAME, NODE_SUFFIXES, README, VIEW_ACTIONS, VIEW_DIR, _hash, asset_note, coerce_param, doc_path, doc_summary, is_asset,
 )
 from .report import log_tail, node_report
+from .shown import SHOW_NOTE, SHOW_TOOL
 from .locks import LOCKED_TOOLS
 from .workspace import VIEW_STEP_ACTIONS, Workspace, acting_as, check_view_steps
 
@@ -1316,9 +1317,14 @@ def _unquoted(name: str, args: Any) -> Any:
     text (``"reads": "[\\"prices\\"]"``) read as what it is: models send that
     for a tool whose schema they were not given, only its arguments. An
     argument whose schema takes text is never touched."""
-    if name not in _SPECS or not isinstance(args, dict):
+    return _read_as(_SPECS[name]["input_schema"], args) if name in _SPECS else args
+
+
+def _read_as(schema: dict[str, Any], args: Any) -> Any:
+    """``_unquoted`` for the arguments ``schema`` describes."""
+    if not isinstance(args, dict):
         return args
-    props, out = _SPECS[name]["input_schema"].get("properties", {}), dict(args)
+    props, out = schema.get("properties", {}), dict(args)
     for key, value in args.items():
         want = _JSON_TYPES.get(props.get(key, {}).get("type")) if isinstance(props.get(key, {}).get("type"), str) else None
         if want is None or not isinstance(value, str):
@@ -1523,15 +1529,16 @@ class Agent:
         return [t for t in self.tools() if t["name"] not in skip]
 
     def _offered_tools(self) -> list[dict[str, Any]]:
-        """The tool list the model is given: _model_tools, compact
-        (guide.compact_tools) when this agent is."""
+        """The tool list the model is given: _model_tools and `show` (whose
+        blocks only this chat draws), compact (guide.compact_tools) when this
+        agent is."""
         if not self.compact:
-            return self._model_tools()
+            return [SHOW_TOOL, *self._model_tools()]
         from . import render
 
         # The tool that answers with pictures stays by name: llm.py clears old results, all but that tool's, by it.
         pictures = (AnthropicProvider.PICTURE_TOOL,) if render.available() else ()
-        return compact_tools([GUIDE_TOOL, *self._model_tools()], READ_TOOLS.__contains__, pictures)
+        return compact_tools([GUIDE_TOOL, SHOW_TOOL, *self._model_tools()], READ_TOOLS.__contains__, ("show", *pictures))
 
     async def _dispatch(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
         spec = _SPECS.get(name)
@@ -2744,10 +2751,17 @@ class Agent:
         problem = topic_problem(args["topic"])
         return (False, problem) if problem else (True, self.topic(args["topic"]))
 
+    async def _show(self, args: Any) -> tuple[bool, str, dict[str, Any]]:
+        """The ``show`` tool: a chart or a table for the chat to draw (shown.py)."""
+        args = _read_as(SHOW_TOOL["input_schema"], args)
+        if problem := _input_problem(SHOW_TOOL["input_schema"], args):
+            return False, f"INVALID_INPUT: {problem}. {_takes('show', SHOW_TOOL['input_schema'])}", {}
+        return await asyncio.to_thread(shown.make, self.ws, args)
+
     def _system_for_model(self) -> str:
         """System prompt with an explicit cache boundary between static and dynamic sections."""
         static = compact_system() if self.compact else SYSTEM
-        return static + DYNAMIC_SYSTEM_SPLIT + self._dynamic_instructions()
+        return static + SHOW_NOTE + DYNAMIC_SYSTEM_SPLIT + self._dynamic_instructions()
 
     def _run_identity_note(self) -> str:
         """Configured run-identity audiences and how nodes call verified
@@ -2923,6 +2937,8 @@ class Agent:
                     elif name == "guide":
                         ok, text = self.guide(args or {})
                         extra = {}
+                    elif name == "show":
+                        ok, text, extra = await self._show(args)
                     else:
                         ok, text, extra = await self.call_tool(name, args, reader=reader)
                     # Pictures go to the model, not into the transcript the workbench keeps.
@@ -3302,6 +3318,8 @@ def _ui_input(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"path": args.get("path"), "lines": src.count("\n") + 1}
     if name in ("edit_node", "edit_file", "edit_doc", "edit_view_file"):  # not the strings: a transcript keeps what the change was, not its text
         return {k: args[k] for k in ("name", "path") if k in args}
+    if name == "show":  # the rest is in what it showed
+        return {"title": args.get("title"), "chart": bool(args.get("chart"))}
     if name == "interact_view":
         steps = args.get("steps")
         return {"name": args.get("name"), "steps": len(steps) if isinstance(steps, list) else 0}

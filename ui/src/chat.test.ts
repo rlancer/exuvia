@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatKey, itemsOf, usageOf, usageText } from "./chat";
+import { blocks, chatKey, itemsOf, usageOf, usageText } from "./chat";
 
 describe("itemsOf", () => {
   it("redraws a saved conversation", () => {
@@ -33,6 +33,32 @@ describe("itemsOf", () => {
         { type: "thinking" } as never,
       ]),
     ).toEqual([{ kind: "tool", id: "x", name: "read_node", ok: false, summary: "not found", node: undefined }]);
+  });
+});
+
+describe("blocks", () => {
+  const shown = { id: "b1", title: "Sales", sql: "select 1", chart: null, at: 1 };
+  const result = (id: string, name: string, over = {}) => ({ type: "tool_result" as const, id, name, ok: true, summary: "{}", ...over });
+
+  it("lists the steps together, and puts what one showed where it was shown", () => {
+    const items = itemsOf([
+      { type: "tool", id: "c1", name: "list_nodes" },
+      result("c1", "list_nodes"),
+      { type: "tool", id: "c2", name: "query_data" },
+      result("c2", "query_data"),
+      { type: "tool", id: "c3", name: "show", input: { title: "Sales" } },
+      result("c3", "show", { shown }),
+      { type: "text", text: "They rose." },
+    ]);
+    const drawn = blocks(items);
+    expect(drawn.map((b) => b.kind)).toEqual(["tools", "shown", "ai"]);
+    expect(drawn[0]).toMatchObject({ tools: [{ id: "c1" }, { id: "c2" }] });
+    expect(drawn[1]).toEqual({ kind: "shown", shown });
+  });
+
+  it("keeps one that could not be shown among the steps", () => {
+    const items = itemsOf([{ type: "tool", id: "c1", name: "show" }, result("c1", "show", { ok: false })]);
+    expect(blocks(items).map((b) => b.kind)).toEqual(["tools"]);
   });
 });
 
