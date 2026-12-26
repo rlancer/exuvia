@@ -52,18 +52,17 @@ export const requestTitle = (r: { name: string; origin: string }) =>
 /** A proposed change's title: who proposes changing which variable. */
 export const changeTitle = (c: { name: string; origin: string }) => `${asker(c.origin)} proposes changing ${c.name}`;
 
-/** What a proposed change does, in words: from what to what, why, and that nothing changes until it is approved. */
-export function ChangeDescription({ change: c }: { change: EnvChange }) {
+/** What a proposed change does, in words: from what to what, why, and, while it waits, that nothing changes until it is approved. */
+export function ChangeDescription({ change: c, waiting = true }: { change: Omit<EnvChange, "origin" | "at">; waiting?: boolean }) {
   return (
     <VStack gap={1}>
       <Text type="supporting">
-        {c.current === null ? "Not set now" : <>From <Text type="code" xstyle={styles.code}>{c.current}</Text></>}
-        {" to "}
+        {c.current === null ? `${waiting ? "Not set now. " : ""}New value: ` : <>From <Text type="code" xstyle={styles.code}>{c.current}</Text> to </>}
         <Text type="code" xstyle={styles.code}>{c.value}</Text>
         {c.source ? ` (now from the ${c.source}: approving sets the project's own value, which replaces it)` : ""}.
       </Text>
       <Text type="supporting" color="secondary">
-        {because(c.reason)}Nothing changes until you approve it.
+        {because(c.reason)}{waiting && "Nothing changes until you approve it."}
       </Text>
     </VStack>
   );

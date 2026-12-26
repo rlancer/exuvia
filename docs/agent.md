@@ -72,6 +72,21 @@ you send, and nothing is sent until you do. A view shown as an app has an
 **Ask** button that opens the same chat beside it, for people who can edit the
 project, on a server with a model set up.
 
+**Answering it in the chat.** Where a request can be read in ways that lead
+to different work, the agent asks with `ask`: a question with up to six
+answers. Click one, or write your own; either is your next message. What it
+may not do by itself waits on a card in the chat: a new value for a
+[variable](environment.md#when-the-agent-wants-a-setting-changed)
+(**Approve**, **Decline**), a
+[secret](environment.md#when-the-agent-needs-a-key), whose value you type on
+the card (it goes to the project's variables, never into the conversation),
+or [packages](packages.md) (**Install**, **Dismiss**). Only the click
+approves; writing "yes" does not. When you approve on a card, the agent is
+told and goes on from there, once nothing else it asked for still waits. A no
+starts nothing: it hears of it with your next message, as it does of an
+answer given on the **Settings** page, where the same requests are listed.
+The card keeps what was answered, when and by whom.
+
 The model does not carry all of this in every request. It gets the tools for
 nodes, runs, queries and `docs` as they are, and the others behind two more,
 `read` and `write`, as in the

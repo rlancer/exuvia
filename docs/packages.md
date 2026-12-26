@@ -33,7 +33,7 @@ hand. exuvia picks the change up on the next run.
 with `environment: true` it also lists every package installed where nodes
 import from, with its version, so the agent can check before it asks. On a
 node that fails for want of a package it asks for
-it, and the request waits under Packages on the Settings page (a count on
+it, and the request waits on a card in the built-in agent's chat and under Packages on the Settings page (a count on
 the gear), with the agent's reason, for someone to install or dismiss it. Set `EXUVIA_AGENT_PACKAGES=install` to
 let the agent add packages itself, or `off` to keep it from asking. MCP
 clients get the same tools and the same rule.

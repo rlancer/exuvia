@@ -41,6 +41,7 @@ const WHOLE: Record<string, [string, string]> = {
   describe_project: ["describing the project", "described the project"],
   version: ["checking the exuvia version", "checked the exuvia version"],
   guide: ["reading the guide", "read the guide"],
+  ask: ["asking you something", "asked you something"],
 };
 
 /** The same for a tool that acts on something it names: the words that go before the name. */

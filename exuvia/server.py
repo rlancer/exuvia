@@ -36,7 +36,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving, shown
+from . import _STARTED, __version__, asked, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving, shown
 from .activity import ActivityStore
 from .audit import AuditMiddleware, AuditStore
 from .apphosts import AppStore, apps_config
@@ -343,6 +343,15 @@ def project_router(
             "running": session_id in ctx.agent.running,
             "events": ctx.agent.transcript(session_id),
         }
+
+    @r.get("/agent/{session_id}/asked")
+    def agent_asked(session_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Where each request made in a conversation of the caller's own (a
+        ``tool_result`` event's ``asked``) stands, by its ``id``: whether it
+        still waits for a person, or what they answered. Answered through
+        /env and /packages."""
+        _own_chat(ctx, session_id)
+        return asked.states(ctx.ws, ctx.agent.transcript(session_id))
 
     def _shown(ctx: Ctx, session_id: str, block_id: str) -> dict[str, Any]:
         """What was shown in a conversation of the caller's own."""

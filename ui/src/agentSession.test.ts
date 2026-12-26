@@ -407,6 +407,16 @@ describe("agentSession (#735)", () => {
     expect(states).toEqual([false, true]);
   });
 
+  it("leaves what is being typed when a message is sent by a click", async () => {
+    const h = harness();
+    h.draft = "half a thought";
+    await h.session.send("By week", true);
+    expect(h.stream.mock.calls[0][0].message).toBe("By week");
+    expect(h.draft).toBe("half a thought");
+    await h.session.send("typed");
+    expect(h.draft).toBe("");
+  });
+
   it("merges queued prompts into existing drafts without duplicating identical text", () => {
     expect(mergeDraft("", "hello")).toBe("hello");
     expect(mergeDraft("  ", "hello")).toBe("hello");

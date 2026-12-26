@@ -408,16 +408,18 @@ def test_the_agent_asks_for_a_secret_by_name_only(tmp_path):
     ws = Workspace(tmp_path)
     agent = Agent(ws)
 
-    def call(name, args):
+    def call(name, args, origin="agent"):
         async def go():
             ws.bus.bind(asyncio.get_running_loop())
-            return await agent.call_tool(name, args)
+            return await agent.call_tool(name, args, origin)
 
         return asyncio.run(go())
 
+    ok, text, _ = call("request_secret", {"name": "FRED_API_KEY", "reason": "the rates node"}, "mcp")
+    assert ok and "exuvia env set FRED_API_KEY" in json.loads(text)["message"]
     ok, text, _ = call("request_secret", {"name": "FRED_API_KEY", "reason": "the rates node"})
     res = json.loads(text)
-    assert ok and res["status"] == "requested" and "exuvia env set FRED_API_KEY" in res["message"]
+    assert ok and res["status"] == "requested" and "a card in this chat takes the value" in res["message"]
     assert "value" not in json.loads(json.dumps(res))  # there is nowhere to put one
     [req] = ws.env_state()["requests"]
     assert (req["name"], req["reason"], req["origin"]) == ("FRED_API_KEY", "the rates node", "agent")
@@ -467,7 +469,7 @@ def test_the_agent_proposes_a_plain_change_and_nothing_changes_until_approved(tm
 
     res = ask()
     assert (res["status"], res["current"], res["value"]) == ("pending", "false", "true")
-    assert "Nothing changes until the user approves" in res["message"]
+    assert "a card in this chat asks the user. Nothing changes until they approve it" in res["message"]
     [change] = ws.env_state()["changes"]
     assert {k: change[k] for k in ("name", "value", "current", "reason", "origin")} == {
         "name": "AUTO_PUBLISH_ENABLED", "value": "true", "current": "false",

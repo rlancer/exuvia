@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blocks, chatKey, itemsOf, usageOf, usageText } from "./chat";
+import { answeredText, approvedText, blocks, chatKey, itemsOf, requestsOf, usageOf, usageText, type Asked, type AskedEnv, type SavedEvent } from "./chat";
 
 describe("itemsOf", () => {
   it("redraws a saved conversation", () => {
@@ -59,6 +59,44 @@ describe("blocks", () => {
   it("keeps one that could not be shown among the steps", () => {
     const items = itemsOf([{ type: "tool", id: "c1", name: "show" }, result("c1", "show", { ok: false })]);
     expect(blocks(items).map((b) => b.kind)).toEqual(["tools"]);
+  });
+});
+
+describe("what the agent asks", () => {
+  const env: AskedEnv = { id: "a1", kind: "env", name: "LIMIT", value: "10", current: "5", reason: "more rows", at: 1 };
+  const asks = (id: string, asked: Asked): SavedEvent[] => [
+    { type: "tool", id, name: "ask" },
+    { type: "tool_result", id, name: "ask", ok: true, asked },
+  ];
+
+  it("draws a request once: asked for again unchanged, it is a step", () => {
+    const items = itemsOf([
+      { type: "user", text: "raise it" },
+      ...asks("c1", env),
+      ...asks("c2", { ...env, id: "a2" }),
+      { type: "user", text: "more" },
+      ...asks("c3", { ...env, id: "a3", value: "20", at: 2 }),
+    ]);
+    expect(blocks(items).map((b) => b.kind)).toEqual(["user", "request", "tools", "user", "request"]);
+    expect(requestsOf(items).map((a) => a.id)).toEqual(["a1", "a2", "a3"]);
+    expect(requestsOf(items, true).map((a) => a.id)).toEqual(["a3"]);
+  });
+
+  it("answers a choice with the message after it", () => {
+    const events = asks("c1", { id: "q1", kind: "choice", question: "Which period?", options: ["By month", "By week"] });
+    expect(blocks(itemsOf(events))[0]).not.toHaveProperty("reply");
+    const drawn = blocks(itemsOf([...events, { type: "user", text: "By week" }, { type: "user", text: "please" }]));
+    expect(drawn[0]).toMatchObject({ kind: "choice", reply: "By week" });
+    expect(requestsOf(itemsOf(events))).toEqual([]);
+  });
+
+  it("says what became of a request", () => {
+    const ago = () => "2m ago";
+    expect(answeredText(env, { status: "approved", by: "Ada", at: 5 }, ago)).toBe("Approved 2m ago by Ada");
+    expect(answeredText(env, { status: "declined", by: null, at: 5 }, ago)).toBe("Declined 2m ago");
+    expect(answeredText(env, { status: "set" }, ago)).toBe("LIMIT has this value now");
+    expect(answeredText(env, { status: "gone" }, ago)).toMatch(/^No longer waiting/);
+    expect(approvedText(env)).toBe("I approved the change to LIMIT.");
   });
 });
 

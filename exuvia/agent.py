@@ -24,7 +24,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, AsyncIterator, NamedTuple
 
-from . import auth, datafiles, docs, feedback, shown, timeline
+from . import asked, auth, datafiles, docs, feedback, shown, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
 from .llm import DYNAMIC_SYSTEM_SPLIT, AnthropicProvider, OpenAICompatProvider, Provider, resolve_provider
@@ -1310,6 +1310,12 @@ def _packages_how() -> str:
     )
 
 
+# After a request made in the built-in agent's chat.
+IN_CHAT = (
+    "Tell them in a sentence what it is for. What they write is not an answer to it, only their click is, and you are told "
+    "of it: end your turn if the rest waits for it."
+)
+
 _JSON_TYPES: dict[str, Any] = {"array": list, "object": dict, "integer": int, "number": (int, float), "boolean": bool}
 
 
@@ -1454,6 +1460,10 @@ class Agent:
         self.chat_seen: dict[str, dict[tuple[str, ...], str | None]] = {}
         # Who started each conversation this process has run a turn of: a new one is saved only as that turn ends.
         self._starters: dict[str, Starter] = {}
+        # The conversation each request that waits for a person was made in (asked.key): in memory, as the requests are.
+        self._requests: dict[tuple[str, str, float], str] = {}
+        ws.on_answer = self._on_answer
+        ws.packages.on_answer = lambda name, at, status: self._on_answer("packages", name, at, status, auth.current_id())
 
     @property
     def enabled(self) -> bool:
@@ -1530,16 +1540,18 @@ class Agent:
         return [t for t in self.tools() if t["name"] not in skip]
 
     def _offered_tools(self) -> list[dict[str, Any]]:
-        """The tool list the model is given: _model_tools and `show` (whose
-        blocks only this chat draws), compact (guide.compact_tools) when this
-        agent is."""
+        """The tool list the model is given: _model_tools, and `show` and
+        `ask` (whose blocks only this chat draws), compact
+        (guide.compact_tools) when this agent is."""
         if not self.compact:
-            return [SHOW_TOOL, *self._model_tools()]
+            return [SHOW_TOOL, asked.ASK_TOOL, *self._model_tools()]
         from . import render
 
         # The tool that answers with pictures stays by name: llm.py clears old results, all but that tool's, by it.
         pictures = (AnthropicProvider.PICTURE_TOOL,) if render.available() else ()
-        return compact_tools([GUIDE_TOOL, SHOW_TOOL, *self._model_tools()], READ_TOOLS.__contains__, ("show", *pictures))
+        return compact_tools(
+            [GUIDE_TOOL, SHOW_TOOL, asked.ASK_TOOL, *self._model_tools()], READ_TOOLS.__contains__, ("show", "ask", *pictures)
+        )
 
     async def _dispatch(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
         spec = _SPECS.get(name)
@@ -2194,6 +2206,7 @@ class Agent:
 
     def _tool_request_secret(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
+        extra: dict[str, Any] = {}
         try:
             res = ws.request_env_var(args["name"], args.get("reason") or "", origin)
         except EnvError as e:
@@ -2201,7 +2214,12 @@ class Agent:
         if res["status"] == "set":
             res["message"] = f"{res['name']} is already set: nodes read it with os.environ[{res['name']!r}]."
         else:
+            at = res.pop("at")
+            extra = asked.block("secret", name=res["name"], reason=res["reason"], at=at) if origin == "agent" else {}
             res["message"] = (
+                f"Asked the user to set {res['name']}: a card in this chat takes the value (it is stored encrypted and "
+                f"never shown to you). {IN_CHAT}"
+                if extra else
                 f"Asked the user to set {res['name']}. It waits for them on the workbench's Settings page, under Environment, "
                 f"where they enter the value (it is stored encrypted and never shown to you). From a terminal "
                 f"they can run `exuvia env set {res['name']}` instead. Tell them, without asking for the value; "
@@ -2218,7 +2236,9 @@ class Agent:
                         f" Note: hub integration `{match['id']}` ({match['name']}) populates `{res['name']}` — "
                         "a project editor can connect it in Data → Connections & OAuth instead of pasting a raw token."
                     )
-        return True, json.dumps(res), {}
+                    if extra:
+                        extra["asked"]["integration"] = match["name"]
+        return True, json.dumps(res), extra
 
     def _tool_request_env(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -2226,7 +2246,8 @@ class Agent:
             res = ws.propose_env_change(args["name"], str(args.get("value") or ""), args.get("reason") or "", origin)
         except EnvError as e:
             return False, str(e), {}
-        var, was = res["name"], res["current"]
+        var, was, at = res["name"], res["current"], res.pop("at", None)
+        extra: dict[str, Any] = {}
         shown = "not set" if was is None else repr(was)
         if res.get("source") in ("group", "hub"):
             shown += f", from the {res['source']}; the project's own value would replace it"
@@ -2239,13 +2260,19 @@ class Agent:
                 f"The user declined changing {var} to {res['value']!r}; it stays {shown}. "
                 "Don't ask again unless they tell you to."
             )
+        elif origin == "agent":
+            extra = asked.block("env", name=var, value=res["value"], current=was, reason=res["reason"], at=at)
+            res["message"] = (
+                f"Proposed changing {var} ({shown}) to {res['value']!r}: a card in this chat asks the user. Nothing "
+                f"changes until they approve it there. {IN_CHAT}"
+            )
         else:
             res["message"] = (
                 f"Proposed changing {var} ({shown}) to {res['value']!r}. Nothing changes until the user approves "
                 "it on the workbench's Settings page, under Environment. Tell them; call request_env again with "
                 "the same value to see whether they approved it, then run the node."
             )
-        return True, json.dumps(res), {}
+        return True, json.dumps(res), extra
 
     @staticmethod
     def _resource_usage(item: dict[str, Any]) -> str:
@@ -2335,6 +2362,11 @@ class Agent:
             )
         except PackagesError as e:
             return False, str(e)[-3000:], {}
+        if res["status"] == "requested" and origin == "agent":
+            what = ", ".join(res["packages"])
+            return True, f"Requested {what}: a card in this chat asks the user. {IN_CHAT}", asked.block(
+                "packages", name=what, packages=res["packages"], reason=res["reason"], request=res["id"], at=res["at"]
+            )
         if res["status"] == "requested":
             text = (
                 f"Requested {', '.join(res['packages'])}. A person approves it on the workbench's Settings page, under Packages; "
@@ -2583,11 +2615,21 @@ class Agent:
         transcript.append({"type": "user", "text": message, "at": time.time()})
         self.active += 1
         toolbox: Toolbox | None = None
+        news, failed = asked.untold(transcript), False
         try:
             toolbox = await self._toolbox()
-            async for ev in self._loop(provider, history, message, self._on_screen(selected, view), toolbox, f"chat:{session_id}"):
+            async for ev in self._loop(
+                provider, history, message, self._on_screen(selected, view, news), toolbox, f"chat:{session_id}"
+            ):
+                request = ev.get("asked")
+                if request and request["kind"] != "choice":
+                    self._requests[asked.key(request)] = session_id
+                failed = failed or ev["type"] == "error"
                 _record(transcript, ev)
                 yield ev
+            if not failed:  # a failed turn is taken out of the model's history, what it was told with it
+                for answered in news:
+                    answered["told"] = True
         except asyncio.CancelledError:
             transcript.append({"type": "stopped"})  # an answer cut short says so after a reload too
             raise
@@ -2596,8 +2638,7 @@ class Agent:
             if toolbox is not None:
                 await toolbox.close()
             # Conversations are part of the project: they survive restarts.
-            seen = [[list(k), v] for k, v in self.chat_seen.get(session_id, {}).items()]
-            self.ws.store.save_agent_session(session_id, history, transcript, by, by_user, seen)
+            self._save(session_id, history, transcript, by, by_user)
             self.ws.bus.publish({"type": "agent", "session_id": session_id, "starter": starter})
         yield {"type": "done"}
 
@@ -2679,6 +2720,24 @@ class Agent:
             self.chat_seen[session_id] = {tuple(k): v for k, v in saved["seen"]} if saved else {}
         return self.sessions[session_id], self.transcripts[session_id]
 
+    def _save(
+        self, session_id: str, history: list[Any], transcript: list[dict[str, Any]], by: str | None = None, by_user: str | None = None
+    ) -> None:
+        seen = [[list(k), v] for k, v in self.chat_seen.get(session_id, {}).items()]
+        self.ws.store.save_agent_session(session_id, history, transcript, by, by_user, seen)
+
+    def _on_answer(self, kind: str, name: str, at: float, status: str, by: str | None) -> None:
+        """A person answered a request, wherever they did: the conversation
+        it was made in keeps the answer, and its next turn is told."""
+        which = (kind, name, at)
+        session_id = self._requests.pop(which, None)
+        if session_id is None:
+            return
+        history, transcript = self._load(session_id)
+        # A turn that runs saves the conversation as it ends; one deleted since stays deleted.
+        if asked.record(transcript, which, status, by) and session_id not in self.running:
+            self._save(session_id, history, transcript)
+
     def conversations(self, *, user: str | None = None, name: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         """The saved conversations, the latest first (all, or one person's:
         by user id or by name), each with whether a turn is running in it now."""
@@ -2754,6 +2813,13 @@ class Agent:
         problem = topic_problem(args["topic"])
         return (False, problem) if problem else (True, self.topic(args["topic"]))
 
+    def _ask(self, args: Any) -> tuple[bool, str, dict[str, Any]]:
+        """The ``ask`` tool: a question with answers to click (asked.py)."""
+        args = _read_as(asked.ASK_TOOL["input_schema"], args)
+        if problem := _input_problem(asked.ASK_TOOL["input_schema"], args):
+            return False, f"INVALID_INPUT: {problem}. {_takes('ask', asked.ASK_TOOL['input_schema'])}", {}
+        return asked.choice(args)
+
     async def _show(self, args: Any) -> tuple[bool, str, dict[str, Any]]:
         """The ``show`` tool: a chart, a table or a view for the chat to draw (shown.py)."""
         args = _read_as(SHOW_TOOL["input_schema"], args)
@@ -2764,7 +2830,7 @@ class Agent:
     def _system_for_model(self) -> str:
         """System prompt with an explicit cache boundary between static and dynamic sections."""
         static = compact_system() if self.compact else SYSTEM
-        return static + SHOW_NOTE + DYNAMIC_SYSTEM_SPLIT + self._dynamic_instructions()
+        return static + SHOW_NOTE + asked.ASK_NOTE + DYNAMIC_SYSTEM_SPLIT + self._dynamic_instructions()
 
     def _run_identity_note(self) -> str:
         """Configured run-identity audiences and how nodes call verified
@@ -2874,12 +2940,13 @@ class Agent:
             )
         return out
 
-    def _on_screen(self, selected: str | None, view: dict[str, Any] | None) -> str:
+    def _on_screen(self, selected: str | None, view: dict[str, Any] | None, answered: list[dict[str, Any]] | None = None) -> str:
         """What the person has on screen as they write, told to the model
         after their message: the view they look at (``{name, params,
         context}``, the page's word for it) and the node selected. Names
-        nothing the project doesn't have."""
-        said = []
+        nothing the project doesn't have. Before it, the requests they have
+        ``answered`` since it last heard (asked.py)."""
+        said = [asked.said(a, _as_data) for a in answered or []]
         if view and view.get("name") in self.ws.graph.views:
             said.append(self._view_on_screen(view))
         if selected and selected in self.ws.graph.nodes:
@@ -2931,6 +2998,7 @@ class Agent:
             tools = [*tools, *toolbox.tools]
 
         summarize = isinstance(provider, OpenAICompatProvider)
+        question = None  # what `ask` asked: the turn ends there
         calls: list[Any] = []  # the calls of the round being run, until their results are in the history
         results: list[Any] = []
         answered = False  # the model has answered in this turn: a stopped turn keeps what it did
@@ -2975,6 +3043,9 @@ class Agent:
                         extra = {}
                     elif name == "show":
                         ok, text, extra = await self._show(args)
+                    elif name == "ask":
+                        ok, text, extra = self._ask(args)
+                        question = args["question"] if ok else question
                     else:
                         ok, text, extra = await self.call_tool(name, args, reader=reader)
                     # Pictures go to the model, not into the transcript the workbench keeps.
@@ -2985,6 +3056,10 @@ class Agent:
                     results.append((call.id, text, not ok, images) if images else (call.id, text, not ok))
                 provider.add_tool_results(history, results)
                 calls = []
+                if question:
+                    # Not every provider takes a person's message right after a tool's result.
+                    history.append({"role": "assistant", "content": question})
+                    break
             else:  # never a turn without tool calls: say why it stopped, or it looks finished
                 yield {
                     "type": "error",
@@ -3361,6 +3436,8 @@ def _ui_input(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"path": args.get("path"), "lines": src.count("\n") + 1}
     if name in ("edit_node", "edit_file", "edit_doc", "edit_view_file"):  # not the strings: a transcript keeps what the change was, not its text
         return {k: args[k] for k in ("name", "path") if k in args}
+    if name == "ask":  # the rest is in what it asked
+        return {}
     if name == "show":  # the rest is in what it showed
         return {"title": args.get("title"), "chart": bool(args.get("chart")), "view": args.get("view")}
     if name == "interact_view":

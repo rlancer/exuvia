@@ -1,6 +1,6 @@
 # Dynamic UI: asking a view, and changing it without breaking it
 
-Status: **items 1 and 2 of the roadmap are built, the rest is a proposal**
+Status: **items 1 to 3 of the roadmap are built, the rest is a proposal**
 (December 2026). "Decisions for
 the owner" lists what has to be settled first. Code references are to
 `6c3aef9`.
@@ -42,7 +42,7 @@ visitors** may not be signed in at all.
 2. **The agent does not know what you are looking at** (until item 2). A message carries the
    selected node (`AgentReq.selected`) and nothing else: not the open view, its
    parameters, or what is filtered or selected inside it.
-3. **It cannot ask with anything but prose.** No choices to click, and its
+3. **It cannot ask with anything but prose** (until item 3). No choices to click, and its
    requests (a variable, a package, a secret) wait on the Settings page, away
    from the conversation that raised them.
 4. **A view shown as an app has no chat** (until item 2, for editors). `AppView.tsx` has Tools and nothing
@@ -181,7 +181,7 @@ In order. Each item ships alone and is useful alone.
 |---|---|---|---|---|
 | 1 | **Answers with tables, charts and views in them** (done: `exuvia/shown.py`) | M | | An editor asks for a trend and sees a chart in the chat; it is still there after a reload |
 | 2 | **The chat knows the view**: view, parameters, `useAgentContext`; an Ask button on a view shown as an app (done: `ui/src/onScreen.ts`, for editors) | M | | "Why is this so high?" on a filtered dashboard is answered for what is filtered |
-| 3 | **Choices and approvals in the chat** | S | 1 | A variable change the agent proposes is approved without leaving the chat |
+| 3 | **Choices and approvals in the chat** (done: `exuvia/asked.py`) | S | 1 | A variable change the agent proposes is approved without leaving the chat |
 | 4 | **Drafts, for editors**: the agent can change a view as a draft, with Keep and Discard | L | | Nothing changes for others until Keep |
 | 5 | **Contributor**: the role, the smaller agent, the budget | L | 2, 4 | A contributor asks and tries a change; every write and run is refused by the server, over HTTP and MCP alike |
 | 6 | **Share here and Suggest**, with review and an email to the owner | L | 5 | A suggestion is accepted over a view that changed meanwhile, and neither change is lost |
