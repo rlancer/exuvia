@@ -1,0 +1,66 @@
+/* The page's theme variables (--text, --muted, --line, --panel, --accent, ...) follow exuvia's light and dark mode. */
+.desk { padding: 16px; max-width: 1320px; margin: 0 auto; font-size: 13.5px; line-height: 1.5; }
+.desk header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 14px; }
+.desk p { margin: 0 0 6px; }
+.desk h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+.desk h3 { font-size: 13.5px; font-weight: 600; margin: 0 0 2px; }
+.desk h3 .muted { font-weight: 400; margin-left: 6px; }
+.muted { color: var(--muted); font-size: 12.5px; }
+.error { color: var(--failed); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
+.desk button, .desk input, .desk select { font: inherit; color: var(--text); }
+.desk :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.tabs { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tabs button { border: 0; background: none; padding: 6px 16px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--text); color: var(--bg); }
+
+.columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.scroll { overflow-x: auto; margin: 8px 0 26px; }
+.heat { border-collapse: separate; border-spacing: 2px; width: 100%; font-size: 12.5px; }
+.heat th { font-weight: 400; text-align: center; color: var(--muted); padding: 2px 4px; }
+.heat th[scope="row"], .heat th:first-child { text-align: left; color: var(--text); padding-left: 0; }
+.heat td { padding: 0; }
+/* One hue, deeper for a larger share; the number is always there to read. */
+.heat .cell {
+  --heat: #2a78d6;
+  width: 100%; min-width: 50px; height: 32px; border: 0; border-radius: 4px; cursor: pointer; font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--heat) var(--share), color-mix(in srgb, var(--heat) 6%, var(--bg)));
+}
+.heat .cell.deep { color: #fff; }
+.heat .cell[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); position: relative; }
+.heat .change { text-align: right; white-space: nowrap; padding-left: 8px; font-variant-numeric: tabular-nums; }
+
+.said { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; padding-right: 6px; }
+.said article, .results article { padding: 12px 0; border-top: 1px solid var(--line); }
+.said article:first-of-type { margin-top: 8px; }
+.said .new { font-weight: 400; font-size: 11.5px; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; margin-left: 8px; color: var(--muted); }
+.said blockquote { margin: 4px 0 6px; padding-left: 10px; border-left: 2px solid var(--line); }
+
+.topics { list-style: none; margin: 8px 0 0; padding: 0; }
+.topics li { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-top: 1px solid var(--line); }
+.topics li span:first-child::first-letter { text-transform: uppercase; }
+.topics .muted { text-align: right; }
+
+.ask { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.ask input, .ask select, .ask button { height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 0 12px; }
+.ask input { flex: 1 1 340px; min-width: 0; }
+.ask button { background: var(--text); color: var(--bg); border-color: var(--text); cursor: pointer; }
+.results { max-width: 860px; }
+.results.old { opacity: 0.5; }
+.passage { white-space: pre-line; }
+.results mark { background: color-mix(in srgb, #eda100 32%, transparent); color: inherit; border-radius: 2px; }
+.link { border: 0; background: none; padding: 0; margin-bottom: 4px; text-decoration: underline; cursor: pointer; }
+
+@media (max-width: 480px) {
+  .heat th:last-child, .heat .change { display: none; }
+  .heat .cell { padding: 0 2px; }
+}
+
+@media (max-width: 900px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+  .heat th, .heat td { font-size: 11.5px; }
+  .heat th { padding: 2px 1px; }
+  .heat .cell { min-width: 0; }
+  .heat .change { padding-left: 4px; }
+  .said { position: static; max-height: none; padding-right: 0; }
+}

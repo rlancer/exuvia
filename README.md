@@ -125,6 +125,8 @@ To run agents as nodes, try the [local Codex CLI example](https://github.com/rla
 Push a brief and two Codex sessions review it in parallel. A third uses both
 answers to recommend a next step. All three use your local ChatGPT login.
 The [cloud session example](https://github.com/rlancer/exuvia/blob/main/examples/cloud_session/README.md) hands the work to a Claude Code session in the cloud instead.
+To search documents and follow their themes over time, start from the
+[research desk example](https://github.com/rlancer/exuvia/blob/main/examples/sec_research/README.md): six years of annual reports, with an index stored as plain Parquet.
 
 ## Set up with your agent
 

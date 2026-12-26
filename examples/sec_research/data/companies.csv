@@ -1,0 +1,25 @@
+ticker,cik,company,sector
+AAPL,320193,Apple,Technology
+MSFT,789019,Microsoft,Technology
+NVDA,1045810,NVIDIA,Technology
+GOOGL,1652044,Alphabet,Technology
+JPM,19617,JPMorgan Chase,Financials
+BAC,70858,Bank of America,Financials
+GS,886982,Goldman Sachs,Financials
+AXP,4962,American Express,Financials
+XOM,34088,Exxon Mobil,Energy
+CVX,93410,Chevron,Energy
+COP,1163165,ConocoPhillips,Energy
+SLB,87347,SLB,Energy
+WMT,104169,Walmart,Consumer
+COST,909832,Costco,Consumer
+PG,80424,Procter & Gamble,Consumer
+NKE,320187,Nike,Consumer
+LLY,59478,Eli Lilly,Health care
+PFE,78003,Pfizer,Health care
+MRK,310158,Merck,Health care
+UNH,731766,UnitedHealth,Health care
+CAT,18230,Caterpillar,Industrials
+DE,315189,Deere,Industrials
+BA,12927,Boeing,Industrials
+UPS,1090727,UPS,Industrials

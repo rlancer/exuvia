@@ -57,6 +57,7 @@ EXAMPLE_VIEW_TESTS: dict[str, tuple[str, ...]] = {
         "tests/test_example_satellites.py",
         "tests/test_view_publish.py::test_every_demo_on_the_site_has_a_card",
     ),
+    "sec_research": ("tests/test_example_sec_research.py",),
     "world_soccer": (
         "tests/test_example_soccer.py",
         "tests/test_view_publish.py::test_every_demo_on_the_site_has_a_card",
