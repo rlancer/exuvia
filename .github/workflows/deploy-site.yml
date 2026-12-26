@@ -171,13 +171,14 @@ jobs:
         run: |
           # Run a copy of an example. Its data is on someone else's server, and a
           # moment without it is waited out: a run after the first computes only
-          # what is still missing. The waits are in seconds. NODES: only these nodes
-          # and what they need, not the whole project.
+          # what is still missing. The waits are in seconds. With
+          # nodes set, it runs only those and what they need, not the whole project.
+          nodes=()
           run_example() {
             local project="$RUNNER_TEMP/$1" wait
             shift
             for wait in "$@" 0; do
-              uv run --locked --no-dev exuvia run "$project" ${NODES:-} && return 0
+              uv run --locked --no-dev exuvia run "$project" "${nodes[@]}" && return 0
               [ "$wait" = 0 ] && return 1
               echo "$project: trying again in ${wait}s"
               sleep "$wait"
@@ -208,9 +209,9 @@ jobs:
           # Without its search index, which needs a model. The readings of the
           # reports are in the repository; one filed since is left out until
           # tools/keep_readings.py has added it.
-          NODES="newest_reports reports_read theme_trends new_topics"
+          nodes=(newest_reports reports_read theme_trends new_topics)
           publish_demo sec_research company_worries 30 90
-          NODES=""
+          nodes=()
 
       # Keep the currently-live production build's hashed demo and workbench
       # assets alongside the new build for one deploy so an in-flight HTML page
