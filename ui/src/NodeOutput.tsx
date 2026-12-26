@@ -1143,7 +1143,7 @@ export function RowsChart({
           title: { color: primary, subtitleColor: label },
           header: { labelColor: label, titleColor: label },
           axis: { labelColor: label, titleColor: label, gridColor: rule, domainColor: strong, tickColor: strong },
-          legend: { labelColor: label, titleColor: label, ...(narrow && { orient: "bottom", columns: 3 }) },
+          legend: { labelColor: label, titleColor: label, ...(narrow && { orient: "bottom", columns: 2, labelLimit: 100 }) },
           range: { category: series },
           // What no encoding colours: the accent, and text that reads in either mode.
           mark: { color: series[0] },
