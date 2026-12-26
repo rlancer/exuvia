@@ -47,7 +47,8 @@ export interface ChatSession {
   dispose: () => void;
   restoreIfNeeded: () => Promise<void>;
   open: (id: string) => Promise<void>;
-  send: (text: string) => Promise<void>;
+  /** Send a message. `keepDraft`: it was clicked, not typed, so what is in the box stays there. */
+  send: (text: string, keepDraft?: boolean) => Promise<void>;
   deliver: (pending: PendingPrompt | null | undefined, onTaken?: (id: number) => void) => Promise<void> | null;
   stop: () => void;
   reset: () => void;
@@ -134,7 +135,7 @@ export function createChatSession(getDeps: () => ChatSessionDeps): ChatSession {
       case "tool_result":
         if (e.node) d.onTouch(e.node);
         d.onItems((xs) =>
-          xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, ok: e.ok, summary: e.summary, node: e.node, shown: e.shown } : x)),
+          xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, ok: e.ok, summary: e.summary, node: e.node, shown: e.shown, asked: e.asked } : x)),
         );
         setThinking(true); // it reads the answer, or runs the round's next step
         break;
@@ -247,7 +248,7 @@ export function createChatSession(getDeps: () => ChatSessionDeps): ChatSession {
     });
   };
 
-  const send = async (text: string): Promise<void> => {
+  const send = async (text: string, keepDraft = false): Promise<void> => {
     const msg = text.trim();
     if (!msg || !getDeps().isEnabled() || disposed) return;
     // Wait for any in-flight saved-chat restore/open so it cannot overwrite this message.
@@ -260,7 +261,7 @@ export function createChatSession(getDeps: () => ChatSessionDeps): ChatSession {
       return;
     }
     openGen++;
-    getDeps().onDraft("", "replace");
+    if (!keepDraft) getDeps().onDraft("", "replace");
     setBusy(true);
     setThinking(true);
     getDeps().onItems((xs) => [...xs, { kind: "user", text: msg }]);

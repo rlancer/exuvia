@@ -618,7 +618,10 @@ class Packages:
         self._failed: dict[str, str] = {}  # key -> uv's output, until the list changes or a retry
         self._log = ""
         self._requests: list[dict] = []
-        self._next_request = 1
+        # Not from 1: a page left open over a restart must not approve another request by its old number.
+        self._next_request = int(time.time() * 1000)
+        # Told of each answer: (what was asked for, when, "approved" or "declined").
+        self.on_answer: Callable[[str, float, str], None] = lambda name, at, status: None
         self._thread: threading.Thread | None = None
         # Called after the list is edited through this object (Workspace sets
         # it to reload, which records pyproject.toml as a code revision).
@@ -808,15 +811,22 @@ class Packages:
         if mode == "install":
             self.add(specs)
             return {"status": "added", "packages": specs}
-        import time
-
         with self._state_lock:
+            # The same packages asked for again while they wait are the same request.
+            waiting = next((r for r in self._requests if r["packages"] == specs), None)
+            if waiting is not None:
+                return {"status": "requested", **waiting}
             req = {"id": self._next_request, "packages": specs, "reason": reason.strip()[:500],
                    "origin": origin, "at": time.time()}
             self._next_request += 1
             self._requests.append(req)
         self._changed()
         return {"status": "requested", **req}
+
+    def waits(self, request_id: int, at: float) -> bool:
+        """Whether a request still waits for a person."""
+        with self._state_lock:
+            return any(r["id"] == request_id and r["at"] == at for r in self._requests)
 
     def _pop_request(self, request_id: int) -> dict:
         with self._state_lock:
@@ -828,17 +838,22 @@ class Packages:
     def approve(self, request_id: int) -> dict:
         req = self._pop_request(request_id)
         try:
-            return self.add(req["packages"])
+            state = self.add(req["packages"])
         except PackagesError:
             with self._state_lock:
                 self._requests.insert(0, req)  # still waiting: the person can edit and retry
             self._changed()
             raise
+        self._answered(req, "approved")
+        return state
 
     def dismiss(self, request_id: int) -> dict:
-        self._pop_request(request_id)
-        self._changed()
+        self._answered(self._pop_request(request_id), "declined")
         return self.state()
+
+    def _answered(self, req: dict, status: str) -> None:
+        self.on_answer(", ".join(req["packages"]), req["at"], status)
+        self._changed()
 
     # -- state --------------------------------------------------------------------------
     def _changed(self) -> None:

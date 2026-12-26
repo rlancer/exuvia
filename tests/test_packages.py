@@ -472,13 +472,17 @@ def test_agent_tools(project, monkeypatch):
     pyproject(root, index, [])
     agent = Agent(ws)
 
-    async def call(name, args):
-        return await agent.call_tool(name, args)
+    async def call(name, args, origin="agent"):
+        return await agent.call_tool(name, args, origin)
 
     ok, text, _ = asyncio.run(call("request_packages", {"packages": "acme-internal", "reason": "x"}))
     assert not ok and "list" in text
-    ok, text, _ = asyncio.run(call("request_packages", {"packages": ["acme-internal"], "reason": "the answer node"}))
-    assert ok and "approves it on the workbench's Settings page" in text
+    asks = {"packages": ["acme-internal"], "reason": "the answer node"}
+    ok, text, extra = asyncio.run(call("request_packages", asks, "mcp"))
+    assert ok and "approves it on the workbench's Settings page" in text and not extra
+    ok, text, extra = asyncio.run(call("request_packages", asks))
+    assert ok and "a card in this chat asks the user" in text and extra["asked"]["packages"] == ["acme-internal"]
+    assert len(ws.packages.state()["requests"]) == 1  # the same packages asked for twice wait once
     ok, text, _ = asyncio.run(call("list_packages", {}))
     assert ok and '"requests"' in text and "acme-internal" in text
     assert "request_packages" in agent.instructions()

@@ -161,6 +161,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # each, for the next request_env of the same value to report.
         self._env_changes: dict[str, dict[str, Any]] = {}
         self._env_answers: dict[str, dict[str, Any]] = {}
+        # Told of each answer a person gives to a request: (kind, name, when it was asked, status, who).
+        self.on_answer: Callable[[str, str, float, str, str | None], None] = lambda *answer: None
         # On a hub: the variables the project's group gives it (groups.py),
         # as ``{"group": {id, name}, "rows": [decrypted rows]}``, or None
         # outside a group. Set by Hub.get; read for every run.
@@ -738,7 +740,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
     ) -> list[dict[str, Any]]:
         """Add or change a variable (``envvars.Env.set``)."""
         self.env.set(name, value, secret, auth.current_id(), locked=locked)
-        self._env_requests.pop(name, None)
+        self._answered("secret", self._env_requests.pop(name, None), "set")
         if secret or locked:
             self._env_changes.pop(name, None)
             self._env_answers.pop(name, None)
@@ -769,11 +771,17 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             raise envvars.EnvError("Too many variables are already waiting to be set.")
         self._env_requests[name] = {"name": name, "reason": reason, "origin": origin, "at": time.time()}
         self.bus.publish({"type": "env"})
-        return {"status": "requested", "name": name, "reason": reason}
+        return {"status": "requested", **{k: self._env_requests[name][k] for k in ("name", "reason", "at")}}
 
     def dismiss_env_request(self, name: str) -> None:
-        if self._env_requests.pop(name, None) is not None:
+        waiting = self._env_requests.pop(name, None)
+        if waiting is not None:
+            self._answered("secret", waiting, "declined")
             self.bus.publish({"type": "env"})
+
+    def _answered(self, kind: str, request: dict[str, Any] | None, status: str) -> None:
+        if request is not None:
+            self.on_answer(kind, request["name"], request["at"], status, auth.current_id())
 
     def propose_env_change(self, name: str, value: str, reason: str, origin: str) -> dict[str, Any]:
         """Someone (the agent, an MCP client) proposes a new value for a
@@ -820,7 +828,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             self._env_changes[name] = {"name": name, "value": value, "reason": reason, "origin": origin, "at": time.time()}
             self._env_answers.pop(name, None)
             self.bus.publish({"type": "env"})
-        return {**out, "status": "pending", "reason": reason}
+        return {**out, "status": "pending", "reason": reason, "at": self._env_changes[name]["at"]}
 
     def approve_env_change(self, name: str, value: str) -> None:
         """A person approves the proposed change to ``name``: it is set,
@@ -841,7 +849,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             raise envvars.EnvError(f"{name} is locked against agent requests now: change it in the list instead.")
         self.env.set(name, value, False, auth.current_id())
         self._env_changes.pop(name, None)
-        self._env_requests.pop(name, None)
+        self._answered("secret", self._env_requests.pop(name, None), "set")
+        self._answered("env", waiting, "approved")
         self._env_answers[name] = {"status": "approved", "value": value, "by": auth.current_id(), "at": time.time()}
         self.bus.publish({"type": "env"})
 
@@ -850,6 +859,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         request_env of the same value is told so."""
         waiting = self._env_changes.pop(name, None)
         if waiting is not None:
+            self._answered("env", waiting, "declined")
             self._env_answers[name] = {
                 "status": "declined", "value": waiting["value"], "by": auth.current_id(), "at": time.time(),
             }
