@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { useMeasuredNarrow } from "./narrowSection";
-import { colorVars, radiusVars, spacingVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars, spacingVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -13,7 +13,7 @@ import { Link } from "@astryxdesign/core/Link";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
-import { pixel, proportional, Table, type TableColumn } from "@astryxdesign/core/Table";
+import { pixel, proportional, Table, useTableRowExpansion, type TableColumn } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
@@ -30,7 +30,7 @@ import {
   type StorageState,
   type StorageVerifyResult,
 } from "./api";
-import { IconChevronDown, IconChevronRight, IconChevronLeft, IconCopy, IconDisk } from "./icons";
+import { IconChevronLeft, IconCopy, IconDisk } from "./icons";
 import { useCopy } from "./ui/useCopy";
 import { ago, fmtBytes, fmtNum } from "./util";
 
@@ -165,6 +165,199 @@ function verifyBannerProps(v: StorageVerifyResult): { status: "info" | "warning"
   }
 }
 
+/** For tests, and the panels below: a stored file's name under its node's prefix, which the panel says once; the whole path when it is kept elsewhere. */
+export function underPrefix(path: string, prefix: string | null): string {
+  return prefix && path.startsWith(prefix) && path.length > prefix.length ? path.slice(prefix.length) : path;
+}
+
+/** The rows of a table that are open, and what opens or closes one. */
+function useOpenRows(): [Set<string>, (key: string) => void] {
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const toggle = useCallback(
+    (key: string) =>
+      setOpen((was) => {
+        const next = new Set(was);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+    [],
+  );
+  return [open, toggle];
+}
+
+const partKey = (p: StoragePartitioned) => `${p.node}\u0000${p.params_key}`;
+
+/** What an open row's files are, and the folder in S3 they are in. */
+function PanelHead(props: { node: string; text: string; prefix: string | null }) {
+  return (
+    <HStack gap={1} vAlign="center" wrap="wrap">
+      <Text type="supporting" color="secondary">
+        {props.text}
+        {props.prefix ? " in" : ""}
+      </Text>
+      {props.prefix && (
+        <HStack gap={1} vAlign="center">
+          <Text type="supporting" xstyle={styles.path}>
+            {props.prefix}
+          </Text>
+          <CopyUriButton text={props.prefix} label={`Copy prefix for ${props.node}`} tooltip="Copy this prefix" />
+        </HStack>
+      )}
+    </HStack>
+  );
+}
+
+/** A node's stored files, under its row in "Outputs by node". */
+function NodeObjects(props: { node: StorageNode; narrow: boolean }) {
+  const { node, narrow } = props;
+  const cache = (o: StorageObject) => (o.cached ? `${fmtBytes(o.cached_bytes)} (${o.evictable ? "evictable" : "local-only"})` : "not cached");
+  const columns: TableColumn<StorageObject>[] = [
+    {
+      key: "file",
+      header: "File",
+      width: proportional(2, { minWidth: narrow ? 150 : 200 }),
+      renderCell: (o) => (
+        <VStack gap={0.5}>
+          <HStack gap={1} vAlign="center">
+            <Text xstyle={styles.path}>{underPrefix(o.uri ?? o.file, node.prefix_uri)}</Text>
+            {o.uri && <CopyUriButton text={o.uri} label={`Copy URI for ${o.file}`} tooltip={`Copy ${o.uri}`} />}
+          </HStack>
+          <Text type="supporting" color="secondary">
+            {o.current ? "Current" : "Earlier run"}
+            {o.finished_at ? `, ${ago(o.finished_at)}` : ""} · {o.kind}
+            {o.partitions && o.partitions.length > 0 ? ` · partitions: ${o.partitions.slice(0, 4).join(", ")}${o.partitions.length > 4 ? ` (+${o.partitions.length - 4})` : ""}` : ""}
+            {narrow ? ` · ${o.cached ? "cached" : "not cached"}` : ""}
+          </Text>
+          {narrow && o.status !== "uploaded" && <HStack>{objectStatusBadge(o.status)}</HStack>}
+          {o.parts && o.parts.length > 0 && (
+            <VStack gap={0.5}>
+              {o.parts.map((pt) => (
+                <HStack key={pt.name} gap={1} vAlign="center">
+                  <Text type="supporting" color="secondary" xstyle={styles.path}>
+                    {pt.name} ({pt.kind}): {underPrefix(pt.uri, node.prefix_uri)}
+                  </Text>
+                  <CopyUriButton text={pt.uri} label={`Copy URI for part ${pt.name}`} tooltip={`Copy ${pt.uri}`} />
+                </HStack>
+              ))}
+            </VStack>
+          )}
+          {o.error && (
+            <Text type="supporting" color="secondary" xstyle={styles.wrap}>
+              Upload error: {o.error}
+            </Text>
+          )}
+        </VStack>
+      ),
+    },
+    {
+      key: "bytes",
+      header: "Size",
+      width: pixel(narrow ? 84 : 96),
+      align: "end",
+      renderCell: (o) => <Text hasTabularNumbers>{o.bytes != null ? fmtBytes(o.bytes) : "unknown"}</Text>,
+    },
+    ...(narrow
+      ? []
+      : ([
+          {
+            key: "cached",
+            header: "Local cache",
+            width: pixel(144),
+            align: "end",
+            renderCell: (o) => (
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                {cache(o)}
+              </Text>
+            ),
+          },
+          { key: "status", header: "Status", width: pixel(116), align: "end", renderCell: (o) => objectStatusBadge(o.status) },
+        ] satisfies TableColumn<StorageObject>[])),
+  ];
+  const shown = node.objects.length;
+  return (
+    <VStack gap={1}>
+      <PanelHead
+        node={node.name}
+        text={node.objects_total > shown ? `The latest ${fmtNum(shown)} of ${files(node.objects_total)}` : files(shown)}
+        prefix={node.prefix_uri}
+      />
+      <Table<StorageObject> data={node.objects} columns={columns} idKey="path" density="compact" dividers="none" />
+    </VStack>
+  );
+}
+
+type ChunkFile = StoragePartitioned["chunk_files"][number];
+
+const chunkState = (cf: ChunkFile) =>
+  cf.status === "uploaded" ? (cf.cached ? "cached" : "remote only") : cf.status === "local_only" ? "local" : cf.status === "unaccounted" ? "missing" : cf.status;
+
+/** The files a partitioned output reads now, under its row in "Compaction". */
+function PartitionFiles(props: { part: StoragePartitioned; prefix: string | null; narrow: boolean }) {
+  const { part, prefix, narrow } = props;
+  const columns: TableColumn<ChunkFile>[] = [
+    {
+      key: "file",
+      header: "File",
+      width: proportional(2, { minWidth: narrow ? 150 : 200 }),
+      renderCell: (cf) => (
+        <VStack gap={0.5}>
+          <HStack gap={1} vAlign="center">
+            <Text xstyle={styles.path}>{underPrefix(cf.uri ?? cf.file, prefix)}</Text>
+            {cf.uri && <CopyUriButton text={cf.uri} label={`Copy URI for ${cf.file}`} tooltip={`Copy ${cf.uri}`} />}
+          </HStack>
+          {narrow && (
+            <Text type="supporting" color="secondary" maxLines={2}>
+              {[chunkState(cf), cf.partitions.join(", ")].filter(Boolean).join(" · ")}
+            </Text>
+          )}
+        </VStack>
+      ),
+    },
+    ...(narrow
+      ? []
+      : ([
+          {
+            key: "partitions",
+            header: "Partitions",
+            width: proportional(1.2, { minWidth: 140 }),
+            renderCell: (cf) => (
+              <Text type="supporting" color="secondary" maxLines={1}>
+                {cf.partitions.join(", ")}
+              </Text>
+            ),
+          },
+        ] satisfies TableColumn<ChunkFile>[])),
+    {
+      key: "bytes",
+      header: "Size",
+      width: pixel(narrow ? 84 : 96),
+      align: "end",
+      renderCell: (cf) => <Text hasTabularNumbers>{cf.bytes != null ? fmtBytes(cf.bytes) : "unknown"}</Text>,
+    },
+    ...(narrow
+      ? []
+      : ([
+          {
+            key: "cached",
+            header: "Status",
+            width: pixel(104),
+            align: "end",
+            renderCell: (cf) => (
+              <Text type="supporting" color="secondary">
+                {chunkState(cf)}
+              </Text>
+            ),
+          },
+        ] satisfies TableColumn<ChunkFile>[])),
+  ];
+  return (
+    <VStack gap={1}>
+      <PanelHead node={part.node} text={`${files(part.chunk_files.length)} in use`} prefix={prefix} />
+      <Table<ChunkFile> data={part.chunk_files} columns={columns} idKey="path" density="compact" dividers="none" />
+    </VStack>
+  );
+}
+
 /**
  * Storage mode: durable S3 storage, upload status, local output cache,
  * in-memory caches, and other local files on disk. In local-only mode,
@@ -183,8 +376,8 @@ export function Storage(props: {
   const [verifying, setVerifying] = useState(false);
   const [verifyErr, setVerifyErr] = useState<string | null>(null);
   const [verified, setVerified] = useState<StorageVerifyResult | null>(null);
-  const [expandedNode, setExpandedNode] = useState<string | null>(null);
-  const [expandedPart, setExpandedPart] = useState<string | null>(null);
+  const [openNodes, toggleNode] = useOpenRows();
+  const [openParts, togglePart] = useOpenRows();
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -318,30 +511,17 @@ export function Storage(props: {
       key: "name",
       header: "Node",
       width: proportional(1.6, { minWidth: narrow ? 110 : 170 }),
-      renderCell: (n) => {
-        const isExpanded = expandedNode === n.name;
-        return (
-          <HStack gap={1} vAlign="center">
-            {n.objects.length > 0 && (
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label={`${isExpanded ? "Hide" : "Show"} ${n.name} objects`}
-                tooltip={`${isExpanded ? "Hide" : "Inspect"} ${files(n.objects_total)}`}
-                icon={isExpanded ? <IconChevronDown /> : <IconChevronRight />}
-                onClick={() => setExpandedNode(isExpanded ? null : n.name)}
-              />
-            )}
-            <VStack gap={0.5} xstyle={styles.grow}>
-              {open(n)}
-              {about(n)}
-            </VStack>
-            {n.prefix_uri && (
-              <CopyUriButton text={n.prefix_uri} label={`Copy S3 prefix for ${n.name}`} tooltip={`Copy ${n.prefix_uri}`} />
-            )}
-          </HStack>
-        );
-      },
+      renderCell: (n) => (
+        <HStack gap={1} vAlign="center">
+          <VStack gap={0.5}>
+            {open(n)}
+            {about(n)}
+          </VStack>
+          {!narrow && n.prefix_uri && n.objects.length > 0 && (
+            <CopyUriButton text={n.prefix_uri} label={`Copy S3 prefix for ${n.name}`} tooltip={`Copy ${n.prefix_uri}`} />
+          )}
+        </HStack>
+      ),
     },
     {
       key: "durable",
@@ -552,43 +732,48 @@ export function Storage(props: {
     },
   ];
 
+  const attentionBadges = (a: StorageAttention) => (
+    <HStack gap={1} vAlign="center" wrap="wrap">
+      {a.failed > 0 && <Badge variant="error" label={`${fmtNum(a.failed)} failed`} />}
+      {a.pending > 0 && <Badge variant="warning" label={`${fmtNum(a.pending)} pending`} />}
+      {a.unaccounted > 0 && <Badge variant="error" label={`${fmtNum(a.unaccounted)} unaccounted`} />}
+    </HStack>
+  );
   const attentionColumns: TableColumn<StorageAttention>[] = [
     {
       key: "node",
       header: "Node",
-      width: proportional(1, { minWidth: 130 }),
-      renderCell: (a) =>
-        a.exists ? (
-          <Link onClick={() => props.onOpenNode(a.node)} tooltip="Open it on the graph">
-            {a.node}
-          </Link>
-        ) : (
-          <Text color="secondary">{a.node}</Text>
-        ),
+      width: proportional(1, { minWidth: narrow ? 100 : 130 }),
+      renderCell: (a) => (
+        <VStack gap={0.5}>
+          {a.exists ? (
+            <Link onClick={() => props.onOpenNode(a.node)} tooltip="Open it on the graph">
+              {a.node}
+            </Link>
+          ) : (
+            <Text color="secondary">{a.node}</Text>
+          )}
+          {narrow && attentionBadges(a)}
+        </VStack>
+      ),
     },
     {
       key: "state",
       header: "Needs attention",
       width: proportional(1.2, { minWidth: 150 }),
-      renderCell: (a) => (
-        <HStack gap={1} vAlign="center">
-          {a.failed > 0 && <Badge variant="error" label={`${fmtNum(a.failed)} failed`} />}
-          {a.pending > 0 && <Badge variant="warning" label={`${fmtNum(a.pending)} pending`} />}
-          {a.unaccounted > 0 && <Badge variant="error" label={`${fmtNum(a.unaccounted)} unaccounted`} />}
-        </HStack>
-      ),
+      renderCell: attentionBadges,
     },
     {
       key: "detail",
       header: "Last error",
-      width: proportional(2, { minWidth: 200 }),
+      width: proportional(2, { minWidth: narrow ? 160 : 200 }),
       renderCell: (a) =>
         a.errors.length > 0 ? (
           <VStack gap={0.5}>
-            <Text type="supporting" maxLines={2}>
+            <Text type="supporting" maxLines={narrow ? 4 : 2} xstyle={styles.wrap}>
               {a.errors[0].error}
             </Text>
-            <Text type="supporting" color="secondary">
+            <Text type="supporting" color="secondary" xstyle={styles.wrap}>
               {a.errors[0].file} · {ago(a.errors[0].attempted_at)}
               {a.errors[0].cached ? " · local copy kept (not evictable)" : " · missing locally"}
             </Text>
@@ -603,108 +788,28 @@ export function Storage(props: {
     },
   ];
 
-  const objectColumns: TableColumn<StorageObject>[] = [
-    {
-      key: "file",
-      header: "Output object",
-      width: proportional(2, { minWidth: 200 }),
-      renderCell: (o) => (
-        <VStack gap={0.5}>
-          <HStack gap={1} vAlign="center">
-            <Text xstyle={styles.mono} maxLines={1}>
-              {o.uri ?? o.file}
-            </Text>
-            {o.uri && <CopyUriButton text={o.uri} label={`Copy URI for ${o.file}`} tooltip={`Copy ${o.uri}`} />}
-          </HStack>
-          <Text type="supporting" color="secondary">
-            {o.current ? "Current" : "Earlier run"} · {o.kind}
-            {o.partitions && o.partitions.length > 0 ? ` · partitions: ${o.partitions.slice(0, 4).join(", ")}${o.partitions.length > 4 ? ` (+${o.partitions.length - 4})` : ""}` : ""}
-          </Text>
-          {o.parts && o.parts.length > 0 && (
-            <VStack gap={0.5}>
-              {o.parts.map((pt) => (
-                <HStack key={pt.name} gap={1} vAlign="center">
-                  <Text type="supporting" color="secondary" xstyle={styles.mono} maxLines={1}>
-                    {pt.name} ({pt.kind}): {pt.uri}
-                  </Text>
-                  <CopyUriButton text={pt.uri} label={`Copy URI for part ${pt.name}`} tooltip={`Copy ${pt.uri}`} />
-                </HStack>
-              ))}
-            </VStack>
-          )}
-          {o.error && (
-            <Text type="supporting" color="secondary">
-              Upload error: {o.error}
-            </Text>
-          )}
-        </VStack>
-      ),
-    },
-    {
-      key: "bytes",
-      header: "Durable size",
-      width: pixel(104),
-      align: "end",
-      renderCell: (o) => <Text hasTabularNumbers>{o.bytes != null ? fmtBytes(o.bytes) : "unknown"}</Text>,
-    },
-    {
-      key: "cached",
-      header: "Local cache",
-      width: pixel(136),
-      align: "end",
-      renderCell: (o) =>
-        o.cached ? (
-          <Text type="supporting" color="secondary" hasTabularNumbers>
-            {fmtBytes(o.cached_bytes)} {o.evictable ? "(evictable)" : "(local-only)"}
-          </Text>
-        ) : (
-          <Text type="supporting" color="secondary">
-            not cached
-          </Text>
-        ),
-    },
-    {
-      key: "status",
-      header: "Status",
-      width: pixel(116),
-      align: "end",
-      renderCell: (o) => objectStatusBadge(o.status),
-    },
-  ];
-
   const compactColumns: TableColumn<StoragePartitioned>[] = [
     {
       key: "node",
       header: "Output",
-      width: proportional(1.5, { minWidth: 150 }),
-      renderCell: (p) => {
-        const key = `${p.node}\u0000${p.params_key}`;
-        const isOpen = expandedPart === key;
-        return (
-          <HStack gap={1} vAlign="center">
-            {p.chunk_files.length > 0 && (
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label={`${isOpen ? "Hide" : "Show"} ${p.node} partition files`}
-                tooltip={`${isOpen ? "Hide" : "List"} ${files(p.chunk_files.length)}`}
-                icon={isOpen ? <IconChevronDown /> : <IconChevronRight />}
-                onClick={() => setExpandedPart(isOpen ? null : key)}
-              />
-            )}
-            <VStack gap={0.5}>
-              <Link onClick={() => props.onOpenNode(p.node)} tooltip="Open it on the graph">
-                {p.node}
-              </Link>
-              {p.params_key && (
-                <Text type="supporting" color="secondary" maxLines={1}>
-                  {p.params_key}
-                </Text>
-              )}
-            </VStack>
-          </HStack>
-        );
-      },
+      width: proportional(1.5, { minWidth: narrow ? 130 : 150 }),
+      renderCell: (p) => (
+        <VStack gap={0.5}>
+          <Link onClick={() => props.onOpenNode(p.node)} tooltip="Open it on the graph">
+            {p.node}
+          </Link>
+          {p.params_key && (
+            <Text type="supporting" color="secondary" maxLines={1}>
+              {p.params_key}
+            </Text>
+          )}
+          {narrow && (
+            <Text type="supporting" color="secondary" hasTabularNumbers>
+              {fmtNum(p.partitions)} partition{p.partitions === 1 ? "" : "s"}
+            </Text>
+          )}
+        </VStack>
+      ),
     },
     {
       key: "partitions",
@@ -715,8 +820,8 @@ export function Storage(props: {
     },
     {
       key: "files",
-      header: "Files / compaction limit",
-      width: proportional(1.6, { minWidth: 180 }),
+      header: narrow ? "Files / limit" : "Files / compaction limit",
+      width: proportional(1.6, { minWidth: narrow ? 100 : 180 }),
       renderCell: (p) => (
         <Tooltip
           content={`${files(p.files)} now; it merges each ${p.periods > 1 ? "year's" : "group's"} files into one once it has more than ${fmtNum(p.limit)} (one per ${p.periods > 1 ? "year" : "group"}, ${p.periods > 1 ? `${p.periods} years, ` : ""}plus ${fmtNum(p.limit - p.periods)})`}
@@ -770,8 +875,24 @@ export function Storage(props: {
     },
   ];
 
-  const selectedNode = data?.nodes.find((n) => n.name === expandedNode) ?? null;
-  const selectedPart = data?.partitioned.find((p) => `${p.node}\u0000${p.params_key}` === expandedPart) ?? null;
+  const nodeRows = useTableRowExpansion<StorageNode>({
+    expandedKeys: openNodes,
+    onToggle: toggleNode,
+    getRowKey: (n) => n.name,
+    getRowLabel: (n) => `${n.name} files`,
+    getIsItemExpandable: (n) => n.objects.length > 0,
+    renderExpanded: (n) => <NodeObjects node={n} narrow={narrow} />,
+    hasRowClickExpansion: true,
+  });
+  const partRows = useTableRowExpansion<StoragePartitioned>({
+    expandedKeys: openParts,
+    onToggle: togglePart,
+    getRowKey: partKey,
+    getRowLabel: (p) => `${p.node}${p.params_key ? ` ${p.params_key}` : ""} partition files`,
+    getIsItemExpandable: (p) => p.chunk_files.length > 0,
+    renderExpanded: (p) => <PartitionFiles part={p} prefix={data?.nodes.find((n) => n.name === p.node)?.prefix_uri ?? null} narrow={narrow} />,
+    hasRowClickExpansion: true,
+  });
   const verifyBanner = verified ? verifyBannerProps(verified) : null;
   const showMemory = Boolean(memCache && (memCache.direct_s3 || memCache.duckdb.bytes > 0 || memCache.objects.bytes > 0));
 
@@ -830,9 +951,7 @@ export function Storage(props: {
                     width: proportional(2, { minWidth: 180 }),
                     renderCell: (it) => (
                       <HStack gap={1} vAlign="center">
-                        <Text xstyle={styles.mono} maxLines={1}>
-                          {it.uri ?? it.file}
-                        </Text>
+                        <Text xstyle={styles.path}>{it.uri ?? it.file}</Text>
                         {it.uri && <CopyUriButton text={it.uri} label={`Copy URI for ${it.file}`} />}
                       </HStack>
                     ),
@@ -897,7 +1016,7 @@ export function Storage(props: {
                     {data.remote.prefix_uri && (
                       <MetadataListItem label="Project prefix">
                         <HStack gap={1} vAlign="center">
-                          <Text xstyle={styles.mono}>{data.remote.prefix_uri}</Text>
+                          <Text xstyle={styles.path}>{data.remote.prefix_uri}</Text>
                           <CopyUriButton
                             text={data.remote.prefix_uri}
                             label="Copy project S3 prefix"
@@ -947,7 +1066,7 @@ export function Storage(props: {
                   {uploads.attention.length > 0 && (
                     <Table<StorageAttention>
                       data={uploads.attention}
-                      columns={attentionColumns}
+                      columns={narrow ? attentionColumns.filter((c) => c.key !== "state") : attentionColumns}
                       idKey="node"
                       density="compact"
                     />
@@ -1010,7 +1129,7 @@ export function Storage(props: {
                       </MetadataListItem>
                       <MetadataListItem label="Small object cache">
                         <Text hasTabularNumbers>
-                          {fmtBytes(memCache.objects.bytes)} / {fmtBytes(memCache.objects.budget)} ({fmtNum(memCache.objects.entries)} items)
+                          {fmtBytes(memCache.objects.bytes)} / {fmtBytes(memCache.objects.budget)} ({fmtNum(memCache.objects.entries)} {memCache.objects.entries === 1 ? "item" : "items"})
                         </Text>
                       </MetadataListItem>
                     </MetadataList>
@@ -1089,7 +1208,7 @@ export function Storage(props: {
                 </Heading>
                 <Text type="supporting" color="secondary">
                   {s3On
-                    ? "Durable totals do not double-count cached copies. Expand a node to inspect object URIs and cache state."
+                    ? "Durable totals do not double-count cached copies. Open a node to see its files in S3 and which are cached here."
                     : "Largest first. Earlier runs' outputs are counted too."}
                 </Text>
               </HStack>
@@ -1098,35 +1217,8 @@ export function Storage(props: {
                 columns={s3On ? folded(s3NodeColumns, ["name", "durable", "status"]) : folded(localNodeColumns, ["name", "bytes", "current", "status"])}
                 idKey="name"
                 density="compact"
+                plugins={s3On ? { nodeRows } : undefined}
               />
-              {s3On && selectedNode && selectedNode.objects.length > 0 && (
-                <VStack gap={2} xstyle={styles.detail}>
-                  <HStack gap={2} vAlign="center">
-                    <Text weight="medium">
-                      {selectedNode.name}: {files(selectedNode.objects_total)}
-                      {selectedNode.objects_total > selectedNode.objects.length
-                        ? ` (showing ${fmtNum(selectedNode.objects.length)})`
-                        : ""}
-                    </Text>
-                    {selectedNode.prefix_uri && (
-                      <HStack gap={1} vAlign="center">
-                        <Text type="supporting" color="secondary" xstyle={styles.mono}>
-                          {selectedNode.prefix_uri}
-                        </Text>
-                        <CopyUriButton text={selectedNode.prefix_uri} label={`Copy prefix for ${selectedNode.name}`} />
-                      </HStack>
-                    )}
-                    <span {...stylex.props(styles.grow)} />
-                    <Button size="sm" variant="ghost" label="Hide" onClick={() => setExpandedNode(null)} />
-                  </HStack>
-                  <Table<StorageObject>
-                    data={selectedNode.objects}
-                    columns={objectColumns}
-                    idKey="path"
-                    density="compact"
-                  />
-                </VStack>
-              )}
             </VStack>
 
             {pq.files > 0 && (
@@ -1180,79 +1272,11 @@ export function Storage(props: {
                 </HStack>
                 <Table<StoragePartitioned>
                   data={data.partitioned}
-                  columns={compactColumns}
-                  idKey={(p: StoragePartitioned) => `${p.node}\u0000${p.params_key}`}
+                  columns={narrow ? compactColumns.filter((c) => c.key === "node" || c.key === "files") : compactColumns}
+                  idKey={partKey}
                   density="compact"
+                  plugins={{ partRows }}
                 />
-                {selectedPart && selectedPart.chunk_files.length > 0 && (
-                  <VStack gap={2} xstyle={styles.detail}>
-                    <HStack gap={2} vAlign="center">
-                      <Text weight="medium">
-                        {selectedPart.node} live partition files ({files(selectedPart.chunk_files.length)})
-                      </Text>
-                      <span {...stylex.props(styles.grow)} />
-                      <Button size="sm" variant="ghost" label="Hide" onClick={() => setExpandedPart(null)} />
-                    </HStack>
-                    <Table
-                      data={selectedPart.chunk_files}
-                      idKey="path"
-                      density="compact"
-                      columns={[
-                        {
-                          key: "file",
-                          header: "Chunk file",
-                          width: proportional(2, { minWidth: 200 }),
-                          renderCell: (cf) => (
-                            <HStack gap={1} vAlign="center">
-                              <Text xstyle={styles.mono} maxLines={1}>
-                                {cf.uri ?? cf.file}
-                              </Text>
-                              {cf.uri && <CopyUriButton text={cf.uri} label={`Copy URI for ${cf.file}`} tooltip={`Copy ${cf.uri}`} />}
-                            </HStack>
-                          ),
-                        },
-                        {
-                          key: "partitions",
-                          header: "Partitions",
-                          width: proportional(1.2, { minWidth: 140 }),
-                          renderCell: (cf) => (
-                            <Text type="supporting" color="secondary" maxLines={1}>
-                              {cf.partitions.join(", ")}
-                            </Text>
-                          ),
-                        },
-                        {
-                          key: "bytes",
-                          header: "Size",
-                          width: pixel(96),
-                          align: "end",
-                          renderCell: (cf) => (
-                            <Text hasTabularNumbers>{cf.bytes != null ? fmtBytes(cf.bytes) : "unknown"}</Text>
-                          ),
-                        },
-                        {
-                          key: "cached",
-                          header: "Status",
-                          width: pixel(104),
-                          align: "end",
-                          renderCell: (cf) => (
-                            <Text type="supporting" color="secondary">
-                              {cf.status === "uploaded"
-                                ? cf.cached
-                                  ? "cached"
-                                  : "remote only"
-                                : cf.status === "local_only"
-                                  ? "local"
-                                  : cf.status === "unaccounted"
-                                    ? "missing"
-                                    : cf.status}
-                            </Text>
-                          ),
-                        },
-                      ]}
-                    />
-                  </VStack>
-                )}
               </VStack>
             )}
 
@@ -1498,13 +1522,7 @@ const styles = stylex.create({
     minHeight: 0,
     flexGrow: 1,
   },
-  mono: { fontFamily: typographyVars["--font-family-code"] },
-  detail: {
-    padding: spacingVars["--spacing-3"],
-    backgroundColor: colorVars["--color-background-muted"],
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: colorVars["--color-border"],
-    borderRadius: radiusVars["--radius-element"],
-  },
+  // A path or an error has no spaces to break at: it wraps where it must, so its end (the file's name) is never cut off.
+  path: { fontFamily: typographyVars["--font-family-code"], overflowWrap: "anywhere", minWidth: 0 },
+  wrap: { overflowWrap: "anywhere" },
 });
