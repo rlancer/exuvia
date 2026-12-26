@@ -556,14 +556,18 @@ def report(
                 up_unaccounted += 1
                 n["unaccounted_files"] += 1
 
-        n["durable_files"] += 1
-        node_dur_all.setdefault(name, []).append(dur_sz)
+        # Durable is what S3 has, as in the project's totals (#846); with no S3, every recorded output.
+        durable = is_uploaded or not s3_on
+        if durable:
+            n["durable_files"] += 1
+            node_dur_all.setdefault(name, []).append(dur_sz)
         if is_current:
-            n["durable_current_files"] += 1
-            node_dur_cur.setdefault(name, []).append(dur_sz)
+            if durable:
+                n["durable_current_files"] += 1
+                node_dur_cur.setdefault(name, []).append(dur_sz)
             if not on_disk and rec.get("rows") and n["rows"] == 0:
                 n["rows"] += int(rec["rows"])
-        else:
+        elif durable:
             n["durable_earlier_files"] += 1
             node_dur_old.setdefault(name, []).append(dur_sz)
 

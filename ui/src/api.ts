@@ -178,7 +178,7 @@ export type StorageNode = {
   current_bytes: number;
   local_files: number;
   local_bytes: number;
-  /** Durable recorded totals across all outputs (survive local cache eviction). */
+  /** What S3 has of its outputs (survives local cache eviction): not a failed or pending upload. With no S3, every recorded output. */
   durable_files: number;
   durable_bytes: number | null;
   durable_bytes_complete: boolean;
