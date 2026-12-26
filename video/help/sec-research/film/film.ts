@@ -577,7 +577,7 @@ async function start() {
     }
     // Closer: to the squares and the sheet, then to the search.
     const closer = ease(t, open.start + 0.5, 1.2);
-    const over = t >= words.start - 0.1;
+    const over = t >= words.start;
     const zoom = over ? 1.15 : mix(1, 1.2, closer);
     const [ox, oy] = over ? [960, 60] : [1590, 330];
     show($("#page"), t < graph.start - 0.5 ? 1 : 0, `scale(${zoom})`);
