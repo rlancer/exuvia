@@ -586,7 +586,7 @@ def test_every_demo_on_the_site_has_a_card(monkeypatch):
     repo = Path(__file__).parent.parent
     workflow = (repo / ".github" / "workflows" / "deploy-site.yml").read_text(encoding="utf-8")
     demos = re.findall(r"^ +publish_demo (\w+) (\w+) ", workflow, re.MULTILINE)
-    assert len(demos) == workflow.count("publish_demo ") == 4
+    assert len(demos) == workflow.count("publish_demo ") == 5
     assert 'scripts/publish_demo.py' in workflow and '"site/dist/demos/${project//_/-}"' in workflow
     for example, name in demos:
         # The production address, and only in the build that is given it.

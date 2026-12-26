@@ -35,7 +35,7 @@ const player = item.video && (await videoPlayer(item.video, "(max-width: 800px) 
         <li><h2>{label}</h2><p>{body}</p><a href={url(`/docs/${doc}/`)}>Read the guide →</a></li>
       ))}
     </ol>
-    {item.live && item.repoPath && <DeployOwn id={item.id} repoPath={item.repoPath} view={item.live.view} />}
+    {item.live && item.repoPath && <DeployOwn id={item.id} repoPath={item.repoPath} view={item.live.view} needs={item.live.needs} />}
     <div class="start">
       <section>
         {item.repoPath && <>

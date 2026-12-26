@@ -1,0 +1,8 @@
+{
+  "title": "What could go wrong",
+  "description": "What 24 of the biggest U.S. companies told investors could go wrong, from 2021 to now, in their own words.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "card": "card.png",
+  "reads": ["reports_read", "theme_trends", "theme_mentions", "newest_reports"]
+}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import importlib.util
 import json
 import shutil
 import socket
@@ -13,6 +14,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
@@ -40,12 +42,17 @@ def embed(texts):
     return np.round(out / np.abs(out).max(axis=1, keepdims=True) * 127).astype(np.int8)
 '''
 FEED = '''
+import csv
 from pathlib import Path
-def ten_k(path, accession):
-    return (Path("data") / f"{accession}.html").read_text()
+def ten_ks(cik, since):
+    rows = csv.DictReader(Path("data/filed.csv").read_text().splitlines())
+    return [{k: r[k] for k in ("accession", "filed_date", "period_end", "url")} for r in rows if r["cik"] == str(cik)]
+def ten_k(url):
+    return (Path("data") / url).read_text()
 '''
 READER = '''
-SYSTEM = ""
+def recipe(themes, model):
+    return "-".join(themes)
 def read(company, text, themes, model):
     if "unreadable" in text:
         raise RuntimeError("no answer")
@@ -100,11 +107,12 @@ def project(tmp_path):
 
 
 def file(root: Path, ticker: str, day: str, *subjects: str, extra: str = "") -> None:
-    """File a 10-K: its document, and its row in the list (whose own rows go with the first)."""
-    listed, accession = root / "data" / "filings.csv", f"{ticker}-{day}"
-    lines = listed.read_text(encoding="utf-8").splitlines()
-    kept = [line for line in lines[1:] if line.endswith(",test") and accession not in line]
-    listed.write_text("\n".join([lines[0], *kept, f"{ticker},{day},20221231,{accession},test"]) + "\n", encoding="utf-8")
+    """File a 10-K: its document, and its row in the company's list."""
+    listed, accession = root / "data" / "filed.csv", f"{ticker}-{day}"
+    cik = pd.read_csv(root / "data" / "companies.csv").set_index("ticker")["cik"][ticker]
+    lines = listed.read_text(encoding="utf-8").splitlines() if listed.exists() else ["cik,accession,filed_date,period_end,url"]
+    kept = [line for line in lines if accession not in line]
+    listed.write_text("\n".join([*kept, f"{cik},{accession},{day},2022-12-31,{accession}.html"]) + "\n", encoding="utf-8")
     (root / "data" / f"{accession}.html").write_text(ten_k(*subjects, extra=extra), encoding="utf-8")
 
 
@@ -193,7 +201,7 @@ def test_only_what_changed_is_done_again(project):
 
     # One new filing, and one that is no longer in the list.
     file(project, "WMT", "2025-02-02", SUBJECTS[3])
-    listed = project / "data" / "filings.csv"
+    listed = project / "data" / "filed.csv"
     listed.write_text("".join(li for li in listed.read_text().splitlines(keepends=True) if "LLY" not in li))
 
     def second(ws):
@@ -202,7 +210,7 @@ def test_only_what_changed_is_done_again(project):
         for node in ("vector_index", "keyword_index", "cluster_contents"):
             assert {r["ticker"] for r in rows(ws, f"select distinct ticker from {node}")} == {"NVDA", "XOM", "WMT"}, node
 
-    run(project, "filing_list", force=("filing_list",))  # an edited file in data/ does not make a node stale
+    run(project, "filing_list", force=("filing_list",))  # nothing tells it that a company has filed
     run(project, "keyword_index", "cluster_contents", then=second)
 
 
@@ -215,9 +223,64 @@ def test_theme_trends_count_companies(project):
             ("foundry", 2023): (1, 2), ("obesity", 2023): (1, 2), ("absent", 2023): (0, 2),
             ("foundry", 2024): (1, 2), ("obesity", 2024): (1, 2), ("absent", 2024): (0, 2),
         }
+        assert {r["ticker"] for r in rows(ws, "select ticker from reports_read")} == {"NVDA", "LLY", "XOM"}
         assert "2024-02-02" not in ws.store.node_state("readings")["data"]["days"]
 
-    run(project, "theme_trends", then=check)
+    run(project, "theme_trends", "reports_read", then=check)
+
+
+def test_a_kept_reading_stands_in_for_the_model(project):
+    """Only for the very text and themes it was made from."""
+    run(project, "readings")
+    shutil.copy(project / "tools" / "keep_readings.py", project / "tools" / "keep.py")
+    keep = importlib.util.spec_from_file_location("keep", project / "tools" / "keep.py")
+    module = importlib.util.module_from_spec(keep)
+    keep.loader.exec_module(module)
+    module.main()
+    (project / "lib" / "reader.py").write_text(READER + "\ndef read(*_):\n    raise RuntimeError('asked')\n", encoding="utf-8")
+    shutil.rmtree(project / ".exuvia")
+    file(project, "WMT", "2024-02-02", SUBJECTS[3], extra="Changed since.")
+
+    def check(ws):
+        assert "4 of 5 filings from data/readings.parquet" in ws.store.last_success("readings")["log"]
+        assert {r["ticker"] for r in rows(ws, "select ticker from reports_read")} == {"NVDA", "LLY", "XOM"}
+
+    run(project, "reports_read", then=check)
+
+
+def test_the_readings_in_the_repository_are_for_its_themes(lib):
+    """Else the site's build, which has no model, would have none: run tools/keep_readings.py."""
+    themes = pd.read_csv(EXAMPLE / "data" / "themes.csv")
+    how = lib("reader").recipe(dict(zip(themes["theme"], themes["what_counts"], strict=True)), lib("models").READER)
+    kept = pd.read_parquet(EXAMPLE / "data" / "readings.parquet")
+    assert set(kept["read_from"].str.partition("-")[0]) == {how}
+    assert set(kept.loc[kept["kind"] == "theme", "theme"]) == set(themes["theme"])
+
+
+def test_a_companys_10ks_come_from_every_page_of_its_list(lib, monkeypatch):
+    feed = lib("feed")
+
+    def page(*filed):
+        fields = ("form", "filingDate", "accessionNumber", "reportDate", "primaryDocument")
+        return {f: [row[n] for row in filed] for n, f in enumerate(fields)}
+
+    pages = {
+        "CIK0000000019.json": {"filings": {
+            "recent": page(("10-K", "2024-02-01", "1-24-1", "2023-12-31", "b.htm"), ("10-K/A", "2024-03-01", "1-24-2", "2023-12-31", "c.htm")),
+            "files": [{"name": "older.json", "filingTo": "2023-12-30"}, {"name": "oldest.json", "filingTo": "2019-12-30"}],
+        }},
+        "older.json": page(("8-K", "2023-05-01", "1-23-9", "", "x.htm"), ("10-K", "2023-02-01", "1-23-1", "2022-12-31", "a.htm"), ("10-K", "2020-02-01", "1-20-1", "2019-12-31", "z.htm")),
+    }
+    monkeypatch.setattr(feed, "get", lambda url: json.dumps(pages[url.rpartition("/")[2]]).encode())
+    found = feed.ten_ks(19, "2021-01-01")
+    assert [(f["accession"], f["filed_date"]) for f in found] == [("1-24-1", "2024-02-01"), ("1-23-1", "2023-02-01")]
+    assert found[1]["url"] == "https://www.sec.gov/Archives/edgar/data/19/1231/a.htm"
+
+
+def test_the_sec_is_asked_only_with_a_contact(lib, monkeypatch):
+    monkeypatch.delenv("SEC_CONTACT", raising=False)
+    with pytest.raises(RuntimeError, match="SEC_CONTACT"):
+        lib("feed").get("https://www.sec.gov/")
 
 
 def test_the_clusters_near_a_question_hold_most_of_its_best_matches(lib):
@@ -239,7 +302,7 @@ def test_a_new_question_is_answered_in_the_view(project, chrome, monkeypatch):  
 
     for name in ("EXUVIA_AUTH", "EXUVIA_BROWSER_AUTH", "EXUVIA_DB", "EXUVIA_API_TOKEN"):
         monkeypatch.delenv(name, raising=False)
-    run(project, "search", "keyword_index", "cluster_contents", "theme_trends", "new_topics")
+    run(project, "search", "keyword_index", "cluster_contents", "theme_trends", "new_topics", "reports_read", "newest_reports")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -272,6 +335,11 @@ def test_a_new_question_is_answered_in_the_view(project, chrome, monkeypatch):  
                 )
                 until("(document.querySelector('.ask button').click(), true)")
                 until(first % "Exxon")
+                # The public page, over the same project.
+                page.main = page.cmd("Page.navigate", {"url": view_link(f"http://127.0.0.1:{port}/", "company_worries", {})})["frameId"]
+                pick = "[...document.querySelectorAll('.themes button')].find((b) => b.textContent.startsWith('foundry'))"
+                until(f"({pick}?.click(), document.querySelector('.sheet mark')?.textContent === 'foundry')")
+                until("document.querySelectorAll('.grid td button').length === 5")
             finally:
                 page.close()
     finally:

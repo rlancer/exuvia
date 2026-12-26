@@ -4,8 +4,8 @@ import { url } from "../lib/paths";
 import { GITHUB, SITE } from "../lib/project";
 
 /** How to put a copy of a live example on your own accounts, for free. */
-interface Props { id: string; repoPath: string; view: string }
-const { id, repoPath, view } = Astro.props;
+interface Props { id: string; repoPath: string; view: string; needs?: string }
+const { id, repoPath, view, needs } = Astro.props;
 const h = await getHighlighter();
 const name = `my-${id}`;
 const copy = `git clone --depth 1 ${GITHUB}
@@ -13,7 +13,7 @@ cp -r exuvia/${repoPath} ${name}
 cd ${name}
 git init -b main`;
 const setup = `uvx exuvia setup cloudflare --view ${view} --publish`;
-const prompt = `Deploy my own copy of the exuvia example ${GITHUB}/tree/main/${repoPath} for free with GitHub Actions and Cloudflare Workers. Follow ${SITE}/docs/deploy-free.md; write the files with \`uvx exuvia setup cloudflare --view ${view}\`. Name the project ${name}. Build it and check the view here first. Ask me before you create a repository or push, and have me set the Cloudflare secrets myself with gh secret set.`;
+const prompt = `Deploy my own copy of the exuvia example ${GITHUB}/tree/main/${repoPath} for free with GitHub Actions and Cloudflare Workers. Follow ${SITE}/docs/deploy-free.md; write the files with \`uvx exuvia setup cloudflare --view ${view}\`. Name the project ${name}. Build it and check the view here first. Ask me before you create a repository or push, and have me set the Cloudflare secrets myself with gh secret set.${needs ? ` ${needs}` : ""}`;
 ---
 <section id="deploy">
   <h2>Deploy your own for $0</h2>
@@ -21,6 +21,7 @@ const prompt = `Deploy my own copy of the exuvia example ${GITHUB}/tree/main/${r
     Put a copy on your own GitHub and Cloudflare accounts, then change the data and the view. The app will be public.{" "}
     <a href={url("/docs/deploy-free/")}>Read the full guide</a> for the Cloudflare token and the free tiers' limits.
   </p>
+  {needs && <p>{needs}</p>}
   <div class="ways">
     <div>
       <h3>With your agent</h3>

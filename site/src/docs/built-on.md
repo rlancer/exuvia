@@ -138,6 +138,10 @@ The [Model Context Protocol Python SDK](https://github.com/modelcontextprotocol/
 
 The [NYC Taxi and Limousine Commission](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page) publishes trip records and [NYC Open Data](https://data.cityofnewyork.us/Transportation/NYC-Taxi-Zones/8meu-9t5y) publishes taxi zones. [Pillow](https://python-pillow.org/) draws the city from pickups and drop-offs. [SciPy](https://scipy.org/) helps trace routes across the rivers.
 
+### Company filings
+
+The [U.S. Securities and Exchange Commission](https://www.sec.gov/search-filings) publishes every annual report in EDGAR. The risk factors in our filings demo come from there. The way its search index is laid out follows [turbopuffer](https://turbopuffer.com/docs/architecture).
+
 ### Demo typefaces
 
 Omnibus-Type’s [Archivo](https://fonts.google.com/specimen/Archivo) labels the globe. The soccer view pairs their [Saira](https://fonts.google.com/specimen/Saira) with Impallari Type’s [Libre Franklin](https://fonts.google.com/specimen/Libre+Franklin). The satellite view uses [Jost](https://indestructibletype.com/Jost.html) by indestructible type*. [Overpass and Overpass Mono](https://overpassfont.org/) label the taxi map. [FontTools](https://fonttools.readthedocs.io/) trims the fonts to the characters each app needs.

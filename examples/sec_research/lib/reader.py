@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -44,6 +45,11 @@ def exact(quote: str, filing: str) -> str | None:
         return quote.strip()
     sentences = re.split(r"(?<=[.;:!?])\s+", quote.strip())
     return max((s for s in sentences if len(s) >= 40 and plain(s) in filing), key=len, default=None)
+
+
+def recipe(themes: dict[str, str], model: str) -> str:
+    """Stands for everything but the filing that a reading depends on."""
+    return hashlib.sha256(f"{model}{SYSTEM}{themes}".encode()).hexdigest()[:12]
 
 
 def read(company: str, text: str, themes: dict[str, str], model: str) -> dict[str, Any]:

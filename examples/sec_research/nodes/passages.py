@@ -19,7 +19,7 @@ def passages(filings: pd.DataFrame, filing_list: pd.DataFrame) -> pd.DataFrame:
     rows = [
         {
             "passage_id": f"{f['accession']}-{letters[f['part']]}{n:04d}",
-            **{c: f[c] for c in ("accession", "ticker", "company", "sector", "filed_date", "year", "part")},
+            **{c: f[c] for c in ("accession", "ticker", "company", "sector", "filed_date", "year", "part", "url")},
             "text": text,
         }
         for f in filings.sort_values(["filed_date", "accession", "part"]).to_dict("records")

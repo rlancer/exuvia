@@ -1,6 +1,7 @@
 import type { ImageMetadata } from "astro";
 import climateWarmingShot from "../assets/shots/climate-warming.png";
 import nycTaxiShot from "../assets/shots/nyc-taxi.jpg";
+import secResearchShot from "../assets/shots/sec-research.png";
 import satellitesShot from "../assets/shots/satellites.jpg";
 import worldSoccerShot from "../assets/shots/world-soccer.jpg";
 import viewsShot from "../assets/shots/views.png";
@@ -17,8 +18,8 @@ type Recipe = {
   liveUrl?: string;
   /** The colour a live app is known by, as red, green and blue: the light its picture gives off. */
   glow?: string;
-  /** A live app's facts, and the view its deploy files publish. */
-  live?: { view: string; facts: [string, string][] };
+  /** A live app's facts, the view its deploy files publish, and what those files need beyond Cloudflare's two secrets. */
+  live?: { view: string; facts: [string, string][]; needs?: string };
   image?: ImageMetadata;
   /** The part of a screenshot of the workbench to show (components/Shot.astro). */
   crop?: Crop;
@@ -123,6 +124,31 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       ["Publish to the edge", "Bundle the React and WebGL view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
     ],
     prompt: "Open examples/nyc_taxi in this checkout. Run the graph, open the New York, drawn by its cabs view and pick the corner where most rides began after midnight. Then run exuvia publish-view examples/nyc_taxi drawn_by_cabs --chrome none --out dist to build a standalone static bundle.",
+  },
+  "sec-research": {
+    summary: "See what 24 of the biggest U.S. companies told investors could go wrong, from 2021 to now: twelve themes, the sentence behind every square, and a search of the newest reports.",
+    repoPath: "examples/sec_research",
+    liveUrl: "/demos/sec-research/",
+    glow: "255 207 51",
+    live: {
+      view: "company_worries",
+      facts: [
+        ["Data", "10-K filings from the SEC"],
+        ["Size", "144 annual reports, 24 companies, 2021 to 2026"],
+        ["Refresh", "Every Monday, on a schedule"],
+        ["Download", "About 720 KiB"],
+        ["Hosting", "$0, no server"],
+      ],
+      needs: "This project downloads from the SEC and calls a model. Before you push, add two more Actions secrets, SEC_CONTACT (your email address, which the SEC asks for) and OPENROUTER_API_KEY, and pass both with env: to the step that runs the pipeline.",
+    },
+    image: secResearchShot,
+    imageAlt: "Twelve themes and a grid of 24 companies by year on a dark page, the squares for artificial intelligence lighting up yellow from 2024 on, beside a sheet of paper with a highlighted sentence",
+    steps: [
+      ["Fetch the filings", "Python nodes ask the SEC which annual reports each company filed, and keep the risk factors of each as text. A later run downloads only the new ones.", "partitioned-nodes"],
+      ["Read them with a model", "A model sorts each report's risks into themes and quotes a sentence for each. Code drops a quote that is not in the report word for word.", "nodes"],
+      ["Publish to the edge", "Bundle the React view with exuvia publish-view and serve it as static files. The search of the newest reports runs in the browser.", "deploy-free"],
+    ],
+    prompt: "Open examples/sec_research in this checkout. Ask me for the email address to give the SEC and have me set SEC_CONTACT with exuvia env set. Run the nodes newest_reports, reports_read, theme_trends and new_topics, which need no model, and open the What could go wrong view. Then run exuvia publish-view examples/sec_research company_worries --chrome none --out dist to build a standalone static bundle.",
   },
   markets: {
     summary: "Rank sectors by volatility, inspect individual stocks and flag moves above a threshold.",

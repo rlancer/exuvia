@@ -14,7 +14,7 @@ interface Passage {
   ticker: string;
   filed_date: string;
   part: string;
-  accession: string;
+  url: string;
   text: string;
   by_meaning: boolean;
   by_words: boolean;
@@ -77,7 +77,7 @@ export function Search({ filings }: { filings: Filing[] }) {
             <h3>{p.company} <span className="muted">{p.part}, filed {p.filed_date}</span></h3>
             <Text passage={p.text} terms={ready?.terms ?? []} />
             <p className="muted">
-              Accession {p.accession}. Found by {p.by_meaning && p.by_words ? "meaning and words" : p.by_meaning ? "meaning" : "words"}
+              Found by {p.by_meaning && p.by_words ? "meaning and words" : p.by_meaning ? "meaning" : "words"}. <a href={p.url} target="_blank" rel="noreferrer">Read the report</a>
             </p>
           </article>
         ))}

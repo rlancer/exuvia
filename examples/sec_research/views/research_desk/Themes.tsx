@@ -20,6 +20,7 @@ interface Mention {
   weight: number;
   summary: string;
   quote: string;
+  url: string;
 }
 
 interface Topic {
@@ -126,7 +127,7 @@ function Said({ theme, year, mentions }: { theme: string; year: number; mentions
           </h3>
           <p>{m.summary}</p>
           <blockquote>{m.quote}</blockquote>
-          <p className="muted">Filed {m.filed_date}, accession {m.accession}</p>
+          <p className="muted">Filed {m.filed_date}. <a href={m.url} target="_blank" rel="noreferrer">Read the report</a></p>
         </article>
       ))}
     </section>
