@@ -1,4 +1,4 @@
-"""Charts and tables the agent shows in its chat (exuvia/shown.py)."""
+"""Charts, tables and views the agent shows in its chat (exuvia/shown.py)."""
 
 import json
 import time
@@ -163,3 +163,112 @@ def test_only_the_chat_has_the_tool(tmp_path):
     assert "show" not in {t["name"] for t in TOOLS}
     for agent.compact in (True, False):
         assert "show" in {t["name"] for t in agent._offered_tools()}
+
+
+BOARD = '''import { rows, useTable } from "exuvia";
+export default function Board() { return <p>{rows(useTable("sales")).length}</p>; }
+'''
+
+
+@pytest.fixture
+def board(project):
+    """The project with a view of `sales`, which the agent showed: the client, the agent, its folder, the block and its address."""
+    client, agent, root = project
+    folder = root / "views" / "board"
+    folder.mkdir(parents=True)
+    (folder / "view.json").write_text(json.dumps({"title": "Sales board", "reads": ["sales"]}))
+    (folder / "App.tsx").write_text(BOARD)
+    agent.ws.reload()
+    events, chat = ask(client, agent, {"view": "board"})  # titled as the view is
+    result = next(e for e in events if e["type"] == "tool_result")
+    assert result["ok"], agent.provider.read
+    return client, agent, folder, result["shown"], f"/api/agent/{chat}/shown/{result['shown']['id']}"
+
+
+def test_a_view_is_shown_at_the_files_and_runs_of_the_answer(board):
+    client, agent, folder, block, url = board
+    said = json.loads(agent.provider.read[0][1])
+    assert said["shown"] == "view" and said["reads"] == ["sales"] and said["state"] == "ready"
+    got = client.get(url).json()
+    assert got["view"]["bundle"]["ok"] and got["view"]["title"] == "Sales board"
+    assert (got["edited"], got["changed"], got["gone"]) == (False, [], [])
+
+    source = client.get("/api/nodes/sales/source").json()
+    client.put("/api/nodes/sales", json={"source": SALES.format(99), "kind": "sql", "base": source.get("hash")})
+    run(client)
+    (folder / "App.tsx").write_text(BOARD.replace("<p>", "<b>").replace("</p>", "</b>"))
+    agent.ws.reload()
+
+    then, now = client.get(url).json(), client.get(url + "?current=true").json()
+    assert then["edited"] and then["changed"] == ["sales"]
+    code = lambda a: next(f["source"] for f in a["view"]["sources"] if f["path"] == "App.tsx")  # noqa: E731
+    assert "<p>" in code(then) and "<b>" in code(now)
+    assert client.get(url + "/data/sales").json()["rows"] == [["Jan", 10], ["Feb", 20]]
+    query = {"sql": "select max(revenue) from sales"}
+    assert client.post(url + "/query", json=query).json()["rows"] == [[20]]
+    r = client.post(url + "/query", json=query, headers={"Accept": "application/vnd.apache.arrow.stream"})
+    assert r.status_code == 200 and r.headers["content-type"] == "application/vnd.apache.arrow.stream"
+
+
+def test_a_shown_view_reads_only_its_own_nodes_and_only_in_its_own_chat(board):
+    client, agent, _, block, url = board
+    run(client, "other")
+    assert client.get(url + "/data/other").status_code == 403
+    assert client.post(url + "/query", json={"sql": "select * from other"}).status_code == 400
+    elsewhere = f"/api/agent/nochat/shown/{block['id']}"
+    assert client.get(elsewhere + "/data/sales").status_code == 404
+    assert client.post(elsewhere + "/query", json={"sql": "select * from sales"}).status_code == 404
+
+    _, chat = ask(client, agent, {"title": "Sales", "sql": "select revenue from sales"})
+    table = next(e for e in client.get(f"/api/agent/{chat}").json()["events"] if e.get("shown"))["shown"]
+    assert client.post(f"/api/agent/{chat}/shown/{table['id']}/query", json={"sql": "select 1"}).status_code == 400
+    assert client.get(f"/api/agent/{chat}/shown/{table['id']}/data/sales").status_code == 403
+
+
+def test_a_shown_view_outlives_the_view_and_says_when_its_output_is_gone(board):
+    client, agent, folder, _, url = board
+    for f in folder.iterdir():
+        f.unlink()
+    folder.rmdir()
+    agent.ws.reload()
+    then = client.get(url).json()
+    assert then["edited"] and then["view"]["bundle"]["ok"]
+    r = client.get(url + "?current=true")
+    assert r.status_code == 400 and r.json()["detail"] == "there is no view named board"
+
+    source = client.get("/api/nodes/sales/source").json()
+    client.put("/api/nodes/sales", json={"source": SALES.format(99), "kind": "sql", "base": source.get("hash")})
+    run(client)
+    client.put("/api/storage/retention", json={"default": None, "nodes": {"sales": {"keep_versions": 1}}})
+    assert client.post("/api/storage/retention/apply", json={"node": "sales"}).json()["audit"]["expired_runs"] == 1
+    then = client.get(url).json()
+    assert then["gone"] == ["sales"] and then["view"] is None
+
+
+@pytest.mark.parametrize(
+    "args, why",
+    [
+        ({"view": "nope"}, "`board`"),
+        ({"view": "board", "sql": "select 1"}, "leave out"),
+        ({}, "takes `sql`"),
+        ({"title": "", "sql": "select 1"}, "needs a `title`"),
+        ({"view": "board", "params": {"nope": 1}}, "nope"),
+    ],
+)
+def test_a_model_is_told_why_no_view_was_shown(board, args, why):
+    ok, text, extra = make(board[1].ws, {"title": "x", **args})
+    assert not ok and why in text and not extra
+
+
+def test_a_view_that_cannot_be_drawn_is_not_shown(board):
+    _, agent, folder, _, _ = board
+    (folder / "App.tsx").write_text("export default function (")
+    agent.ws.reload()
+    ok, text, _ = make(agent.ws, {"title": "x", "view": "board"})
+    assert not ok and "does not compile" in text
+    (folder / "App.tsx").write_text(BOARD.replace("sales", "later"))
+    (folder / "view.json").write_text(json.dumps({"reads": ["later"]}))
+    (folder.parent.parent / "nodes" / "later.sql").write_text("select 1 as v\n")
+    agent.ws.reload()
+    ok, text, _ = make(agent.ws, {"title": "x", "view": "board"})
+    assert not ok and "run later first" in text

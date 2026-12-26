@@ -2752,7 +2752,7 @@ class Agent:
         return (False, problem) if problem else (True, self.topic(args["topic"]))
 
     async def _show(self, args: Any) -> tuple[bool, str, dict[str, Any]]:
-        """The ``show`` tool: a chart or a table for the chat to draw (shown.py)."""
+        """The ``show`` tool: a chart, a table or a view for the chat to draw (shown.py)."""
         args = _read_as(SHOW_TOOL["input_schema"], args)
         if problem := _input_problem(SHOW_TOOL["input_schema"], args):
             return False, f"INVALID_INPUT: {problem}. {_takes('show', SHOW_TOOL['input_schema'])}", {}
@@ -3319,7 +3319,7 @@ def _ui_input(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name in ("edit_node", "edit_file", "edit_doc", "edit_view_file"):  # not the strings: a transcript keeps what the change was, not its text
         return {k: args[k] for k in ("name", "path") if k in args}
     if name == "show":  # the rest is in what it showed
-        return {"title": args.get("title"), "chart": bool(args.get("chart"))}
+        return {"title": args.get("title"), "chart": bool(args.get("chart")), "view": args.get("view")}
     if name == "interact_view":
         steps = args.get("steps")
         return {"name": args.get("name"), "steps": len(steps) if isinstance(steps, list) else 0}

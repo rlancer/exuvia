@@ -15,5 +15,8 @@ test("the figures say which ones they are only where there are newer ones", () =
   expect(sinceText({ changed: ["sales"], gone: [] }, at, false)).toBe("As of 3d ago; sales has changed since");
   expect(sinceText({ changed: ["a", "b", "c"], gone: [] }, at, false)).toBe("As of 3d ago; a and 2 more have changed since");
   expect(sinceText({ changed: ["sales"], gone: [] }, at, true)).toBe("The current figures");
+  expect(sinceText({ changed: [], gone: [], edited: false }, at, false)).toBeNull();
+  expect(sinceText({ changed: ["sales"], gone: [], edited: true }, at, false)).toBe("As of 3d ago; the view and sales have changed since");
+  expect(sinceText({ changed: [], gone: [], edited: true }, at, true)).toBe("The current version");
   expect(sinceText({ changed: ["sales"], gone: ["sales"] }, at, false)).toBe("The output this was drawn from is no longer kept (sales)");
 });
