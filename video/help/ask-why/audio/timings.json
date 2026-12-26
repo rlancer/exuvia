@@ -1,0 +1,44 @@
+{
+ "intro": {
+  "duration": 4.807
+ },
+ "board": {
+  "duration": 8.202
+ },
+ "ask": {
+  "duration": 8.438
+ },
+ "work": {
+  "duration": 4.467
+ },
+ "answer": {
+  "duration": 9.326
+ },
+ "full": {
+  "duration": 7.967
+ },
+ "code": {
+  "duration": 9.587
+ },
+ "view": {
+  "duration": 2.273
+ },
+ "live": {
+  "duration": 5.407
+ },
+ "november": {
+  "duration": 2.456
+ },
+ "later": {
+  "duration": 9.77
+ },
+ "app": {
+  "duration": 9.273
+ },
+ "west": {
+  "duration": 3.918
+ },
+ "outro": {
+  "duration": 1.985
+ }
+}
