@@ -100,7 +100,7 @@ function CopyUriButton(props: { text: string; label: string; tooltip?: string })
 }
 
 function nodeStatusBadge(n: StorageNode, s3On: boolean) {
-  if (n.durable_files === 0 && n.local_files === 0) {
+  if (n.objects_total === 0 && n.local_files === 0) {
     return (
       <Text type="supporting" color="secondary">
         —
@@ -278,7 +278,9 @@ function NodeObjects(props: { node: StorageNode; narrow: boolean }) {
     <VStack gap={1}>
       <PanelHead
         node={node.name}
-        text={node.objects_total > shown ? `The latest ${fmtNum(shown)} of ${files(node.objects_total)}` : files(shown)}
+        text={`${node.objects_total > shown ? `The latest ${fmtNum(shown)} of ` : ""}${files(node.objects_total)}${
+          node.prefix_uri && node.durable_files < node.objects_total ? `, ${node.durable_files ? fmtNum(node.durable_files) : "none"}` : ""
+        }`}
         prefix={node.prefix_uri}
       />
       <Table<StorageObject> data={node.objects} columns={columns} idKey="path" density="compact" dividers="none" />
@@ -538,7 +540,7 @@ export function Storage(props: {
           </VStack>
         ) : (
           <Text type="supporting" color="secondary">
-            no output yet
+            {n.objects_total ? "not uploaded" : "no output yet"}
           </Text>
         ),
     },
@@ -548,9 +550,15 @@ export function Storage(props: {
       width: proportional(1, { minWidth: 110 }),
       align: "end",
       renderCell: (n) =>
-        n.durable_current_files ? (
+        n.objects.some((o) => o.current) ? (
           <VStack gap={0.5} hAlign="end">
-            <Text hasTabularNumbers>{fmtDurable(n.durable_current_bytes, n.durable_current_complete)}</Text>
+            {n.durable_current_files ? (
+              <Text hasTabularNumbers>{fmtDurable(n.durable_current_bytes, n.durable_current_complete)}</Text>
+            ) : (
+              <Text type="supporting" color="secondary">
+                not uploaded
+              </Text>
+            )}
             {n.rows > 0 && (
               <Text type="supporting" color="secondary" hasTabularNumbers>
                 {fmtNum(n.rows)} rows

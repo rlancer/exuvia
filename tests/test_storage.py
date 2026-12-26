@@ -208,6 +208,13 @@ def test_s3_storage_cached_evicted_failed_and_verify(tmp_path, monkeypatch):
             assert s_fail["uploads"]["failed"] == 1
             assert s_fail["uploads"]["local_only"] == 1
             assert s_fail["local_cache"]["pinned_files"] == 1
+            # What S3 doesn't have is not durable: the node rows add up to the totals above them (#846).
+            rows = {n["name"]: n for n in s_fail["nodes"]}
+            assert rows["bad"]["durable_files"] == rows["bad"]["durable_current_files"] == 0
+            assert rows["bad"]["durable_bytes"] == 0 and rows["bad"]["local_bytes"] > 0
+            assert rows["bad"]["rows"] == 2 and rows["bad"]["objects"][0]["status"] == "failed"
+            for key in ("files", "bytes", "current_files", "current_bytes", "earlier_files", "earlier_bytes"):
+                assert sum(n[f"durable_{key}"] for n in s_fail["nodes"]) == s_fail["remote"]["durable"][key], key
             assert any(a["node"] == "bad" and a["failed"] == 1 for a in s_fail["uploads"]["attention"])
             # Trimming cache to 0 bytes must NEVER evict the only local copy after a failed upload!
             bad_file = next((proj / ".exuvia" / "artifacts" / "bad").glob("*.parquet"))
