@@ -82,3 +82,48 @@ export function linked(text: string): { text: string; href?: string }[] {
     .filter(Boolean)
     .map((part) => (/^https?:\/\//.test(part) ? { text: part, href: part } : { text: part }));
 }
+
+/**
+ * A copy-pasteable prompt for an agent with browser automation to register an OAuth 2.0 app with the provider.
+ * Uses the plugin's own `config.agent_setup` template when present (filling `{callback_url}`, `{hub_url}`,
+ * `{name}` and `{scopes}`), or builds one from its `setup_notes`, provider host, callback URL and scopes.
+ */
+export function agentSetupPrompt(o: {
+  name: string;
+  callbackUrl: string;
+  scopes?: string;
+  config: Record<string, unknown>;
+}): string {
+  const hubUrl = o.callbackUrl.replace(/\/api\/integrations\/[^/]+\/callback$/, "");
+  const name = o.name.trim() || "this";
+  const scopes = (o.scopes ?? String(o.config.scopes ?? "")).trim();
+  const template = typeof o.config.agent_setup === "string" ? o.config.agent_setup.trim() : "";
+  if (template) {
+    const vars: Record<string, string> = {
+      callback_url: o.callbackUrl,
+      hub_url: hubUrl,
+      name,
+      scopes,
+    };
+    return template.replace(/\{(callback_url|hub_url|name|scopes)\}/g, (_, k: string) => vars[k]);
+  }
+  const notes = typeof o.config.setup_notes === "string" ? o.config.setup_notes.trim() : "";
+  const portalUrl = linked(notes).find((p) => p.href)?.href ?? (hostsOf(o.config)[0] ? `https://${hostsOf(o.config)[0]}` : "");
+  const step1 = portalUrl
+    ? `1. Open ${portalUrl} in the browser. If the provider asks to sign in or complete 2FA, pause and let me sign in first.`
+    : `1. Open ${name}'s developer portal in the browser. If it asks to sign in or complete 2FA, pause and let me sign in first.`;
+  const lines = [
+    `Use browser automation to register an OAuth 2.0 app for my exuvia hub's ${name} integration.`,
+    "",
+    step1,
+    `2. Create a new OAuth 2.0 application named "exuvia" with this exact Redirect URI / Callback URL:`,
+    `   ${o.callbackUrl}`,
+  ];
+  if (scopes) lines.push(`   Request these scopes: ${scopes}.`);
+  if (notes) lines.push(`   Provider notes: ${notes}`);
+  lines.push(
+    `3. Ask me to confirm before submitting if there are terms, audience choices or required organization fields.`,
+    `4. Once created, copy the Client ID and Client secret (if the provider gives one). Don't write the secret to a file or log it; give me both values (or paste them into exuvia's Set up ${name} dialog at ${hubUrl}/admin?section=integrations if you have it open) so I can click Install.`,
+  );
+  return lines.join("\n");
+}

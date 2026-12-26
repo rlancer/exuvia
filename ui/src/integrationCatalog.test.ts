@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdminIntegration, IntegrationPlugin } from "./api";
-import { available, callbackUrl, copyOf, hostsOf, idProblem, linked, setupOf, sourceOf, variablesOf } from "./integrationCatalog";
+import { agentSetupPrompt, available, callbackUrl, copyOf, hostsOf, idProblem, linked, setupOf, sourceOf, variablesOf } from "./integrationCatalog";
 
 const plugin = (over: Partial<IntegrationPlugin> = {}): IntegrationPlugin => ({
   schema_version: 1,
@@ -75,5 +75,40 @@ describe("the integration catalog", () => {
       { text: "https://docs.example.com", href: "https://docs.example.com" },
       { text: ") javascript:alert(1)" },
     ]);
+  });
+
+  it("builds a browser-automation setup prompt from a plugin's template or setup notes", () => {
+    const custom = agentSetupPrompt({
+      name: "Acme {scopes}",
+      callbackUrl: "https://hub.example.com/team/api/integrations/acme/callback",
+      scopes: "read:all",
+      config: { agent_setup: "Register {name} with {callback_url} at {hub_url} for {scopes}." },
+    });
+    expect(custom).toBe(
+      "Register Acme {scopes} with https://hub.example.com/team/api/integrations/acme/callback at https://hub.example.com/team for read:all.",
+    );
+
+    const fromNotes = agentSetupPrompt({
+      name: "Globex",
+      callbackUrl: "https://hub.example.com/api/integrations/globex/callback",
+      scopes: "orders:read",
+      config: {
+        authorize_url: "https://login.globex.example/oauth/authorize",
+        setup_notes: "Create an app at https://dev.globex.example/apps first.",
+      },
+    });
+    expect(fromNotes).toContain("Use browser automation");
+    expect(fromNotes).toContain("https://dev.globex.example/apps");
+    expect(fromNotes).toContain("https://hub.example.com/api/integrations/globex/callback");
+    expect(fromNotes).toContain("orders:read");
+    expect(fromNotes).toContain("https://hub.example.com/admin?section=integrations");
+
+    const bare = agentSetupPrompt({
+      name: "Bare",
+      callbackUrl: "https://hub.example.com/api/integrations/bare/callback",
+      config: { authorize_url: "https://auth.bare.example/authorize" },
+    });
+    expect(bare).toContain("https://auth.bare.example");
+    expect(bare).toContain("https://hub.example.com/api/integrations/bare/callback");
   });
 });

@@ -55,6 +55,7 @@ MAX_MANIFEST_BYTES = 192 * 1024
 MAX_ENV_ENTRIES = 20
 MAX_ENV_VALUE = 2048
 MAX_SETUP_NOTES = 2000
+MAX_AGENT_SETUP = 4000
 MAX_PACKAGES = 20
 SPEC_CACHE_TTL = 300.0
 MAX_SPEC_CACHE = 64
@@ -250,6 +251,9 @@ def validate_config(
     setup_notes = str(cfg.get("setup_notes") or "").strip()[:MAX_SETUP_NOTES]
     if setup_notes:
         out["setup_notes"] = setup_notes
+    agent_setup = str(cfg.get("agent_setup") or "").strip()[:MAX_AGENT_SETUP]
+    if agent_setup:
+        out["agent_setup"] = agent_setup
     packages = check_packages(cfg.get("packages"))
     if packages:
         out["packages"] = packages
@@ -278,7 +282,7 @@ def validate_manifest(raw: Any, *, source: str | None = None) -> dict[str, Any]:
     if not isinstance(raw_cfg, dict):
         raise ValueError("Manifest config must be a JSON object.")
     merged_cfg = dict(raw_cfg)
-    for alias in ("env", "setup_notes", "packages", "spec", "spec_url"):
+    for alias in ("env", "setup_notes", "agent_setup", "packages", "spec", "spec_url"):
         if alias in raw and alias not in merged_cfg:
             merged_cfg[alias] = raw[alias]
     clean_cfg = validate_config(mode, merged_cfg, require_client_id=False, env_var=env_var)
