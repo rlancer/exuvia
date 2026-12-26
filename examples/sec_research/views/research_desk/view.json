@@ -1,0 +1,7 @@
+{
+  "title": "Research desk",
+  "description": "Which themes companies' 10-Ks raise more each year, with the sentences that say so, and a search over every passage.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["theme_trends", "theme_mentions", "new_topics", "filing_list", "search", "centroids", "cluster_contents", "vector_index", "keyword_index"]
+}
