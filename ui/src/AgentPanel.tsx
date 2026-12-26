@@ -19,7 +19,8 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type GraphNode } from "./api";
 import { onPageEvent } from "./pageEvents";
 import { createChatSession, mergeDraft, type ChatSessionDeps, type PendingPrompt } from "./agentSession";
-import { STARTERS, blocks, chatKey, usageText, type Item, type Usage } from "./chat";
+import { STARTERS, approvedText, blocks, chatKey, requestsOf, usageText, type Item, type Usage } from "./chat";
+import { useAsked } from "./asked";
 import { AgentMcpDialog } from "./AgentMcp";
 import type { OnScreen } from "./onScreen";
 import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSpark, IconWindow } from "./icons";
@@ -27,6 +28,9 @@ import { stepDetail, toolLabel, type ToolStep } from "./toolWords";
 import { ago } from "./util";
 import { Markdown } from "./ui/Markdown";
 
+// A question or a request in the chat: fetched when the first one is asked.
+const ChoiceCard = lazy(() => import("./AskedCard").then((m) => ({ default: m.ChoiceCard })));
+const RequestCard = lazy(() => import("./AskedCard").then((m) => ({ default: m.RequestCard })));
 // A chart or table in the chat: fetched when the first one is shown.
 const ShownBlock = lazy(() => import("./ShownBlock"));
 
@@ -260,10 +264,32 @@ export function SidePanel({
     void chat.deliver(pendingPrompt, onPromptTaken);
   }, [chat, pendingPrompt, onPromptTaken, enabled, agent, ready, opening]);
 
-  const send = (text: string) => void chat.send(text);
-  const open = (id: string) => void chat.open(id);
-  const stop = () => chat.stop();
-  const reset = () => chat.reset();
+  // What was approved on this chat's cards and the agent has not been told: a click is a reply, so
+  // it goes on from there. Sent once its turn is over and nothing it asked for since the last message waits.
+  const requests = useAsked(chat.id(), items);
+  const [approved, setApproved] = useState<string[]>([]);
+  const waits = requestsOf(items, true).some((a) => (requests.states[a.id]?.status ?? "waiting") === "waiting");
+  const send = (text: string, keepDraft = false) => {
+    setApproved([]);
+    void chat.send(text, keepDraft);
+  };
+  const open = (id: string) => {
+    setApproved([]);
+    void chat.open(id);
+  };
+  const stop = () => {
+    setApproved([]);
+    chat.stop();
+  };
+  const reset = () => {
+    setApproved([]);
+    chat.reset();
+  };
+  useEffect(() => {
+    if (approved.length && !busy && !waits) send(approved.join(" "), true);
+    // `send` is made anew each time and closes over nothing that changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [approved, busy, waits]);
 
   // A new chat lists the ones before it, read again each time it is shown.
   const empty = items.length === 0;
@@ -381,7 +407,7 @@ export function SidePanel({
                 input={<ChatComposerInput xstyle={styles.composerInput} />}
                 value={input}
                 onChange={setInput}
-                onSubmit={send}
+                onSubmit={(text) => send(text)}
                 onStop={stop}
                 isStopShown={busy}
                 placeholder={view && useCtx ? "Ask about this view…" : hasNodes ? "Ask for a node, a fix, a chart, an analysis…" : "Describe what you want to build…"}
@@ -468,6 +494,28 @@ export function SidePanel({
                         <ChatMessageBubble variant="ghost" width="100%">
                           <Suspense fallback={<Spinner size="sm" />}>
                             <ShownBlock chat={chat.id() ?? ""} shown={b.shown} />
+                          </Suspense>
+                        </ChatMessageBubble>
+                      </ChatMessage>
+                    );
+                  if (b.kind === "choice" || b.kind === "request")
+                    return (
+                      <ChatMessage key={b.asked.id} sender="assistant">
+                        <ChatMessageBubble variant="ghost" width="100%">
+                          <Suspense fallback={<Spinner size="sm" />}>
+                            {b.kind === "choice" ? (
+                              <ChoiceCard asked={b.asked} reply={b.reply} isDisabled={busy} onReply={(text) => send(text, true)} />
+                            ) : (
+                              <RequestCard
+                                asked={b.asked}
+                                state={requests.states[b.asked.id]}
+                                error={requests.error}
+                                onAnswer={async (approves) => {
+                                  await requests.refresh();
+                                  if (approves) setApproved((xs) => [...xs, approvedText(b.asked)]);
+                                }}
+                              />
+                            )}
                           </Suspense>
                         </ChatMessageBubble>
                       </ChatMessage>

@@ -28,10 +28,65 @@ export interface ShownView extends ShownAs {
 /** What the agent put in its answer (exuvia/shown.py). */
 export type Shown = ShownData | ShownView;
 
+interface AskedAs {
+  id: string;
+  /** Which request it is, with its kind: the same one asked for twice is one. */
+  name: string;
+  /** When it was asked, in seconds. */
+  at: number;
+  reason: string;
+}
+
+/** A new value for a plain variable, for a person to approve. */
+export interface AskedEnv extends AskedAs {
+  kind: "env";
+  value: string;
+  /** Its value when it was asked; null when it was not set. */
+  current: string | null;
+}
+
+/** A secret for a person to set. `integration`: the hub's connection that would set it too. */
+export interface AskedSecret extends AskedAs {
+  kind: "secret";
+  integration?: string;
+}
+
+/** Packages for a person to install; `request` is its number (`/api/packages/requests`). */
+export interface AskedPackages extends AskedAs {
+  kind: "packages";
+  packages: string[];
+  request: number;
+}
+
+/** A question with answers to click: a click sends it as the next message. */
+export interface AskedChoice {
+  id: string;
+  kind: "choice";
+  question: string;
+  options: string[];
+}
+
+/** A request that waits for a person wherever they answer it: here, or in Settings. */
+export type AskedRequest = AskedEnv | AskedSecret | AskedPackages;
+
+/** What the agent asked in its chat (exuvia/asked.py). */
+export type Asked = AskedRequest | AskedChoice;
+
+/** Where a request stands (`GET /api/agent/{id}/asked`). */
+export interface AskedState {
+  status: "waiting" | "approved" | "set" | "declined" | "replaced" | "gone";
+  /** Who answered it, and when, in seconds: not when the variable was set some other way. */
+  by?: string | null;
+  at?: number;
+  /** A waiting change's variable as it is now. */
+  current?: string | null;
+  source?: "group" | "hub";
+}
+
 export type Item =
   | { kind: "user"; text: string }
   | { kind: "ai"; text: string }
-  | { kind: "tool"; id: string; name: string; input?: Record<string, unknown>; ok?: boolean; summary?: string; node?: string; shown?: Shown }
+  | { kind: "tool"; id: string; name: string; input?: Record<string, unknown>; ok?: boolean; summary?: string; node?: string; shown?: Shown; asked?: Asked }
   | { kind: "error"; text: string }
   /** Where a person stopped a turn: what is above it was cut short. */
   | { kind: "stopped" };
@@ -52,7 +107,7 @@ export type SavedEvent =
   | { type: "user"; text: string; at?: number }
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; input?: Record<string, unknown> }
-  | { type: "tool_result"; id: string; name: string; ok: boolean; summary?: string; node?: string; shown?: Shown }
+  | { type: "tool_result"; id: string; name: string; ok: boolean; summary?: string; node?: string; shown?: Shown; asked?: Asked }
   | ({ type: "usage" } & Usage)
   | { type: "error"; error: string }
   | { type: "stopped" };
@@ -76,7 +131,7 @@ export function itemsOf(events: SavedEvent[]): Item[] {
       case "tool_result": {
         let i = out.length - 1;
         while (i >= 0 && !(out[i].kind === "tool" && (out[i] as { id: string }).id === e.id)) i--;
-        const result = { ok: e.ok, summary: e.summary, node: e.node, shown: e.shown };
+        const result = { ok: e.ok, summary: e.summary, node: e.node, shown: e.shown, asked: e.asked };
         if (i >= 0) out[i] = { ...(out[i] as Extract<Item, { kind: "tool" }>), ...result };
         else out.push({ kind: "tool", id: e.id, name: e.name, ...result });
         break;
@@ -94,19 +149,72 @@ export function itemsOf(events: SavedEvent[]): Item[] {
 
 type Step = Extract<Item, { kind: "tool" }>;
 
-/** A run of the agent's steps, one after the other, drawn as one list; what a step showed stands on its own. */
-export type Block = Exclude<Item, Step> | { kind: "tools"; tools: Step[] } | { kind: "shown"; shown: Shown };
+/**
+ * A run of the agent's steps, one after the other, drawn as one list; what a
+ * step showed or asked stands on its own, a choice with the message that
+ * answered it.
+ */
+export type Block =
+  | Exclude<Item, Step>
+  | { kind: "tools"; tools: Step[] }
+  | { kind: "shown"; shown: Shown }
+  | { kind: "request"; asked: AskedRequest }
+  | { kind: "choice"; asked: AskedChoice; reply?: string };
+
+const requestKey = (a: AskedRequest) => JSON.stringify([a.kind, a.name, a.at]);
 
 export function blocks(items: Item[]): Block[] {
   const out: Block[] = [];
+  const requests = new Set<string>();
+  let choice: Extract<Block, { kind: "choice" }> | null = null;
   for (const it of items) {
     const last = out[out.length - 1];
+    const asked = it.kind === "tool" ? it.asked : undefined;
+    if (it.kind === "user" && choice) {
+      choice.reply = it.text;
+      choice = null;
+    }
     if (it.kind !== "tool") out.push(it);
     else if (it.shown) out.push({ kind: "shown", shown: it.shown });
+    else if (asked?.kind === "choice") out.push((choice = { kind: "choice", asked }));
+    // The agent looking whether a request was answered is a step like another.
+    else if (asked && !requests.has(requestKey(asked))) {
+      requests.add(requestKey(asked));
+      out.push({ kind: "request", asked });
+    }
     else if (last?.kind === "tools") last.tools.push(it);
     else out.push({ kind: "tools", tools: [it] });
   }
   return out;
+}
+
+/** The requests in a chat. `latest`: only those since the last message, which the agent may be held up by. */
+export function requestsOf(items: Item[], latest = false): AskedRequest[] {
+  const from = latest ? items.map((it) => it.kind).lastIndexOf("user") + 1 : 0;
+  return items.slice(from).flatMap((it) => (it.kind === "tool" && it.asked && it.asked.kind !== "choice" ? [it.asked] : []));
+}
+
+/** What a person's yes to a request says as their message, for the agent to go on from. */
+export function approvedText(a: AskedRequest): string {
+  if (a.kind === "secret") return `I set ${a.name}.`;
+  return a.kind === "env" ? `I approved the change to ${a.name}.` : `I approved installing ${a.name}.`;
+}
+
+/** Where a request stands, once it no longer waits for an answer. */
+export function answeredText(a: AskedRequest, s: AskedState, ago: (at: number) => string): string {
+  const when = s.at ? ` ${ago(s.at)}${s.by ? ` by ${s.by}` : ""}` : "";
+  switch (s.status) {
+    case "approved":
+      return `Approved${when}`;
+    case "set":
+      return when ? `Set${when}` : a.kind === "env" ? `${a.name} has this value now` : `${a.name} is set`;
+    case "declined":
+      return `${a.kind === "env" ? "Declined" : "Dismissed"}${when}`;
+    case "replaced":
+      return "Asked again since";
+    default:
+      return "No longer waiting. Ask the agent again if you still want it.";
+  }
 }
 
 export function addUsage(a: Usage | null, b: Usage): Usage {

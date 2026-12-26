@@ -132,6 +132,8 @@ secret's value, and it has no tool to set one. When a node needs a key that
 isn't set, it calls `request_secret` with the name and why, and you enter
 the value yourself:
 
+- **In the built-in agent's chat.** It asks on a card with a field for the
+  value, which is stored encrypted and is no part of the conversation.
 - **In the workbench.** The request waits under **Environment** on the
   **Settings** page (a count on the gear, and a banner with
   **Set it** and **Dismiss**), and the agent
@@ -157,6 +159,9 @@ publicly). The agent can read it with `list_env` but never sets it: it
 calls `request_env` with the name, the new value and why, and you approve
 or decline it:
 
+- **In the built-in agent's chat.** The proposal is a card there, with the
+  value now, the one proposed, the reason, **Approve** and **Decline**.
+  [The agent goes on](agent.md) once you have approved.
 - **In the workbench.** The proposal waits under **Environment** on the
   **Settings** page, and in the Environment dialog, with the
   value now, the value proposed and the reason, and **Approve** and

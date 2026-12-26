@@ -1,5 +1,5 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
-import type { SavedEvent, Shown, Usage } from "./chat";
+import type { Asked, AskedState, SavedEvent, Shown, Usage } from "./chat";
 import type { OnScreen } from "./onScreen";
 import type { CompiledBundle, RequestSeen, StepResult, ViewActionEntry, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
@@ -1387,6 +1387,8 @@ export const api = {
   /** One saved conversation's transcript, and whether a turn is running in it. */
   agentChat: (id: string) =>
     req<{ session_id: string; running: boolean; events: SavedEvent[] }>("GET", `/api/agent/${encodeURIComponent(id)}`),
+  /** Where each request made in a conversation stands, by its `asked.id`. */
+  asked: (chat: string) => req<Record<string, AskedState>>("GET", `/api/agent/${encodeURIComponent(chat)}/asked`),
   /** The rows of a chart or table shown in a conversation: as they were then, or the `current` ones. */
   shownRows: (chat: string, id: string, current: boolean) =>
     req<ShownRows>("GET", `${shownPath(chat, id)}${current ? "?current=true" : ""}`),
@@ -2724,7 +2726,7 @@ export type AgentEvent =
   | { type: "text"; text: string }
   | { type: "tool_start"; id: string; name: string }
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string; shown?: Shown }
+  | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string; shown?: Shown; asked?: Asked }
   | ({ type: "usage" } & Usage)
   | { type: "error"; error: string }
   | { type: "stopped" }
