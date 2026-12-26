@@ -477,7 +477,7 @@ async function start() {
   const benchCaption: Record<string, string> = {
     edit: "One line of theme_mentions.sql, changed",
     stale: "theme_mentions, and theme_trends, which reads it, are out of date. The other 14 steps are not.",
-    fresh: "Those two ran again, and nothing else",
+    fresh: "theme_mentions ran again. Its rows came out the same, so theme_trends kept its result.",
     runs: "Every run of theme_mentions, with its output",
   };
   const benchPointer = (t: number): [number, number] => {
