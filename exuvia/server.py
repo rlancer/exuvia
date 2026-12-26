@@ -188,6 +188,7 @@ def project_router(
         q = ws.bus.subscribe()
         here = session if presence.valid_session(session) else None
         by_link = ws.presence.by_link()  # what this tab may see of the others (presence.py)
+        ident = auth.current()  # whose conversations it follows
 
         # Ends when the server shuts down: uvicorn waits for every open
         # response, and this one is open for as long as a tab is (serving.py).
@@ -211,7 +212,11 @@ def project_router(
                     await asyncio.wait({get, stop}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
                     if get.done():
                         event = get.result()
-                        if by_link and event.get("type") == "presence":
+                        starter = event.get("starter")
+                        if starter is not None:  # a conversation's (agent.py): for whoever started it
+                            if starter.is_for(ident):
+                                yield _sse({k: v for k, v in event.items() if k != "starter"})
+                        elif by_link and event.get("type") == "presence":
                             # Its own text: what a link visitor may see of the list (presence.py).
                             yield _sse({**event, "sessions": ws.presence.shown(event["sessions"], by_link=True, own=own)})
                         elif by_link and event.get("type") == "agent_work":
@@ -251,11 +256,22 @@ def project_router(
         return {"ok": True}
 
     # -- agent -----------------------------------------------------------------
+    def _others_chat(ctx: Ctx, session_id: str) -> bool:
+        """Whether someone else started this conversation. One that does not exist (yet) is anyone's to start."""
+        starter = ctx.agent.starter(session_id)
+        return starter is not None and not starter.is_for(auth.current())
+
+    def _own_chat(ctx: Ctx, session_id: str) -> None:
+        if _others_chat(ctx, session_id):
+            raise HTTPException(404, "no such conversation")
+
     @r.post("/agent")
     async def agent_chat(body: AgentReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> StreamingResponse:
         agent = ctx.agent
         if not agent.enabled:
             raise HTTPException(400, "Set ANTHROPIC_API_KEY or OPENROUTER_API_KEY (or PORTKEY_API_KEY with EXUVIA_MODEL) to enable the agent.")
+        if body.session_id:
+            _own_chat(ctx, body.session_id)
         try:
             # The turn runs in the background: closing this stream does not
             # stop it, and /events carries the same events for re-attaching.
@@ -302,7 +318,11 @@ def project_router(
 
     @r.get("/agent/{session_id}")
     def agent_transcript(session_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """The saved conversation, to redraw the chat after a reload."""
+        """The saved conversation, to redraw the chat after a reload: for
+        whoever started it, as the list of conversations is. To anyone else
+        it is empty, as one that was never saved is (the chat starts afresh)."""
+        if _others_chat(ctx, session_id):
+            return {"session_id": session_id, "running": False, "events": []}
         return {
             "session_id": session_id,
             "running": session_id in ctx.agent.running,
@@ -311,10 +331,12 @@ def project_router(
 
     @r.post("/agent/{session_id}/cancel")
     def agent_cancel(session_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        _own_chat(ctx, session_id)
         return {"ok": ctx.agent.cancel(session_id)}
 
     @r.delete("/agent/{session_id}")
     def agent_reset(session_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        _own_chat(ctx, session_id)
         ctx.agent.cancel(session_id)
         ctx.agent.reset(session_id)
         return {"ok": True}
