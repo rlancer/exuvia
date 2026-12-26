@@ -60,7 +60,9 @@ def documents():
 ```
 
 Documents can come from anywhere a node can reach: a bucket, an API, a mailbox,
-or a machine that sends them with a [push node](push-nodes.md). For Word,
+or a machine that sends them with a [push node](push-nodes.md) (downstream
+Python nodes can open pushed or upstream attached files with
+`exuvia.open_file(file_id)` or `exuvia.read_file(file_id)`). For Word,
 Excel or HTML, change the reader and keep the columns.
 
 ## Cut and embed them

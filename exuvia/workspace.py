@@ -1578,15 +1578,16 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         note: str | None = None,
         cascade: bool = True,
         retract: list[dict[str, Any]] | None = None,
+        drop_partitions: list[Any] | None = None,
         attach_files: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Record ``data`` (a ``parquet`` or ``json`` file, per ``fmt``) and/or
-        explicit key retractions ``retract`` (#741) as push node ``name``'s
-        output, for one parameter set: one run, triggered ``push``, whose new
-        output cascades like a computed one. Validates declared ``schema``
-        (#740), records a structured ``receipt`` on the run, and returns the
-        run with ``cascade``, ``up_to_date``, ``already_running``, and
-        ``receipt``."""
+        """Record ``data`` (a ``parquet`` or ``json`` file, per ``fmt``),
+        explicit key retractions ``retract`` (#741), and/or partition drops
+        ``drop_partitions`` (#851) as push node ``name``'s output, for one
+        parameter set: one run, triggered ``push``, whose new output cascades
+        like a computed one. Validates declared ``schema`` (#740), records a
+        structured ``receipt`` on the run, and returns the run with
+        ``cascade``, ``up_to_date``, ``already_running``, and ``receipt``."""
         self.graph = self.project.load()
         g = self.graph
         node = g.nodes.get(name)
@@ -1598,8 +1599,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             )
         if node.parse_error:
             raise ValueError(f"{name} has an error: {node.parse_error}")
-        if data is None and retract is None:
-            raise ValueError("nothing was sent: provide pushed data or retract keys")
+        if data is None and retract is None and drop_partitions is None:
+            raise ValueError("nothing was sent: provide pushed data, retract keys, or drop_partitions")
         if retract is not None:
             if not (node.merge and node.partition_by and node.key):
                 raise ValueError(
@@ -1607,6 +1608,13 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 )
             if not isinstance(retract, list):
                 raise ValueError("retract must be a list of key objects")
+        if drop_partitions is not None:
+            if not node.partition_by:
+                raise ValueError(
+                    f"{name} is not partitioned: declare partition_by on the push node to use drop_partitions"
+                )
+            if not isinstance(drop_partitions, list):
+                raise ValueError("drop_partitions must be a list of partition values")
         params = self.resolve_params(params)
         own, key = self.node_params(name, params)
         started_by, started_by_user = auth.current_id(), auth.current_uid()
@@ -1627,7 +1635,14 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             self._emit_run(run_id)
             by = f" by {started_by}" if started_by else ""
             said = f": {note}" if note else ""
-            action = "keys retracted" if data is None else "output pushed"
+            if data is not None:
+                action = "output pushed"
+            elif retract is not None and drop_partitions is not None:
+                action = "keys retracted and partitions dropped"
+            elif retract is not None:
+                action = "keys retracted"
+            else:
+                action = "partitions dropped"
             self.store.append_log(run_id, f"exuvia: {action}{by}{said}\n")
             out_dir = self._staging(run_id) if node.partition_by else self.project.state_dir / "artifacts" / name
             res: dict[str, Any] | None = None
@@ -1655,7 +1670,15 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 if node.partition_by:
                     staged_path = res.get("artifact_path") if res is not None else None
                     fields, manifest, stats = await asyncio.to_thread(
-                        self._prepare_partitions, run_id, name, key, prev, staged_path, False, retract=retract
+                        self._prepare_partitions,
+                        run_id,
+                        name,
+                        key,
+                        prev,
+                        staged_path,
+                        False,
+                        retract=retract,
+                        drop_partitions=drop_partitions,
                     )
                     if manifest is not None:
                         fields["version"] = await asyncio.to_thread(
@@ -1692,6 +1715,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 self.store.append_log(
                     run_id, "exuvia: not cascaded: the push asked to hold the nodes downstream until the others are in\n"
                 )
+            did_change = bool(stats.get("changed", False))
             submitted_at = time.time()
             receipt = {
                 "run_id": run_id,
@@ -1707,7 +1731,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 "total_rows": fields.get("rows"),
                 "changed_partitions": list(stats.get("changed_partitions", [])),
                 "removed_partitions": list(stats.get("removed_partitions", [])),
-                "changed": bool(prev is None or prev["artifact_id"] != fields["artifact_id"]),
+                "changed": did_change,
                 "attached_files": list(attach_files or []),
             }
             fields["receipt"] = receipt
@@ -1716,7 +1740,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         started: list[str] = []
         up_to_date: list[str] = []
         running: dict[str, str] = {}
-        if cascade and (prev is None or prev["artifact_id"] != fields["artifact_id"]):
+        if cascade and did_change:
             started, _, up_to_date, running = self.cascade_from([name], params)
         run_out = self.store.run(run_id) or {}
         return {
@@ -1791,21 +1815,13 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             await asyncio.to_thread(self.store.add_source_files, [rec])
             return {"ok": True, "file": public_meta(rec), "staged": bool(stage)}
 
-        # Standalone file push: record a push run whose JSON output is the SourceFile descriptor.
+        # Standalone file push: stage the source file record first and rebind it
+        # via attach_files inside push() so it is committed before finish/cascade (#852).
         import tempfile
 
-        descriptor = {k: v for k, v in meta.items() if k != "local_name"}
-        fd, tmp = tempfile.mkstemp(dir=self.project.state_dir, prefix="push-file-", suffix=".json")
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(json.dumps(descriptor).encode("utf-8"))
-            pushed = await self.push(name, Path(tmp), "json", params=resolved, note=note, cascade=cascade)
-        finally:
-            with suppress(OSError):
-                os.unlink(tmp)
         rec = {
             "id": meta["id"],
-            "run_id": pushed["id"],
+            "run_id": f"staged-{meta['id']}",
             "node": name,
             "params_key": key,
             "source_key": meta["source_key"],
@@ -1817,7 +1833,19 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             "created_at": now,
         }
         await asyncio.to_thread(self.store.add_source_files, [rec])
-        return {"ok": True, "file": public_meta(rec), "run": pushed}
+        descriptor = {k: v for k, v in meta.items() if k != "local_name"}
+        fd, tmp = tempfile.mkstemp(dir=self.project.state_dir, prefix="push-file-", suffix=".json")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(json.dumps(descriptor).encode("utf-8"))
+            pushed = await self.push(
+                name, Path(tmp), "json", params=resolved, note=note, cascade=cascade, attach_files=[meta["id"]]
+            )
+        finally:
+            with suppress(OSError):
+                os.unlink(tmp)
+        stored = await asyncio.to_thread(self.store.source_file, meta["id"])
+        return {"ok": True, "file": public_meta(stored or rec), "run": pushed}
 
     # -- atomic multi-node push batches (#743) -------------------------------
     def _batch_dir(self, batch_id: str) -> Path:
@@ -1895,9 +1923,12 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         fmt: str | None,
         *,
         retract: list[dict[str, Any]] | None = None,
+        drop_partitions: list[Any] | None = None,
     ) -> dict[str, Any]:
         """Validate and stage one target node's upload inside an open atomic
         push batch without changing any visible output (#743)."""
+        from .partitioned import normalize_drop_partitions
+
         batch = self.store.push_batch(batch_id)
         if batch is None:
             raise KeyError(f"no push batch {batch_id}")
@@ -1909,10 +1940,19 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         node = self.graph.nodes.get(name)
         if node is None or not node.push:
             raise ValueError(f"{name} is no longer a push node")
-        if data is None and retract is None:
-            raise ValueError("nothing was sent: provide pushed data or retract keys")
+        if data is None and retract is None and drop_partitions is None:
+            raise ValueError("nothing was sent: provide pushed data, retract keys, or drop_partitions")
         if retract is not None and not (node.merge and node.partition_by and node.key):
             raise ValueError(f"{name} does not support key retraction")
+        norm_drops: list[str] | None = None
+        if drop_partitions is not None:
+            if not node.partition_by:
+                raise ValueError(
+                    f"{name} is not partitioned: declare partition_by on the push node to use drop_partitions"
+                )
+            if not isinstance(drop_partitions, list):
+                raise ValueError("drop_partitions must be a list of partition values")
+            norm_drops = normalize_drop_partitions(drop_partitions)
 
         stage_dir = self._batch_dir(batch_id) / name
         shutil.rmtree(stage_dir, ignore_errors=True)
@@ -1939,6 +1979,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             "rows": res.get("rows") if res is not None else 0,
             "schema": res.get("schema") if res is not None else [],
             "retract": retract,
+            "drop_partitions": norm_drops,
             "staged_at": time.time(),
         }
         async with self._batch_locks.setdefault(batch_id, asyncio.Lock()):
@@ -2017,12 +2058,13 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     run_id = uuid.uuid4().hex[:12]
                     logs = [f"exuvia: output pushed in atomic batch {batch_id}{by}{said}\n"]
                     retract_keys = st.get("retract")
+                    drop_parts = st.get("drop_partitions")
                     staged_path = st.get("artifact_path")
                     if node.partition_by:
                         fields, manifest, pstats = await asyncio.to_thread(
                             self._prepare_partitions,
                             None, name, key, prev, staged_path, False,
-                            retract=retract_keys, log=logs.append,
+                            retract=retract_keys, drop_partitions=drop_parts, log=logs.append,
                         )
                     else:
                         if not staged_path or not Path(staged_path).is_file():
@@ -2048,7 +2090,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                             "retracted_rows": 0, "changed_partitions": [], "removed_partitions": [],
                             "changed": prev is None or prev["artifact_id"] != fields["artifact_id"],
                         }
-                    did_change = prev is None or prev["artifact_id"] != fields["artifact_id"]
+                    did_change = bool(pstats.get("changed", False))
                     if did_change:
                         changed_nodes.append(name)
                     receipt = {
@@ -2519,6 +2561,12 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if boundary.startswith("pool:"):
             on_log(f"exuvia: this attempt runs in the isolated worker pool {boundary[len('pool:'):]}\n")
 
+        input_files = (
+            await asyncio.to_thread(self._collect_input_files, direct_deps, found, dep_keys)
+            if node.kind == "python" and direct_deps
+            else {}
+        )
+
         req = ExecRequest(
             run_id=run_id,
             node=name,
@@ -2527,6 +2575,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             root=self.project.root,
             out_dir=self._staging(run_id) if node.partition_by else self.project.state_dir / "artifacts" / name,
             inputs=inputs,
+            input_files=input_files,
             # Only what the node declared: reading anything else is an error,
             # because the output would not be keyed by it.
             params={p: params.get(p) for p in node.params},
@@ -2591,7 +2640,16 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     return self._finish(run_id, name, key, status="failed", error=post_block)
                 staged = res.artifact_path if res.kind == "table" else None
                 try:
-                    fields = await asyncio.to_thread(self._commit_partitions, run_id, name, key, prev, staged, full_refresh)
+                    fields = await asyncio.to_thread(
+                        self._commit_partitions,
+                        run_id,
+                        name,
+                        key,
+                        prev,
+                        staged,
+                        full_refresh,
+                        drop_partitions=res.drop_partitions,
+                    )
                 except Exception as e:  # noqa: BLE001 - rows that can't be committed, or a write that failed
                     error = redact(f"{type(e).__name__}: {e}") or ""
                     on_log(f"exuvia: the output was not stored: {error}\n")
@@ -2703,6 +2761,38 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             })
         if records:
             self.store.add_source_files(records)
+
+    def _collect_input_files(
+        self,
+        direct_deps: list[str],
+        found: dict[tuple[str, str], dict[str, Any]],
+        dep_keys: dict[str, str],
+    ) -> dict[str, dict[str, Any]]:
+        """Collect non-expired source files attached to direct upstream inputs,
+        materializing them locally from object storage when needed (#852)."""
+        input_files: dict[str, dict[str, Any]] = {}
+        for dep in direct_deps:
+            ls = found.get((dep, dep_keys[dep]))
+            if ls is None or ls.get("expired_at") is not None:
+                continue
+            if self.is_partitioned(ls):
+                recs = self.store.source_files_for_node(dep, dep_keys[dep])
+            else:
+                recs = [
+                    r for r in self.store.source_files_for_run(ls["id"])
+                    if r.get("expired_at") is None
+                ]
+            for rec in recs:
+                local_str = self._local_file(rec["rel_path"])
+                if local_str and Path(local_str).is_file():
+                    input_files[rec["id"]] = {
+                        "path": local_str,
+                        "filename": rec["filename"],
+                        "media_type": rec["media_type"],
+                        "size": int(rec["size"]),
+                        "sha256": rec["sha256"],
+                    }
+        return input_files
 
     def project_instance(self) -> str:
         """Opaque, server-managed instance ID for this project (#585).
@@ -3047,7 +3137,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             )
         files = runners_mod.run_files(self.project.root, node.path, node.helpers)
         return self.runners.execute(
-            self.project_id, node.runs_on or "", req, files, on_log, only_uid=private_to if req.inputs else None
+            self.project_id, node.runs_on or "", req, files, on_log,
+            only_uid=private_to if (req.inputs or req.input_files) else None,
         )
 
     def cancel(self, run_id: str) -> bool:

@@ -221,6 +221,7 @@ class Job:
     seen: float = 0.0  # its runner's last heartbeat
     output: tuple[str, str, str] | None = None  # (kind, artifact_id, path)
     files: dict[str, str] = field(default_factory=dict)  # attached files it sent: stored name to sha256
+    input_files: dict[str, dict[str, Any]] = field(default_factory=dict)  # upstream source files: id -> {path, ...}
     result: ExecResult | None = None
     done: threading.Event = field(default_factory=threading.Event)
     # Only a runner of this person (their hub id) may take it: an input is private to them.
@@ -285,9 +286,16 @@ class Broker:
             "state": req.state,
             "timeout": req.timeout,
             "inputs": inputs,
+            "input_files": {
+                fid: {k: v for k, v in meta.items() if k != "path"}
+                for fid, meta in req.input_files.items()
+            },
         }
         job = Job(
-            req.run_id, project, label, req.node, spec, req.out_dir, on_log, on_progress=req.on_progress, only_uid=only_uid
+            req.run_id, project, label, req.node, spec, req.out_dir, on_log,
+            on_progress=req.on_progress,
+            input_files={fid: dict(meta) for fid, meta in req.input_files.items()},
+            only_uid=only_uid,
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -358,7 +366,7 @@ class Broker:
                 allowed[job.project] = can_take(job.project)
             if not allowed[job.project] or (job.only_uid and job.only_uid != runner.owner_uid):
                 continue
-            if job.spec["inputs"] and not runner.inputs:
+            if (job.spec.get("inputs") or job.spec.get("input_files")) and not runner.inputs:
                 if runner.key not in job.told_old:
                     job.told_old.add(runner.key)
                     job.on_log(
@@ -488,6 +496,22 @@ class Broker:
         with self._lock:
             self._held(job_id, token, runner_key).files[name] = digest
 
+    def input_file(self, job_id: str, token: str, runner_key: str, file_id: str) -> Path:
+        """Validate the claim and return the hub path of an upstream source
+        file attached to this job (#852)."""
+        if not re.fullmatch(r"exf_[0-9a-f]{16}", file_id or ""):
+            raise RunnerError(400, "not a source file id")
+        with self._lock:
+            job = self._held(job_id, token, runner_key)
+            job.seen = time.time()
+            meta = job.input_files.get(file_id)
+        if not isinstance(meta, dict) or not meta.get("path"):
+            raise RunnerError(404, f"no input file {file_id} for this run")
+        path = Path(meta["path"])
+        if not path.is_file():
+            raise RunnerError(404, f"input file {file_id} is no longer on disk")
+        return path
+
     def finish(self, job_id: str, token: str, runner_key: str, result: dict[str, Any]) -> None:
         """How the run ended, from its runner."""
         with self._lock:
@@ -502,6 +526,11 @@ class Broker:
                 posts=result.get("posts") if isinstance(result.get("posts"), list) else None,
                 emails=result.get("emails") if isinstance(result.get("emails"), list) else None,
                 state=result.get("state") if isinstance(result.get("state"), dict) else None,
+                drop_partitions=(
+                    result.get("drop_partitions")
+                    if isinstance(result.get("drop_partitions"), list)
+                    else None
+                ),
             )
             if res.ok and isinstance(result.get("source_files"), list):
                 res.source_files = result["source_files"]

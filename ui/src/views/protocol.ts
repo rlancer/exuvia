@@ -3,9 +3,11 @@
  * page that hosts it. Both sides import this module; nothing else crosses
  * the frame boundary.
  *
- * The iframe is `sandbox="allow-scripts"` (an opaque origin: no cookies, no
- * token, no same-origin access) with a CSP that forbids every network request,
- * so every byte it gets, the runtime code included, comes through these
+ * The iframe is `sandbox="allow-scripts allow-forms"` (an opaque origin: no
+ * cookies, no token, no same-origin access) with a CSP that forbids every
+ * network request and form navigation (`form-action 'none'`), so React
+ * `<form onSubmit>` handlers work while actual form submissions cannot leave
+ * the frame; every byte it gets, the runtime code included, comes through these
  * messages, and the host only answers for the nodes the view lists in `reads`.
  *
  *   iframe → host   boot                        the frame's bootstrap is listening

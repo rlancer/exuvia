@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accessState } from "./Access";
+import { accessState, agentAccess, sideTabFor } from "./Access";
 import { declined, RunDeclined, runAllowed, setRunGate } from "./runGate";
 
 describe("a project whose code is managed elsewhere", () => {
@@ -11,6 +11,26 @@ describe("a project whose code is managed elsewhere", () => {
     const viewer = accessState({ role: "viewer", sharing: true, people: true, user: null, locked });
     expect(viewer).toMatchObject({ canEdit: false, canRun: false });
     expect(accessState({ role: "editor", sharing: true, people: true, user: null })).toMatchObject({ canEdit: true, canRun: true, locked: null });
+  });
+
+  it("offers the agent tab and read/run affordances to a locked project's editor, not its viewer, while keeping code-edit AI actions gated on canEdit", () => {
+    const lockedOwner = accessState({ role: "owner", sharing: false, people: false, user: null, locked });
+    const lockedEditor = accessState({ role: "editor", sharing: true, people: true, user: null, locked });
+    const unlockedEditor = accessState({ role: "editor", sharing: true, people: true, user: null });
+    const viewer = accessState({ role: "viewer", sharing: true, people: true, user: null, locked });
+    const unlockedViewer = accessState({ role: "viewer", sharing: true, people: true, user: null });
+
+    expect(agentAccess(lockedOwner, true)).toEqual({ tab: true, ask: true, edit: false });
+    expect(agentAccess(lockedEditor, true)).toEqual({ tab: true, ask: true, edit: false });
+    expect(agentAccess(lockedEditor, false)).toEqual({ tab: true, ask: false, edit: false });
+    expect(agentAccess(unlockedEditor, true)).toEqual({ tab: true, ask: true, edit: true });
+    expect(agentAccess(unlockedEditor, false)).toEqual({ tab: true, ask: false, edit: false });
+    expect(agentAccess(viewer, true)).toEqual({ tab: false, ask: false, edit: false });
+    expect(agentAccess(unlockedViewer, true)).toEqual({ tab: false, ask: false, edit: false });
+
+    expect(sideTabFor("agent", agentAccess(lockedOwner, true).tab)).toBe("agent");
+    expect(sideTabFor("agent", agentAccess(viewer, true).tab)).toBe("files");
+    expect(sideTabFor("history", agentAccess(viewer, true).tab)).toBe("history");
   });
 
   it("starts a run only once the page's confirmation says yes", async () => {
@@ -25,7 +45,7 @@ describe("a project whose code is managed elsewhere", () => {
     expect(declined(new Error("x"))).toBe(false);
   });
 
-  it("treats app_reader as a restricted viewer with no project management or run access", () => {
+  it("treats app_reader as a restricted viewer with no project management, run, or agent access", () => {
     const reader = accessState({
       role: "app_reader",
       sharing: false,
@@ -40,5 +60,6 @@ describe("a project whose code is managed elsewhere", () => {
       canRun: false,
       canManage: false,
     });
+    expect(agentAccess(reader, true)).toEqual({ tab: false, ask: false, edit: false });
   });
 });

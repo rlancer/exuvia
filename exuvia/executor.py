@@ -148,6 +148,9 @@ class ExecRequest:
     root: Path  # project root (code + helpers + data)
     out_dir: Path  # where the artifact must end up (control-plane side)
     inputs: dict[str, dict[str, Any]] = field(default_factory=dict)  # dep -> {path, kind, artifact_id}
+    # Allowed upstream source files (exuvia.open_file / exuvia.read_file, #852):
+    # file_id -> {path, filename, media_type, size, sha256}.
+    input_files: dict[str, dict[str, Any]] = field(default_factory=dict)
     params: dict[str, Any] = field(default_factory=dict)  # the run parameters this node declared
     # The project's environment variables (envvars.py), set in the node's
     # process on top of the environment it starts with.
@@ -199,6 +202,8 @@ class ExecResult:
     state: dict[str, Any] | None = None
     # Versioned source files attached with exuvia.attach_file() (#737).
     source_files: list[dict[str, Any]] | None = None
+    # Partition values marked for removal with exuvia.drop_partitions() (#851).
+    drop_partitions: list[str] | None = None
 
     @classmethod
     def from_runner(cls, d: dict[str, Any]) -> "ExecResult":
@@ -214,6 +219,7 @@ class ExecResult:
             emails=d.get("emails") if isinstance(d.get("emails"), list) else None,
             state=d.get("state") if isinstance(d.get("state"), dict) else None,
             source_files=d.get("source_files") if isinstance(d.get("source_files"), list) else None,
+            drop_partitions=d.get("drop_partitions") if isinstance(d.get("drop_partitions"), list) else None,
         )
 
 
@@ -373,6 +379,7 @@ class LocalExecutor:
                     }
                     for d, i in req.inputs.items()
                 },
+                "input_files": req.input_files,
                 "params": req.params,
                 "env": req.env,
                 "partition_by": req.partition_by,
@@ -584,6 +591,7 @@ class RemoteExecutor:
     HEAD /v1/bundles/{hash}                 is this project version cached?
     PUT  /v1/bundles/{hash}                 upload project zip (verified by hash)
     PUT  /v1/runs/{id}/inputs/{dep}         upload an upstream artifact
+    PUT  /v1/runs/{id}/input-files/{fid}    upload an upstream source file
     POST /v1/chunks/missing                 which of a partitioned input's files it lacks
     PUT  /v1/chunks/{hash}                  upload one (verified by hash, cached across runs)
     POST /v1/runs/{id}                      run; response is NDJSON: log lines, then a result
@@ -709,6 +717,12 @@ class RemoteExecutor:
                             self.http.put(
                                 f"/v1/runs/{req.run_id}/inputs/{dep}", content=f, headers={"Content-Length": str(size)}
                             ).raise_for_status()
+            for fid, meta in req.input_files.items():
+                with open(meta["path"], "rb") as f:
+                    size = os.fstat(f.fileno()).st_size
+                    self.http.put(
+                        f"/v1/runs/{req.run_id}/input-files/{fid}", content=f, headers={"Content-Length": str(size)}
+                    ).raise_for_status()
             spec = {
                 "bundle": digest,
                 "node": req.node,
@@ -725,6 +739,10 @@ class RemoteExecutor:
                         **({"transitive": True} if i.get("transitive") else {}),
                     }
                     for d, i in req.inputs.items()
+                },
+                "input_files": {
+                    fid: {k: v for k, v in meta.items() if k != "path"}
+                    for fid, meta in req.input_files.items()
                 },
                 "params": req.params,
                 "env": req.env,

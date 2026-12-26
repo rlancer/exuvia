@@ -184,6 +184,7 @@ def _execute_inproc(ex: LocalExecutor, req: ExecRequest, on_log: LogFn) -> ExecR
                     }
                     for d, i in req.inputs.items()
                 },
+                "input_files": req.input_files,
                 "params": req.params,
                 "env": {},
                 "partition_by": req.partition_by,

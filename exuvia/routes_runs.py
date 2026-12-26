@@ -75,6 +75,7 @@ class CascadeReq(BaseModel):
 class RetractReq(BaseModel):
     keys: list[dict[str, Any]]
     upsert_parquet_b64: str | None = None
+    drop_partitions: list[Any] | None = None
     params: dict[str, Any] | None = None
     note: str | None = None
     cascade: bool = True
@@ -232,13 +233,16 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         note: str | None = None,
         cascade: bool = True,
         retract: str | None = None,
+        drop_partitions: str | None = None,
         attach_files: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> dict[str, Any]:
         """Upload a push node's output (pushing.py): the body is a parquet
-        file or a JSON value, ``params`` a JSON object of run parameters,
-        ``note`` a line for the run's log, and optional ``retract`` a JSON
-        array of ``{partition_col, key_col}`` objects on a keyed merge node."""
+        file or a JSON value (or empty when ``drop_partitions`` is given),
+        ``params`` a JSON object of run parameters, ``note`` a line for the
+        run's log, optional ``retract`` a JSON array of ``{partition_col,
+        key_col}`` objects on a keyed merge node, and optional
+        ``drop_partitions`` a JSON array of partition values to drop."""
         ws = ctx.ws
         _require_push_nodes(request, [name])
         _need(ws, name)
@@ -250,10 +254,6 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                 415, "send the data with Content-Type: application/vnd.apache.parquet or application/json "
                 "(or application/octet-stream and ?format=parquet|json)",
             )
-        try:
-            fmt = format_of(format, request.headers.get("content-type"))
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
         try:
             values = json.loads(params) if params else None
         except ValueError as e:
@@ -269,9 +269,24 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             if not isinstance(parsed_retract, list):
                 raise HTTPException(400, "retract must be a JSON list of key objects")
             retract_keys = parsed_retract
+        drop_parts: list[Any] | None = None
+        if drop_partitions is not None:
+            try:
+                parsed_drop = json.loads(drop_partitions)
+            except ValueError as e:
+                raise HTTPException(400, f"drop_partitions must be a JSON list of partition values: {e}") from e
+            if not isinstance(parsed_drop, list):
+                raise HTTPException(400, "drop_partitions must be a JSON list of partition values")
+            drop_parts = parsed_drop
+        fmt: str | None = None
+        if drop_parts is None:
+            try:
+                fmt = format_of(format, request.headers.get("content-type"))
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
         attached = [fid.strip() for fid in (attach_files or "").split(",") if fid.strip()] or None
         limit = max_bytes()
-        fd, tmp = tempfile.mkstemp(dir=ws.project.state_dir, prefix="push-", suffix=f".{fmt}")
+        fd, tmp = tempfile.mkstemp(dir=ws.project.state_dir, prefix="push-", suffix=f".{fmt or 'dat'}")
         try:
             size = 0
             with os.fdopen(fd, "wb") as f:
@@ -281,11 +296,21 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                         raise HTTPException(413, f"the upload is over {limit // (1024 * 1024)} MB (EXUVIA_PUSH_MAX_MB)")
                     f.write(chunk)
             if not size:
-                raise HTTPException(400, "nothing was sent: the body is the data to push")
+                if drop_parts is None:
+                    raise HTTPException(400, "nothing was sent: the body is the data to push")
+                data_path: Path | None = None
+                data_fmt: str | None = None
+            else:
+                if fmt is None:
+                    try:
+                        fmt = format_of(format, request.headers.get("content-type"))
+                    except ValueError as e:
+                        raise HTTPException(400, str(e)) from e
+                data_path, data_fmt = Path(tmp), fmt
             try:
                 run = await ws.push(
-                    name, Path(tmp), fmt, params=values, note=(note or "")[:500] or None,
-                    cascade=cascade, retract=retract_keys, attach_files=attached,
+                    name, data_path, data_fmt, params=values, note=(note or "")[:500] or None,
+                    cascade=cascade, retract=retract_keys, drop_partitions=drop_parts, attach_files=attached,
                 )
             except KeyError as e:
                 raise HTTPException(404, str(e.args[0])) from e
@@ -362,7 +387,7 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         ctx: Ctx = Depends(get_ctx),
     ) -> dict[str, Any]:
         """Explicitly retract keyed rows (optionally combined with a Parquet
-        upsert) on a keyed ``merge=True`` push node (#741)."""
+        upsert or ``drop_partitions``) on a keyed ``merge=True`` push node (#741)."""
         import base64
 
         ws = ctx.ws
@@ -387,7 +412,7 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                 run = await ws.push(
                     name, data_path, fmt, params=body.params,
                     note=(body.note or "")[:500] or None,
-                    cascade=body.cascade, retract=body.keys,
+                    cascade=body.cascade, retract=body.keys, drop_partitions=body.drop_partitions,
                 )
             except KeyError as e:
                 raise HTTPException(404, str(e.args[0])) from e
@@ -440,6 +465,7 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         request: Request,
         format: str | None = None,
         retract: str | None = None,
+        drop_partitions: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> dict[str, Any]:
         """Stage one node's upload into an open atomic push batch (#743)."""
@@ -459,10 +485,6 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                 415, "send the data with Content-Type: application/vnd.apache.parquet or application/json "
                 "(or application/octet-stream and ?format=parquet|json)",
             )
-        try:
-            fmt = format_of(format, request.headers.get("content-type"))
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
         retract_keys: list[dict[str, Any]] | None = None
         if retract is not None:
             try:
@@ -472,8 +494,23 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             if not isinstance(parsed_retract, list):
                 raise HTTPException(400, "retract must be a JSON list of key objects")
             retract_keys = parsed_retract
+        drop_parts: list[Any] | None = None
+        if drop_partitions is not None:
+            try:
+                parsed_drop = json.loads(drop_partitions)
+            except ValueError as e:
+                raise HTTPException(400, f"drop_partitions must be a JSON list of partition values: {e}") from e
+            if not isinstance(parsed_drop, list):
+                raise HTTPException(400, "drop_partitions must be a JSON list of partition values")
+            drop_parts = parsed_drop
+        fmt: str | None = None
+        if drop_parts is None:
+            try:
+                fmt = format_of(format, request.headers.get("content-type"))
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
         limit = max_bytes()
-        tmp_suffix = ".parquet" if fmt == "parquet" else ".json"
+        tmp_suffix = ".parquet" if fmt == "parquet" else ".json" if fmt == "json" else ".dat"
         fd, tmp = tempfile.mkstemp(dir=ws.project.state_dir, prefix="push-stage-", suffix=tmp_suffix)
         try:
             size = 0
@@ -484,9 +521,21 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                         raise HTTPException(413, f"the upload is over {limit // (1024 * 1024)} MB (EXUVIA_PUSH_MAX_MB)")
                     f.write(chunk)
             if not size:
-                raise HTTPException(400, "nothing was sent: the body is the data to stage")
+                if drop_parts is None:
+                    raise HTTPException(400, "nothing was sent: the body is the data to stage")
+                stage_path: Path | None = None
+                stage_fmt: str | None = None
+            else:
+                if fmt is None:
+                    try:
+                        fmt = format_of(format, request.headers.get("content-type"))
+                    except ValueError as e:
+                        raise HTTPException(400, str(e)) from e
+                stage_path, stage_fmt = Path(tmp), fmt
             try:
-                return await ws.stage_push_batch_node(batch_id, name, Path(tmp), fmt, retract=retract_keys)
+                return await ws.stage_push_batch_node(
+                    batch_id, name, stage_path, stage_fmt, retract=retract_keys, drop_partitions=drop_parts
+                )
             except KeyError as e:
                 raise HTTPException(404, str(e.args[0])) from e
             except RuntimeError as e:

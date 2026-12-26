@@ -177,10 +177,11 @@ class NodeOutputsMixin:
         full_refresh: bool,
         *,
         retract: list[dict[str, Any]] | None = None,
+        drop_partitions: list[str] | None = None,
         log: Callable[[str], None] | None = None,
     ) -> tuple[dict[str, Any], tuple[dict[str, tuple[str, int]], list[dict[str, Any]]] | None, dict[str, Any]]:
-        """Prepare a partitioned commit (compute merges/retractions, write and
-        upload new chunks) WITHOUT writing to the DB yet.
+        """Prepare a partitioned commit (compute merges/retractions/drops, write
+        and upload new chunks) WITHOUT writing to the DB yet.
 
         Returns ``(fields, manifest_or_none, stats)``. When ``manifest_or_none``
         is None, nothing changed and no manifest version bump is needed."""
@@ -206,6 +207,7 @@ class NodeOutputsMixin:
                 verified=bool(version) and (prev or {}).get("unique_key") == unique_key,
                 merge=node.merge,
                 retract=retract,
+                drop_partitions=drop_partitions,
                 log=log_fn,
             )
             if done is None:  # identical rows, or none: the output stays as it is
@@ -223,12 +225,21 @@ class NodeOutputsMixin:
             m = done.manifest
             for rel in done.written:
                 self._upload(rel)
-            changed = sort_values(v for v in set(m.partitions) | set(parts) if m.partitions.get(v) != parts.get(v))
-            shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
             if log_fn:
-                log_fn(
-                    f"exuvia: {len(changed)} partition(s) written ({shown}); {len(m.files)} file(s), {m.rows} rows\n"
-                )
+                written_parts = done.changed_partitions
+                removed_parts = done.removed_partitions
+                bits: list[str] = []
+                if written_parts:
+                    shown = ", ".join(written_parts[:5]) + (
+                        f" and {len(written_parts) - 5} more" if len(written_parts) > 5 else ""
+                    )
+                    bits.append(f"{len(written_parts)} partition(s) written ({shown})")
+                if removed_parts:
+                    shown_r = ", ".join(removed_parts[:5]) + (
+                        f" and {len(removed_parts) - 5} more" if len(removed_parts) > 5 else ""
+                    )
+                    bits.append(f"{len(removed_parts)} partition(s) dropped ({shown_r})")
+                log_fn(f"exuvia: {', '.join(bits)}; {len(m.files)} file(s), {m.rows} rows\n")
             schema = w.schema([f["file"] for f in m.files]) or ((prev or {}).get("schema") if version else []) or []
             fields = {
                 "artifact_id": m.logical_id, "artifact_path": None, "kind": "table", "rows": m.rows,
@@ -252,14 +263,16 @@ class NodeOutputsMixin:
         full_refresh: bool,
         *,
         retract: list[dict[str, Any]] | None = None,
+        drop_partitions: list[str] | None = None,
     ) -> dict[str, Any]:
         """Commit the rows a partitioned node's run returned (the Parquet file
         ``staged``; None for none) on top of its current output ``prev``:
-        write the changed partitions' chunks, compact, upload, and record the
-        new version with the run. Returns the run's output fields. Raises
-        PartitionError for rows that can't be committed. Blocking."""
+        write the changed partitions' chunks, drop any partitions named in
+        ``drop_partitions``, compact, upload, and record the new version with
+        the run. Returns the run's output fields. Raises PartitionError for
+        rows that can't be committed. Blocking."""
         fields, manifest, _ = self._prepare_partitions(
-            run_id, name, key, prev, staged, full_refresh, retract=retract
+            run_id, name, key, prev, staged, full_refresh, retract=retract, drop_partitions=drop_partitions
         )
         if manifest is not None:
             fields["version"] = self.store.record_manifest(
@@ -885,7 +898,14 @@ class NodeOutputsMixin:
                     assert read is not None
                     con, rel, total, extra = read
                     if rel is None:
-                        return {"kind": "table", "columns": [], "rows": [], "total": total, **meta, **extra}
+                        return {
+                            "kind": "table",
+                            "columns": list(ls.get("schema") or []),
+                            "rows": [],
+                            "total": total,
+                            **meta,
+                            **extra,
+                        }
                     rel = rel.limit(int(limit), int(offset))
                     return {"kind": "table", **outputs.json_table(rel, raw), "total": total, **meta, **extra}
                 except Exception as e:

@@ -20,7 +20,8 @@ and its outputs and history are kept per parameter value.
 from __future__ import annotations
 
 import time as _time
-from typing import Any, Callable
+from collections.abc import Mapping
+from typing import Any, BinaryIO, Callable
 
 
 def __getattr__(name: str) -> Any:
@@ -117,8 +118,10 @@ def node(
             replace the partitions (values of that column) they hold, and
             every other partition is kept. A daily run returns today's rows,
             a backfill years of them, a correction the day it fixes; ``None``
-            or no rows changes nothing. :func:`exuvia.partitions` says what
-            is stored already. Its own ``params`` don't split the output, so
+            or no rows changes nothing unless :func:`exuvia.drop_partitions`
+            is called. :func:`exuvia.partitions` says what is stored already,
+            and :func:`exuvia.drop_partitions` removes named partitions without
+            a full refresh. Its own ``params`` don't split the output, so
             a backfill over ``as_of`` fills one history. A full refresh (run
             with ``full_refresh``) starts from an empty output.
         key: the column, or columns, that identify a row of the table the
@@ -135,7 +138,8 @@ def node(
             of replacing them, and the stored rows they don't name stay. For
             sources that send part of a day at a time. A merge never removes
             a row implicitly; use explicit retraction (``exuvia.retract`` or
-            ``retract=``) or a full refresh to withdraw rows.
+            ``retract=``), :func:`exuvia.drop_partitions`, or a full refresh
+            to withdraw rows or partitions.
         publish: ``"<destination>:<table>"``, e.g. ``"lake:options.ohlc"``:
             after each run that stores a new output, exuvia writes it to that
             table of a destination named in the project's or the server's
@@ -219,12 +223,12 @@ def push(url: str, node: str, value: Any = None, **kw: Any) -> dict[str, Any]:
     """Upload ``value`` as push node ``node``'s output to the exuvia at ``url``
     (``<hub>/p/<project>``, or an ``exuvia serve`` address). ``value`` is a
     DataFrame (pandas, polars or pyarrow), a path to a .parquet, .csv or
-    .json file, or a JSON-able value (or ``None`` when ``retract=`` is given
-    on a keyed merge push node). Returns the run it recorded, whose output
-    cascades when it is new; see ``exuvia.pushing.push`` for the keyword
-    arguments. ``cascade=False`` leaves what is downstream alone: for
-    several related nodes, use
-    ``push_many``, which pushes them all and then cascades once."""
+    .json file, or a JSON-able value (or ``None`` when ``retract=`` or
+    ``drop_partitions=`` is given on a partitioned push node). Returns the run
+    it recorded, whose output cascades when it is new; see
+    ``exuvia.pushing.push`` for the keyword arguments. ``cascade=False`` leaves
+    what is downstream alone: for several related nodes, use ``push_many``,
+    which pushes them all and then cascades once."""
     from .pushing import push as _push
 
     return _push(url, node, value, **kw)
@@ -268,6 +272,53 @@ def partitions() -> list[str]:
             f"node `{rt['node']}` is not partitioned: exuvia.partitions() is for @exuvia.node(partition_by=...)."
         )
     return list(rt["partitions"])
+
+
+def drop_partitions(*values: Any) -> None:
+    """Inside a partitioned node's run (``@exuvia.node(partition_by=...)``):
+    mark one or more stored partition values to be removed when this run
+    commits, without a full refresh (#851).
+
+    Accepts one or more partition values or iterables of them (for example
+    ``exuvia.drop_partitions("a")``, ``exuvia.drop_partitions("a", "b")``, or
+    ``exuvia.drop_partitions(gone_docs)``). Strings and bytes are treated as a
+    single value, never iterated character by character. Dropping a partition
+    that is not stored is a no-op; returning rows for a partition and dropping
+    that same partition in the same run fails. Outside a node run (a REPL, a
+    unit test) arguments are validated and nothing else happens."""
+    from collections.abc import Iterable
+
+    from .partitioned import normalize_partition_value
+
+    rt = _runtime
+    if rt is not None and "partitions" not in rt:
+        raise RuntimeError(
+            f"node `{rt['node']}` is not partitioned: exuvia.drop_partitions() is for @exuvia.node(partition_by=...)."
+        )
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for arg in values:
+        if arg is None:
+            raise ValueError("exuvia.drop_partitions: partition value cannot be None")
+        if isinstance(arg, dict):
+            raise TypeError("exuvia.drop_partitions: expected partition values or an iterable of them, not dict")
+        if isinstance(arg, Iterable) and not isinstance(arg, (str, bytes, bytearray, memoryview)):
+            items: Iterable[Any] = arg
+        else:
+            items = (arg,)
+        for item in items:
+            s = normalize_partition_value(item)
+            if s not in seen:
+                seen.add(s)
+                cleaned.append(s)
+    if rt is None or not cleaned:
+        return
+    drops: list[str] = rt.setdefault("drop_partitions", [])
+    existing = set(drops)
+    for s in cleaned:
+        if s not in existing:
+            existing.add(s)
+            drops.append(s)
 
 
 # How much a node may keep in exuvia.state(), as JSON.
@@ -718,6 +769,61 @@ def attach_file(
 
 
 file = attach_file
+
+
+def _extract_file_id(ref: Any, fn_name: str) -> str:
+    if isinstance(ref, str):
+        fid = ref.strip()
+        if not fid:
+            raise ValueError(f"{fn_name}: file reference cannot be empty")
+        return fid
+    if isinstance(ref, Mapping):
+        val = ref.get("$exuvia_file") or ref.get("id")
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        raise ValueError(f"{fn_name}: mapping reference must contain a non-empty 'id' or '$exuvia_file' string")
+    raise TypeError(f"{fn_name} takes a source file ID (str) or SourceFile/mapping, not {type(ref).__name__}")
+
+
+def open_file(ref: str | Mapping[str, Any]) -> BinaryIO:
+    """Open an attached source file from a declared upstream input for binary reading (#852).
+
+    ``ref`` may be an opaque ``exf_...`` file ID string or a :class:`SourceFile`
+    (or dict) containing ``"id"`` or ``"$exuvia_file"``. Returns a seekable binary
+    file object usable as a context manager (``with exuvia.open_file(ref) as f: ...``),
+    directly compatible with ``pypdf.PdfReader``, ``zipfile.ZipFile``,
+    ``pandas.read_csv``, and similar libraries.
+
+    Access is scoped strictly to non-expired source files attached to this node's
+    declared upstream inputs. Raises :class:`RuntimeError` outside a node run and
+    :class:`FileNotFoundError` if ``ref`` is not attached to any declared upstream input.
+    """
+    rt = _runtime
+    if rt is None:
+        raise RuntimeError("exuvia.open_file() can only be called inside a node run")
+    fid = _extract_file_id(ref, "exuvia.open_file")
+    files = rt.get("input_files") or {}
+    entry = files.get(fid)
+    if not isinstance(entry, dict) or not entry.get("path"):
+        raise FileNotFoundError(
+            f"source file {fid!r} is not attached to any declared upstream input of node `{rt['node']}`"
+        )
+    return open(entry["path"], "rb")
+
+
+def read_file(ref: str | Mapping[str, Any]) -> bytes:
+    """Read and return the exact bytes of an attached source file from a declared
+    upstream input (#852).
+
+    Accepts the same ``exf_...`` file ID or :class:`SourceFile`/dict reference
+    as :func:`exuvia.open_file`.
+    """
+    rt = _runtime
+    if rt is None:
+        raise RuntimeError("exuvia.read_file() can only be called inside a node run")
+    fid = _extract_file_id(ref, "exuvia.read_file")
+    with open_file(fid) as f:
+        return f.read()
 
 
 def push_file(

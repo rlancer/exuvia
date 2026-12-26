@@ -289,6 +289,17 @@ def _parquet_file(value: Any) -> Path | None:
     return None
 
 
+def encode_drop_partitions(values: Any) -> list[str]:
+    """Convert partition values to drop into a deduplicated JSON-serializable
+    list of canonical partition strings."""
+    from .partitioned import PartitionError, normalize_drop_partitions
+
+    try:
+        return normalize_drop_partitions(values)
+    except PartitionError as e:
+        raise PushError(str(e)) from e
+
+
 def push(
     url: str,
     node: str,
@@ -301,6 +312,7 @@ def push(
     timeout: float = 600.0,
     cascade: bool = True,
     retract: Any = None,
+    drop_partitions: Any = None,
 ) -> dict[str, Any]:
     """Upload ``value`` as push node ``node``'s output to the exuvia at
     ``url``: a hub project (``<hub>/p/<project>``) or an ``exuvia serve``
@@ -313,52 +325,76 @@ def push(
     Pass ``retract`` (list of ``{partition_col, key_col}`` dicts, DataFrame,
     or JSON/CSV/Parquet path) on a keyed ``merge=True`` push node to withdraw
     specific keys—either alone (``value=None``) or combined with an upsert
-    in ``value`` (#741)."""
+    in ``value`` (#741).
+
+    Pass ``drop_partitions`` (sequence of partition values) on a partitioned
+    push node to drop whole stored partitions—either alone (``value=None``)
+    or combined with new rows in ``value`` (#851)."""
     import base64
 
     from .remote import Unreachable, auth_error
 
     retract_keys = encode_retract_keys(retract) if retract is not None else None
+    drop_parts = encode_drop_partitions(drop_partitions) if drop_partitions is not None else None
     if value is None:
-        if retract_keys is None:
-            raise PushError("nothing to push: give a value or retract keys")
-        return retract_push(
-            url, node, retract_keys, params=params, note=note, token=token,
-            allow_http=allow_http, timeout=timeout, cascade=cascade,
-        )
-
-    pq_path = _parquet_file(value)
-    if pq_path is not None:
-        data: bytes | None = None
-        fmt = "parquet"
-    else:
-        data, fmt = encode(value)
-
-    retract_json = json.dumps(retract_keys, separators=(",", ":")) if retract_keys is not None else None
-    if retract_json is not None and len(retract_json) > 2000:
-        if fmt != "parquet":
-            raise PushError("retract is only supported on keyed merge table push nodes (parquet)")
-        raw_pq = pq_path.read_bytes() if pq_path is not None else (data or b"")
-        payload: dict[str, Any] = {
-            "keys": retract_keys,
-            "upsert_parquet_b64": base64.b64encode(raw_pq).decode("ascii"),
-            "cascade": cascade,
-        }
+        if retract_keys is None and drop_parts is None:
+            raise PushError("nothing to push: give a value, retract keys, or drop_partitions")
+        if retract_keys is not None:
+            payload: dict[str, Any] = {"keys": retract_keys, "cascade": cascade}
+            if drop_parts is not None:
+                payload["drop_partitions"] = drop_parts
+            if params:
+                payload["params"] = json.loads(json.dumps(params, default=str))
+            if note:
+                payload["note"] = note[:500]
+            return _post_retract(url, node, payload, token=token, allow_http=allow_http, timeout=timeout)
+        query: dict[str, str] = {"drop_partitions": json.dumps(drop_parts, separators=(",", ":"))}
         if params:
-            payload["params"] = json.loads(json.dumps(params, default=str))
+            query["params"] = json.dumps(params, default=str)
         if note:
-            payload["note"] = note[:500]
-        return _post_retract(url, node, payload, token=token, allow_http=allow_http, timeout=timeout)
+            query["note"] = note[:500]
+        if not cascade:
+            query["cascade"] = "false"
+        pq_path = None
+        data: bytes | None = b""
+        fmt = "json"
+    else:
+        pq_path = _parquet_file(value)
+        if pq_path is not None:
+            data = None
+            fmt = "parquet"
+        else:
+            data, fmt = encode(value)
 
-    query: dict[str, str] = {"format": fmt}
-    if params:
-        query["params"] = json.dumps(params, default=str)
-    if note:
-        query["note"] = note[:500]
-    if not cascade:
-        query["cascade"] = "false"
-    if retract_json is not None:
-        query["retract"] = retract_json
+        retract_json = json.dumps(retract_keys, separators=(",", ":")) if retract_keys is not None else None
+        if retract_json is not None and len(retract_json) > 2000:
+            if fmt != "parquet":
+                raise PushError("retract is only supported on keyed merge table push nodes (parquet)")
+            raw_pq = pq_path.read_bytes() if pq_path is not None else (data or b"")
+            payload = {
+                "keys": retract_keys,
+                "upsert_parquet_b64": base64.b64encode(raw_pq).decode("ascii"),
+                "cascade": cascade,
+            }
+            if drop_parts is not None:
+                payload["drop_partitions"] = drop_parts
+            if params:
+                payload["params"] = json.loads(json.dumps(params, default=str))
+            if note:
+                payload["note"] = note[:500]
+            return _post_retract(url, node, payload, token=token, allow_http=allow_http, timeout=timeout)
+
+        query = {"format": fmt}
+        if params:
+            query["params"] = json.dumps(params, default=str)
+        if note:
+            query["note"] = note[:500]
+        if not cascade:
+            query["cascade"] = "false"
+        if retract_json is not None:
+            query["retract"] = retract_json
+        if drop_parts is not None:
+            query["drop_partitions"] = json.dumps(drop_parts, separators=(",", ":"))
     try:
         with _connect(url, allow_http, "push", token, timeout) as http:
             base = http.where
