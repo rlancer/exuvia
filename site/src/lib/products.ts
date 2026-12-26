@@ -1,5 +1,6 @@
 import pipelines from "../assets/shots/show-canvas.png";
 import apps from "../assets/shots/show-view.png";
+import documents from "../assets/shots/documents.png";
 import ai from "../assets/shots/show-agent.png";
 import storage from "../assets/shots/show-history.png";
 import teams from "../assets/shots/share.png";
@@ -20,6 +21,12 @@ export const platform = [
     alt: "A React app in the workbench, with the four nodes it reads: every international soccer match since 1872 drawn as white dots on a field",
     summary: "Give your team a React app with its own URL. Start with a table, add filters and charts, then let a live query refresh the data when someone opens it.",
     docs: "views", action: "Build a view",
+  },
+  {
+    id: "documents", image: documents, crop: [240, 266, 860, 590], phone: [240, 318, 480, 330],
+    alt: "A search of annual reports for losing key people to rivals: passages on attracting and keeping talent from UnitedHealth, Goldman Sachs and Microsoft, each in its own words",
+    summary: "Search your PDFs and reports by meaning, answer questions with the page each answer came from, and follow a theme from year to year. The index is a table in your project, not another server.",
+    docs: "document-search", action: "Build document search",
   },
   {
     id: "ai", image: ai, crop: [484, 84, 710, 490], phone: [866, 84, 330, 290],

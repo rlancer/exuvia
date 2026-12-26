@@ -56,6 +56,7 @@ ORDER: tuple[str, ...] = (
     "data-sources.md",
     "attach.md",
     "push-nodes.md",
+    "document-search.md",
     "environment.md",
     "canvas.md",
     "views.md",

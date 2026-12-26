@@ -145,6 +145,13 @@ const PAGES: PageSpec[] = [
     summary: "Data only one desktop has, such as a licensed terminal's or another process's results: pushed to the hub from that machine, then cascaded like any output.",
   },
   {
+    slug: "document-search",
+    group: "Connecting data",
+    source: { doc: "document-search.md" },
+    title: "Document search and RAG",
+    summary: "Search PDFs and reports by meaning, and answer questions with the page each answer came from: reading, embedding, searching in SQL and an app to ask from.",
+  },
+  {
     slug: "environment",
     group: "Connecting data",
     source: { doc: "environment.md" },

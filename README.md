@@ -125,7 +125,9 @@ To run agents as nodes, try the [local Codex CLI example](https://github.com/rla
 Push a brief and two Codex sessions review it in parallel. A third uses both
 answers to recommend a next step. All three use your local ChatGPT login.
 The [cloud session example](https://github.com/rlancer/exuvia/blob/main/examples/cloud_session/README.md) hands the work to a Claude Code session in the cloud instead.
-To search documents and follow their themes over time, start from the
+To search your own PDFs and answer questions from them, follow
+[Document search and RAG](https://github.com/rlancer/exuvia/blob/main/docs/document-search.md).
+To follow themes over time as well, start from the
 [research desk example](https://github.com/rlancer/exuvia/blob/main/examples/sec_research/README.md): six years of annual reports, with an index stored as plain Parquet.
 
 ## Set up with your agent
@@ -186,7 +188,7 @@ on GitHub:
 
 - **Start:** [Getting started](https://exuvia.run/docs/getting-started/) · [Set up with your agent](https://github.com/rlancer/exuvia/blob/main/docs/agent-setup.md) · [Videos](https://exuvia.run/docs/videos/)
 - **Data pipelines:** [Nodes](https://github.com/rlancer/exuvia/blob/main/docs/nodes.md) · [Packages](https://github.com/rlancer/exuvia/blob/main/docs/packages.md) · [Run parameters and replays](https://github.com/rlancer/exuvia/blob/main/docs/run-parameters.md) · [Partitioned nodes](https://github.com/rlancer/exuvia/blob/main/docs/partitioned-nodes.md) · [Keys](https://github.com/rlancer/exuvia/blob/main/docs/keys.md) · [State](https://github.com/rlancer/exuvia/blob/main/docs/state.md) · [Progress](https://github.com/rlancer/exuvia/blob/main/docs/progress.md)
-- **Connecting data:** [Data sources](https://github.com/rlancer/exuvia/blob/main/docs/data-sources.md) · [Attach](https://github.com/rlancer/exuvia/blob/main/docs/attach.md) · [Push nodes](https://github.com/rlancer/exuvia/blob/main/docs/push-nodes.md) · [Environment and secrets](https://github.com/rlancer/exuvia/blob/main/docs/environment.md)
+- **Connecting data:** [Data sources](https://github.com/rlancer/exuvia/blob/main/docs/data-sources.md) · [Attach](https://github.com/rlancer/exuvia/blob/main/docs/attach.md) · [Push nodes](https://github.com/rlancer/exuvia/blob/main/docs/push-nodes.md) · [Document search and RAG](https://github.com/rlancer/exuvia/blob/main/docs/document-search.md) · [Environment and secrets](https://github.com/rlancer/exuvia/blob/main/docs/environment.md)
 - **Building apps:** [The canvas](https://github.com/rlancer/exuvia/blob/main/docs/canvas.md) · [Views](https://github.com/rlancer/exuvia/blob/main/docs/views.md) · [Static / edge publishing](https://github.com/rlancer/exuvia/blob/main/docs/publish-views.md) · [Live nodes](https://github.com/rlancer/exuvia/blob/main/docs/live-nodes.md) · [Documents](https://github.com/rlancer/exuvia/blob/main/docs/documents.md) · [Downloads](https://github.com/rlancer/exuvia/blob/main/docs/downloads.md)
 - **AI and agents:** [The agent](https://github.com/rlancer/exuvia/blob/main/docs/agent.md) · [MCP](https://github.com/rlancer/exuvia/blob/main/docs/mcp.md)
 - **Automation and delivery:** [Timeline](https://github.com/rlancer/exuvia/blob/main/docs/timeline.md) · [Email from nodes](https://github.com/rlancer/exuvia/blob/main/docs/node-email.md) · [Publishing](https://github.com/rlancer/exuvia/blob/main/docs/publishing.md)
