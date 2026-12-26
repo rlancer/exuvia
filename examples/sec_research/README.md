@@ -80,10 +80,20 @@ with the reader's own access, in the view, the agent's `query_data` or
 `POST /api/query`. Filters apply before ranking: a search kept to one
 company looks in the nearest clusters that hold any of that company.
 
-Measured on this project's 18,857 passages and 12 questions: the 12 clusters
-it reads hold 96% of the ten passages an exact search ranks first (98% when
-kept to one company), and the whole query, meaning and words, takes about 40
-ms on a local disk.
+Reading a few clusters can miss a passage that sits in another. This is how
+many of the ten passages closest in meaning are in the clusters it reads,
+measured on this project's 18,922 passages in 138 clusters:
+
+| Searches | 12 clusters | 24 clusters |
+|---|---|---|
+| 120 full questions | 85% | 93% |
+| 400 sentences | 91% | 98% |
+| 405 short phrases | 81% | 89% |
+
+A second set of 80 questions gave 93% with 12, so expect 8 or 9 of the ten.
+The search by words makes up for some of the rest, and is not counted here. To
+miss less, raise `PROBES` in `lib/index.py`: it reads more for each search. With
+12, the whole query, meaning and words, takes about 40 ms on a local disk.
 
 On a synthetic index of a million vectors, read over HTTP from the same
 machine, a search of 12 clusters fetched 11 MB of 482 MB. At today's size it
