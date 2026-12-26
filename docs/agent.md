@@ -236,8 +236,10 @@ also published on `/api/events`, so a UI can reload and re-attach. The chat
 does: a reload brings back the conversation that was open, and follows its
 turn if one is still running. **New chat** keeps the one before, and a new
 chat lists the latest under **Recent chats**, titled by what was first asked,
-to pick up again. `GET /api/agent` lists them; a signed-in person sees the
-conversations they started.
+to pick up again. `GET /api/agent` lists them. A conversation belongs to
+whoever started it: on a server where people sign in, nobody else can list,
+read, follow, go on with, stop or delete it, whatever their role on the
+project, and a share link alone opens none.
 With an OpenAI-compatible provider (OpenRouter, Portkey, `openai`), a
 conversation whose history passes 300,000 characters has all of it replaced
 by a summary the model writes, followed by the person's latest message and

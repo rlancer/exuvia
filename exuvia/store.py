@@ -1849,6 +1849,14 @@ class Store:
             "seen": json.loads(r["seen"]) if r["seen"] else [],
         }
 
+    def agent_session_starter(self, session_id: str) -> tuple[str | None, str | None] | None:
+        """The user id and name of who started a conversation (each None when
+        unknown); None when there is no such conversation."""
+        rows = self._q(
+            "select started_by_user, started_by from agent_sessions where project=? and id=?", (self.scope, session_id)
+        )
+        return (rows[0]["started_by_user"], rows[0]["started_by"]) if rows else None
+
     def save_agent_session(
         self,
         session_id: str,

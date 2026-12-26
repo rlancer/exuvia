@@ -22,7 +22,7 @@ import uuid
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, NamedTuple
 
 from . import auth, datafiles, docs, feedback, timeline
 from .agent_mcp import McpServers, Toolbox
@@ -1401,6 +1401,23 @@ _reader: contextvars.ContextVar[str] = contextvars.ContextVar("exuvia_agent_read
 SEEN_MAX = 5000  # versions remembered for outside callers, the oldest forgotten first
 
 
+class Starter(NamedTuple):
+    """Who started a conversation: their user id (users.py) and their name, both None when nobody was signed in."""
+
+    uid: str | None
+    name: str | None
+
+    def is_for(self, ident: auth.Identity | None) -> bool:
+        """Whether the conversation is ``ident``'s to read and go on with:
+        their own; any, where nobody signs in (a local server, the API
+        token); none, for someone let in by a share link alone."""
+        if ident is None:
+            return True
+        if ident.uid:
+            return ident.uid == self.uid
+        return ident.method != "link" and bool(ident.id) and ident.id == self.name
+
+
 class Agent:
     # Whether the model gets the short tool list and guide, and reads the rest by topic (guide.compact_tools).
     compact = True
@@ -1428,6 +1445,8 @@ class Agent:
         # file, saved with the conversation so a restart keeps them.
         self.seen: dict[tuple[str, ...], str | None] = {}
         self.chat_seen: dict[str, dict[tuple[str, ...], str | None]] = {}
+        # Who started each conversation this process has run a turn of: a new one is saved only as that turn ends.
+        self._starters: dict[str, Starter] = {}
 
     @property
     def enabled(self) -> bool:
@@ -2548,6 +2567,7 @@ class Agent:
         session_id = session_id or uuid.uuid4().hex[:12]
         history, transcript = self._load(session_id)
         # Who asked: the request's sign-in, which the background turn inherits.
+        starter = self.starter(session_id) or Starter(auth.current_uid(), auth.current_id())
         by, by_user = auth.current_id(), auth.current_uid()
         yield {"type": "session", "session_id": session_id}
         transcript.append({"type": "user", "text": message, "at": time.time()})
@@ -2568,7 +2588,7 @@ class Agent:
             # Conversations are part of the project: they survive restarts.
             seen = [[list(k), v] for k, v in self.chat_seen.get(session_id, {}).items()]
             self.ws.store.save_agent_session(session_id, history, transcript, by, by_user, seen)
-            self.ws.bus.publish({"type": "agent", "session_id": session_id})
+            self.ws.bus.publish({"type": "agent", "session_id": session_id, "starter": starter})
         yield {"type": "done"}
 
     def start(
@@ -2582,24 +2602,30 @@ class Agent:
         if session_id in self.running:
             raise RuntimeError("the agent is already working in this conversation")
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        starter = self.starter(session_id) or Starter(auth.current_uid(), auth.current_id())
+        self._starters[session_id] = starter
+
+        def publish(ev: dict[str, Any]) -> None:
+            # `starter` is for the event stream, which sends these to that person alone (server.py).
+            self.ws.bus.publish({"type": "agent_event", "session_id": session_id, "event": ev, "starter": starter})
 
         async def work() -> None:
             try:
                 async for ev in self.chat(session_id, message, selected):
-                    self.ws.bus.publish({"type": "agent_event", "session_id": session_id, "event": ev})
+                    publish(ev)
                     queue.put_nowait(ev)
             except asyncio.CancelledError:
                 stopped = {"type": "stopped"}
-                self.ws.bus.publish({"type": "agent_event", "session_id": session_id, "event": stopped})
+                publish(stopped)
                 queue.put_nowait(stopped)
             except Exception as e:  # noqa: BLE001 - never leave a listener hanging
                 failed = {"type": "error", "error": f"{type(e).__name__}: {e}"}
-                self.ws.bus.publish({"type": "agent_event", "session_id": session_id, "event": failed})
+                publish(failed)
                 queue.put_nowait(failed)
             finally:
                 self.running.pop(session_id, None)
                 done = {"type": "done"}
-                self.ws.bus.publish({"type": "agent_event", "session_id": session_id, "event": done})
+                publish(done)
                 queue.put_nowait(None)
 
         self.running[session_id] = asyncio.create_task(work())
@@ -2627,6 +2653,13 @@ class Agent:
             return False
         task.cancel()
         return True
+
+    def starter(self, session_id: str) -> "Starter | None":
+        """Who started a conversation; None when there is no such one."""
+        if session_id in self._starters:
+            return self._starters[session_id]
+        who = self.ws.store.agent_session_starter(session_id)
+        return Starter(*who) if who is not None else None
 
     def _load(self, session_id: str) -> tuple[list[Any], list[dict[str, Any]]]:
         if session_id not in self.sessions:
@@ -2916,6 +2949,7 @@ class Agent:
         self.sessions.pop(session_id, None)
         self.transcripts.pop(session_id, None)
         self.chat_seen.pop(session_id, None)
+        self._starters.pop(session_id, None)
         self.ws.store.delete_agent_session(session_id)
 
 
