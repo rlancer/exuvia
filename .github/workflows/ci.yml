@@ -264,7 +264,8 @@ jobs:
             tests/test_hub_windowed.py tests/test_integrations_page.py tests/test_render.py \
             tests/test_screenshot_policy.py tests/test_view_assets.py tests/test_view_numbers.py \
             tests/test_view_publish.py tests/test_view_run.py tests/test_workbench_page.py \
-            tests/test_alpaca.py::test_example_view_renders
+            tests/test_alpaca.py::test_example_view_renders \
+            tests/test_example_sec_research.py::test_a_new_question_is_answered_in_the_view
 
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets
