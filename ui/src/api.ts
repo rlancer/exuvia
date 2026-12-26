@@ -1,5 +1,6 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
 import type { SavedEvent, Shown, Usage } from "./chat";
+import type { OnScreen } from "./onScreen";
 import type { CompiledBundle, RequestSeen, StepResult, ViewActionEntry, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
@@ -2729,9 +2730,17 @@ export type AgentEvent =
   | { type: "stopped" }
   | { type: "done" };
 
+/** A message to the agent, and what its writer has on screen: the node selected, the view looked at. */
+export interface AgentMessage {
+  message: string;
+  session_id: string | null;
+  selected: string | null;
+  view: OnScreen | null;
+}
+
 /** POST + read an SSE body (EventSource only does GET). */
 export async function streamAgent(
-  body: { message: string; session_id: string | null; selected: string | null },
+  body: AgentMessage,
   onEvent: (e: AgentEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {

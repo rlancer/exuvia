@@ -88,10 +88,19 @@ class PresenceReq(BaseModel):
     editing: bool = False  # unsaved edits to ``node``
 
 
+class ViewOnScreen(BaseModel):
+    """The view someone is looking at as they write to the agent."""
+
+    name: str = Field(max_length=200)
+    params: dict[str, Any] = {}  # the run parameters set, beside the defaults
+    context: dict[str, Any] | None = None  # what the view says of itself (useAgentContext)
+
+
 class AgentReq(BaseModel):
     message: str
     session_id: str | None = None
     selected: str | None = None
+    view: ViewOnScreen | None = None
 
 
 class ActionReq(BaseModel):
@@ -279,7 +288,9 @@ def project_router(
         try:
             # The turn runs in the background: closing this stream does not
             # stop it, and /events carries the same events for re-attaching.
-            _, queue = agent.start(body.session_id, body.message, body.selected)
+            _, queue = agent.start(
+                body.session_id, body.message, body.selected, body.view.model_dump() if body.view else None
+            )
         except RuntimeError as e:
             raise HTTPException(409, str(e)) from e
 

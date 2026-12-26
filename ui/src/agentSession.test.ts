@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AgentEvent } from "./api";
+import type { AgentEvent, AgentMessage } from "./api";
 import { createChatSession, mergeDraft, type ChatSessionDeps, type PendingPrompt } from "./agentSession";
 import type { Item, SavedEvent, Usage } from "./chat";
+import type { OnScreen } from "./onScreen";
 import type { PageEvent } from "./pageEvents";
 
 function deferred<T>() {
@@ -14,11 +15,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: boolean; selected?: string | null } = {}) {
+function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: boolean; selected?: string | null; view?: OnScreen | null } = {}) {
   let kept: string | null = opts.savedChat ?? null;
   let enabled = opts.enabled ?? true;
   let agent = opts.agent ?? true;
   let selected = opts.selected ?? null;
+  const view = opts.view ?? null;
   let items: Item[] = [];
   let usage: Usage | null = null;
   let busy = false;
@@ -33,7 +35,7 @@ function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: b
   const loadChat = vi.fn<(id: string) => Promise<{ session_id: string; running: boolean; events: SavedEvent[] }>>();
   const stream = vi.fn<
     (
-      body: { message: string; session_id: string | null; selected: string | null },
+      body: AgentMessage,
       onEvent: (e: AgentEvent) => void,
       signal: AbortSignal,
     ) => Promise<void>
@@ -53,6 +55,7 @@ function harness(opts: { savedChat?: string | null; enabled?: boolean; agent?: b
       return () => listeners.delete(fn);
     },
     getSelected: () => selected,
+    getView: () => view,
     isEnabled: () => enabled,
     isAgent: () => agent,
     onItems: (u) => {

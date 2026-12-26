@@ -21,6 +21,7 @@ import { ViewBridge, frameDocument, type FrameStatus, type PageActions, type Vie
 import {
   ACTION_KINDS,
   type ActionKind,
+  type AgentContext,
   type ActionResult,
   type ConnectResult,
   type ConsoleMessage,
@@ -333,6 +334,8 @@ export function ViewFrame(props: {
   surface?: Surface;
   /** What the view wrote to its console. */
   onConsole?: (m: ConsoleMessage) => void;
+  /** What the view tells the agent of itself (`useAgentContext`); null when it says nothing, or is gone. */
+  onContext?: (context: AgentContext | null) => void;
   /** The frame's bridge once it is listening, for a script to be replayed in it (ViewTask.tsx). */
   onBridge?: (b: ViewBridge) => void;
 }) {
@@ -558,6 +561,7 @@ export function ViewFrame(props: {
         if (report.current && !p.source) tell.console(m);
         latest.current.onConsole?.(m);
       },
+      onContext: (c) => latest.current.onContext?.(c),
       source: p.source,
       open: (kind, target) => opener.current(kind, target),
       session: now.current.session,
@@ -584,6 +588,7 @@ export function ViewFrame(props: {
       stop();
       t.stop();
       tell.stop();
+      latest.current.onContext?.(null);
       bridge.current = null;
       tracker.current = null;
     };
