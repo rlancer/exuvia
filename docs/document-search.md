@@ -255,8 +255,11 @@ and `theme_trends` counts them.
 | more | group them by likeness and read only the nearest groups: `centroids`, `vector_index` and `search` in the SEC example |
 | many millions, or many searches a second | a search service, called from a node |
 
-The middle one is still plain Parquet. In the SEC example a search reads the 12
-nearest groups, which hold 96% of the ten passages an exact search would find.
+The middle one is still plain Parquet. It trades a few misses for reading less:
+in the SEC example a search reads the 12 nearest of 138 groups and finds 8 or 9 of
+the ten passages an exact search would. Reading 24 finds more, and short phrases
+do worse than full questions.
+
 Comparing with all of 20,000 passages took 0.6 seconds, and 100,000 took 2.7,
 on four cores with embeddings of 1,536 numbers.
 
