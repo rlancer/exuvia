@@ -23,7 +23,12 @@ BOTS = {
     "devin-ai-integration": "Devin",
     "cursor": "Cursor",
     "claude": "Claude",
+    "claude-code": "Claude",
     "openhands": "OpenHands",
+    "openhands-agent": "OpenHands",
+    "factory-droid": "Factory Droid",
+    "cline": "Cline",
+    "cline-cloud": "Cline",
 }
 BRANCHES = {a.lower(): a for a in ("Claude", "Codex", "Copilot", "Cursor", "Devin", "Jules", "OpenHands", "Cline")}
 
@@ -32,20 +37,21 @@ def workflow(n: dict) -> dict:
     prs = n.get("pullRequests")
     if prs is None:
         return {"prs_read": None, "pr_agents": None, "branch_agents": None}
+    nodes = [pr for pr in (prs.get("nodes") or []) if pr]
     agents, branches = set(), set()
-    for pr in prs["nodes"]:
-        author = pr["author"] or {}
+    for pr in nodes:
+        author = pr.get("author") or {}
         if author.get("__typename") == "Bot":
-            agent = BOTS.get(author["login"].lower().removesuffix("[bot]"))
+            agent = BOTS.get((author.get("login") or "").lower().removesuffix("[bot]"))
             if agent:
                 agents.add(agent)
         for agent, url in LINKS.items():
-            if re.search(r"https://" + url + r"[\w-]+", pr["body"] or "", re.I):
+            if re.search(r"https://" + url + r"[\w-]+", pr.get("body") or "", re.I):
                 agents.add(agent)
-        prefix, _, suffix = pr["headRefName"].lower().partition("/")
+        prefix, _, suffix = (pr.get("headRefName") or "").lower().partition("/")
         if suffix and prefix in BRANCHES:
             branches.add(BRANCHES[prefix])
-    return {"prs_read": len(prs["nodes"]), "pr_agents": sorted(agents), "branch_agents": sorted(branches)}
+    return {"prs_read": len(nodes), "pr_agents": sorted(agents), "branch_agents": sorted(branches)}
 
 # Only platform-specific paths. AGENTS.md is intentionally shared.
 CONFIGS = {

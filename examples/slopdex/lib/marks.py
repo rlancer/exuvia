@@ -12,8 +12,8 @@ import re
 # a whole company's addresses: the people who work there commit too.
 # These expressions match the whole identity, after normalizing GitHub noreply aliases.
 ADDRESSES = {
-    "OpenHands": r"openhands(?:-agent)?\[bot\]",
-    "Cline": r"cline\[bot\]",
+    "OpenHands": r"openhands(?:-agent)?\[bot\]|openhands-agent|(?:openhands|noreply)@all-hands\.dev",
+    "Cline": r"cline(?:-cloud)?\[bot\]|(?:cline|noreply)@cline\.bot",
     "Roo Code": r"roo-code\[bot\]",
     "Claude": r"(noreply|no-reply|claude|claude-code)@anthropic\.com|claude(-code)?\[bot\]",
     "Cursor": r"(cursoragent|agent|noreply|no-reply)@cursor\.(com|sh)|cursoragent|cursor\[bot\]",
@@ -108,7 +108,7 @@ def marks(message: str, name: str | None, email: str | None, login: str | None) 
     for who, address in TRAILER.findall(message):
         credited = _account(address.strip()) or _matching(_NAMES, who.strip())
         # Tool:model is an explicit tool credit, unlike the model name alone.
-        if who.lower().startswith("claude:claude"):
+        if who.strip().lower().startswith("claude:claude"):
             credited.add("Claude")
         for agent in credited:
             found[agent] = "trailer"
@@ -129,7 +129,7 @@ def signatures(message: str, name: str | None, email: str | None, login: str | N
     for who, address in TRAILER.findall(message):
         if _account(address.strip()):
             signed.append(address.strip())
-        elif _matching(_NAMES, who.strip()):
+        elif _matching(_NAMES, who.strip()) or who.strip().lower().startswith("claude:claude"):
             signed.append(who.strip())
     signed += [s for s in (email, login) if _account(s)][:1]
     if "author" in found.values() and not (_account(email) or _account(login)):
@@ -139,7 +139,15 @@ def signatures(message: str, name: str | None, email: str | None, login: str | N
 
 def excluded(message: str, name: str | None, email: str | None, login: str | None, parents: int | None = None) -> str | None:
     """Return the reason for exclusion, with a subject fallback for old records."""
-    if any(BOTS.fullmatch(value.lower().split("@")[0].split("+")[-1].removesuffix("[bot]")) for value in (name, email, login) if value):
+    bots = {
+        token
+        for value in (name, email, login)
+        if value
+        if BOTS.fullmatch(token := value.lower().split("@")[0].split("+")[-1].removesuffix("[bot]"))
+    }
+    # Coding agents run inside GitHub Actions can resolve to github-actions[bot]
+    # via the noreply numeric ID even when the commit explicitly credits an agent.
+    if bots and not (bots <= {"github-actions", "web-flow"} and marks(message, name, email, login)):
         return "bot"
     merge = parents > 1 if parents is not None else MERGE.search(message.partition("\n")[0].strip())
     if merge:

@@ -434,9 +434,17 @@ def test_platform_credit_and_model_only_signals(marks):
     assert marks.models("Co-authored-by: GPT-5 <dev@example.org>") == ["GPT"]
     for name in ("OpenHands", "Cline", "Roo Code", "Codex"):
         assert marks.marks(f"Assisted-by: {name}", *person) == {name: "trailer"}
+    assert marks.marks("Fix\n\nCo-authored-by: Cline (AI coding agent) <noreply@cline.bot>", *person) == {"Cline": "trailer"}
+    assert marks.marks("Fix\n\nCo-authored-by: cline-cloud[bot] <276134852+cline-cloud[bot]@users.noreply.github.com>", *person) == {"Cline": "trailer"}
+    assert marks.marks("Docs", "openhands", "openhands@all-hands.dev", "openhands-agent") == {"OpenHands": "author"}
+    assert marks.signatures("x\n\nAssisted-by: Claude:claude-opus-4 [tool]", *person) == ["Claude:claude-opus-4 [tool]"]
     assert marks.marks("Fix\n\nGenerated with GitHub Copilot", *person) == {"Copilot": "message"}
     assert marks.kind("Integrate work", *person, parents=2) == "merge"
     assert marks.kind("Merge branch logic", *person, parents=1) == "unmarked"
+    # Claude Code Action commits often resolve to github-actions[bot] via the 41898282 noreply ID.
+    assert marks.kind("Fix bug", "claude[bot]", "41898282+claude[bot]@users.noreply.github.com", "github-actions[bot]", parents=1) == "agent"
+    assert marks.kind("Merge", "claude[bot]", "41898282+claude[bot]@users.noreply.github.com", "github-actions[bot]", parents=2) == "merge"
+    assert marks.kind("Rebuild docs", "github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com", "github-actions[bot]", parents=1) == "bot"
 
 
 def test_workflow_evidence_is_independent():
@@ -447,10 +455,12 @@ def test_workflow_evidence_is_independent():
     prs = [
         {"author": None, "body": "https://chatgpt.com/codex/tasks/task_123", "headRefName": "fix/docs"},
         {"author": {"__typename": "Bot", "login": "copilot-swe-agent"}, "body": "", "headRefName": "cursor/feature"},
+        {"author": {"__typename": "Bot", "login": "factory-droid"}, "body": None, "headRefName": None},
         {"author": {"__typename": "User", "login": "claude"}, "body": "https://example.org/chatgpt.com/codex/tasks/a", "headRefName": "codexish/idea"},
+        None,
     ]
     assert evidence.workflow({"pullRequests": {"nodes": prs}}) == {
-        "prs_read": 3, "pr_agents": ["Codex", "Copilot"], "branch_agents": ["Cursor"],
+        "prs_read": 4, "pr_agents": ["Codex", "Copilot", "Factory Droid"], "branch_agents": ["Cursor"],
     }
 
 
