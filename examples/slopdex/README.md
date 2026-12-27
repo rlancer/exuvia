@@ -7,7 +7,8 @@ scores anybody's project.
 
 This is the pilot. It reads about 500 random public repositories and answers
 two questions before anything bigger is built: how many qualify, and whether
-the labels hold up when a person checks them.
+the labels hold up when a person checks them. It also collects what the
+report can say about the year on GitHub as a whole.
 
 ## Run it
 
@@ -33,6 +34,14 @@ results in the run's summary.
 | `pilot_results` | How many qualify in each stratum, and about how many that makes on all of GitHub. |
 | `agents_seen` | Which agents left marks, and where. |
 | `hand_check` | Forty projects to check by hand. |
+| `by_month` | New public repositories and new accounts, by month since 2023. |
+| `commit_search` | One Tuesday a month: all public commits, and those Claude signed. What commits say. Who is new. |
+| `pace` | What projects did in their first 30 days, by the year they were created. |
+| `rewrites`, `rewrites_by_year` | Projects that say they are a rewrite in Rust, Go, Zig and others, and whether agents did it. |
+| `highlights` | The facts for the video, each with last year's number and what to say along with it. |
+
+`commit_search` takes about five minutes, because GitHub allows 30 of its
+searches a minute.
 
 ## What the pilot found
 
@@ -60,6 +69,29 @@ The run of 27 December 2026 read 498 repositories:
 
 The same seed draws nearly the same sample, not exactly: stars change, and
 the current year gets longer.
+
+## The year, for the video
+
+From the same day, `highlights` and the tables behind it:
+
+| | 2025 | 2026 |
+|---|---|---|
+| Public commits on the second Tuesday of December | 5.1 million | 14.5 million |
+| Of those, signed by Claude (GitHub's count is rough) | 0.9% | 14% |
+| New public repositories a day | 158,000 | 267,000 |
+| New accounts a day | 109,000 | 202,000 |
+| Projects with 100 commits in their first month (sample) | 3% | 27% |
+| Projects with a release within 30 days (sample) | 24% | 49% |
+| New projects that say they are a rewrite in Rust | 134 | 465 |
+| Commits that say "slop", 1-14 December | 2,277 | 24,095 |
+
+- **39 of 40 people drawn from those Claude co-signed with in December had no
+  such commit before 2026.** One in five of them joined GitHub this year.
+- **15 of the 29 Rust rewrites with 10 commits or more have an agent's mark**,
+  among them Skyrim, Deux Ex and Warcraft III.
+
+An account is not a developer, a signed commit is not all of AI, and the
+samples are of about 100 projects a year. Say so where it matters.
 
 ## The labels
 
