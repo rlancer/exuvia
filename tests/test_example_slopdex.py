@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -208,7 +210,8 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
     (root / "data" / "opt_out.txt").write_text("# comment\nHEAVY\n", encoding="utf-8")
 
     def tool(name, *args):
-        done = subprocess.run([sys.executable, str(root / "tools" / name), *args], capture_output=True, text=True, encoding="utf-8", cwd=root)
+        env = {k: v for k, v in os.environ.items() if k != "SLOPDEX_TOKEN"}
+        done = subprocess.run([sys.executable, str(root / "tools" / name), *args], capture_output=True, text=True, encoding="utf-8", cwd=root, env=env)
         assert done.returncode == 0, done.stderr
         return done.stdout
 
@@ -219,6 +222,11 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
     before = [f.stat().st_mtime_ns for f in files]
     tool("collect.py", "--sample", "40")
     assert [f.stat().st_mtime_ns for f in files] == before
+
+    # No token, no star dates, and everything else as it was.
+    assert "No SLOPDEX_TOKEN" in tool("stars.py") and not (root / "catalogue" / "stars.parquet").exists()
+    built = [r for f in files for r in pd.read_parquet(f)["repo"] if r.startswith("built")]
+    pd.DataFrame({"repo": built[:1], "thousandth_star_at": pd.to_datetime(["2026-12-22T12:00:00Z"])}).to_parquet(root / "catalogue" / "stars.parquet")
 
     async def run():
         ws = Workspace(root)
@@ -231,16 +239,18 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
                 ws.query("select distinct into_language from rewrites_found")["rows"],
                 ws.query("select sum(pct_of_year), sum(how_many) = (select count(*) from catalogue) from catalogue_summary")["rows"],
                 ws.query("select count(distinct award) > 3 from awards")["rows"],
+                ws.query("select score, unit from awards where award = 'Fastest to 1,000 stars'")["rows"],
             )
         finally:
             ws.store.close()
 
-    rows, agents, languages, summary, awards = asyncio.run(run())
+    rows, agents, languages, summary, awards, fastest = asyncio.run(run())
     # The owner who opted out has no row.
     assert rows == [["built", "AI-built", 10, 9, 1, 12], ["few", "Too few commits", 3, 3, 1, 5], ["none", "No marks", 10, 0, 1, 12], ["old", "Older project", 10, 9, 1, 12]]
     assert agents == [[["Claude", "Cursor"]]]
     assert languages == [["rust"]]
     assert summary == [[100.0, True]] and awards == [[True]]
+    assert fastest == [[2.5, "days"]]
 
     assert "projects" in tool("release_notes.py")
     notes = (root / "release" / "notes.md").read_text(encoding="utf-8")
@@ -302,3 +312,24 @@ def test_a_throttled_query_waits_and_is_not_split(monkeypatch):
     client.http = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(502, text="too slow")))
     with pytest.raises(RuntimeError):
         client.query("{ x }")
+
+
+def test_the_thousandth_star(monkeypatch):
+    spec = importlib.util.spec_from_file_location("slopdex_stars", EXAMPLE / "tools" / "stars.py")
+    stars = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stars)
+    slept = []
+    monkeypatch.setattr(stars.time, "sleep", slept.append)
+
+    def ask(*answers):
+        left = list(answers)
+        with httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(lambda request: left.pop(0))) as http:
+            return stars.thousandth_star(http, "a/b")
+
+    page = [{"starred_at": f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}Z", "user": {"login": "x"}} for i in range(100)]
+    assert ask(httpx.Response(200, json=page)) == "2026-01-01T00:01:39Z"
+    assert ask(httpx.Response(200, json=page[:40])) is None  # it lost some since
+    assert ask(httpx.Response(404)) is None
+    assert ask(httpx.Response(429, headers={"retry-after": "7"}), httpx.Response(200, json=page)) == "2026-01-01T00:01:39Z" and slept == [7.0]
+    with pytest.raises(RuntimeError, match="not accessible"):  # asked once, and not for minutes
+        ask(httpx.Response(403, json={"message": "Resource not accessible by integration"}))
