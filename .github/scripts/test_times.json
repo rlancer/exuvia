@@ -1,6 +1,7 @@
 {
  "test_about.py": 1.6,
  "test_activity.py": 0.8,
+ "test_agent_chat_page.py": 0.0,
  "test_agent_compact.py": 0.5,
  "test_agent_failed_turn.py": 0.5,
  "test_agent_mcp.py": 3.0,

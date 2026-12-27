@@ -1,6 +1,7 @@
 # Dynamic UI: asking a view, and changing it without breaking it
 
-Status: **proposal, nothing here is built** (December 2026). "Decisions for
+Status: **items 1 to 3 of the roadmap are built, the rest is a proposal**
+(December 2026). "Decisions for
 the owner" lists what has to be settled first. Code references are to
 `6c3aef9`.
 

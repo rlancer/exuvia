@@ -252,12 +252,23 @@ def test_a_shown_view_outlives_the_view_and_says_when_its_output_is_gone(board):
         ({"view": "board", "sql": "select 1"}, "leave out"),
         ({}, "takes `sql`"),
         ({"title": "", "sql": "select 1"}, "needs a `title`"),
-        ({"view": "board", "params": {"nope": 1}}, "nope"),
     ],
 )
 def test_a_model_is_told_why_no_view_was_shown(board, args, why):
     ok, text, extra = make(board[1].ws, {"title": "x", **args})
     assert not ok and why in text and not extra
+
+
+def test_a_choice_made_in_a_view_is_not_a_run_parameter(board):
+    client, agent, folder, *_ = board
+    asks = {"view": "board", "params": {"region": "South"}}
+    ok, text, extra = make(agent.ws, asks)
+    assert ok and json.loads(text)["not_applied"].startswith("region: ") and extra["shown"]["asked"] is None
+    # With parameters declared it may be one misspelled, so it is refused.
+    (folder.parent.parent / "exuvia.json").write_text(json.dumps({"params": {"as_of": {"type": "date", "default": "2024-01-01"}}}))
+    agent.ws.reload()
+    ok, text, extra = make(agent.ws, asks)
+    assert not ok and "region" in text and not extra
 
 
 def test_a_view_that_cannot_be_drawn_is_not_shown(board):

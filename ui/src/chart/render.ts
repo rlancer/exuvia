@@ -6,9 +6,13 @@
 import * as vega from "vega";
 import * as vegaLite from "vega-lite";
 import { inlineOnly } from "./inlineOnly";
+import { dayFormat } from "./localDates";
 
 async function exuviaChart(spec: vegaLite.TopLevelSpec, scale = 2): Promise<string> {
-  const compiled = vegaLite.compile(spec).spec;
+  const { data, ...chart } = spec;
+  const values = (data as { values?: Record<string, unknown>[] } | undefined)?.values;
+  const format = Array.isArray(values) ? dayFormat(chart, values) : undefined;
+  const compiled = vegaLite.compile((format ? { ...chart, data: { format, ...data } } : spec) as vegaLite.TopLevelSpec).spec;
   const view = new vega.View(vega.parse(compiled), { renderer: "none", loader: inlineOnly(vega.loader()) });
   try {
     return await view.toImageURL("png", scale);
