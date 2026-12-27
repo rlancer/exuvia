@@ -20,6 +20,7 @@ on:
       - "!examples/slopdex/nodes/awards.sql"
       - "!examples/slopdex/nodes/rewrites_found.sql"
       - "!examples/slopdex/tools/collect.py"
+      - "!examples/slopdex/tools/stars.py"
       - "!examples/slopdex/tools/release_notes.py"
       - .github/workflows/slopdex-pilot.yml
   workflow_dispatch:

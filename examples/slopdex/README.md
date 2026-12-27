@@ -39,6 +39,11 @@ uvx --from exuvia python tools/collect.py    # stops and carries on by month
 uvx exuvia run . catalogue_summary awards
 ```
 
+GitHub does not tell a workflow's own token when a project was starred. For
+the award for the fastest to 1,000 stars, save a fine-grained token that reads
+public repositories, and nothing else, as the Actions secret `SLOPDEX_TOKEN`.
+Without it that award has no candidates, and nothing else changes.
+
 **To have a project left out**, open an issue that names it. It goes in
 `data/opt_out.txt`, and from the next release.
 

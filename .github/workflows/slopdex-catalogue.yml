@@ -66,6 +66,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: uvx --from exuvia python tools/collect.py --minutes 300
 
+      # Skips itself without the secret. A fine-grained token that reads public
+      # repositories and nothing else is enough.
+      - name: When projects got their 1,000th star
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          SLOPDEX_TOKEN: ${{ secrets.SLOPDEX_TOKEN }}
+        run: uvx --from exuvia python tools/stars.py
+
       - name: Keep the months
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
