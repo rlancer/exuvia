@@ -46,7 +46,7 @@ class GitHub:
             asked = re.findall(r'(r\\d+): node\\(id: "(.*?)"', query)
             made = {alias: self.repo(id) for alias, id in asked}
             for n in made.values():
-                n |= {"nameWithOwner": n["id"], "stargazerCount": 1500, "createdAt": "2026-02-01T00:00:00Z", "month1": n["defaultBranchRef"], "description": "A rewrite of it in Rust"}
+                n |= {"nameWithOwner": n["id"], "stargazerCount": 1500, "createdAt": "2026-12-20T00:00:00Z", "month1": n["defaultBranchRef"], "description": "A rewrite of it in Rust"}
             return made
         if "r0: node" in query:
             created = re.findall(r'(r\\d+): node.*?since: "(.*?)"', query)
@@ -229,15 +229,18 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
                 ws.query("select distinct split_part(repo, '-', 1) as how, label, commits_read, commits_marked, people, commits_first_30_days from catalogue order by 1")["rows"],
                 ws.query("select distinct agents from catalogue where label = 'AI-built'")["rows"],
                 ws.query("select distinct into_language from rewrites_found")["rows"],
+                ws.query("select sum(pct_of_year), sum(how_many) = (select count(*) from catalogue) from catalogue_summary")["rows"],
+                ws.query("select count(distinct award) > 3 from awards")["rows"],
             )
         finally:
             ws.store.close()
 
-    rows, agents, languages = asyncio.run(run())
+    rows, agents, languages, summary, awards = asyncio.run(run())
     # The owner who opted out has no row.
     assert rows == [["built", "AI-built", 10, 9, 1, 12], ["few", "Too few commits", 3, 3, 1, 5], ["none", "No marks", 10, 0, 1, 12], ["old", "Older project", 10, 9, 1, 12]]
     assert agents == [[["Claude", "Cursor"]]]
     assert languages == [["rust"]]
+    assert summary == [[100.0, True]] and awards == [[True]]
 
     assert "projects" in tool("release_notes.py")
     notes = (root / "release" / "notes.md").read_text(encoding="utf-8")
