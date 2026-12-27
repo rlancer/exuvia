@@ -219,3 +219,105 @@ def test_ci_workflow_preserves_required_checks_and_release_package_pathspecs() -
     release_text = (REPO / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     for spec in ci_scope.PACKAGE_PATHSPECS:
         assert spec in release_text, spec
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected"),
+    [
+        (["docs/views.md", "README.md", "site/public/og/demo.png", "examples/slopdex/views/a/styles.css"], ()),
+        (["examples/slopdex/views/this_year_in_slop/App.tsx", "examples/slopdex/views/this_year_in_slop/styles.css"], ("javascript-typescript",)),
+        (["site/src/pages/index.astro"], ("javascript-typescript",)),
+        (["ui/package.json", "ui/bun.lock"], ("javascript-typescript",)),
+        (["exuvia/server.py", "tests/test_server.py"], ("python",)),
+        (["pyproject.toml"], ("python",)),
+        (["crates/exuvia-rolldown/src/lib.rs"], ("rust",)),
+        (["crates/exuvia-rolldown/Cargo.toml"], ("rust",)),
+        (["crates/exuvia-rolldown/README.md"], ()),
+        (["crates/exuvia-rolldown/tests/test_exuvia_rolldown.py"], ("python",)),
+        ([".github/workflows/ci.yml"], ("actions",)),
+        (
+            ["exuvia/server.py", "ui/src/App.tsx", ".github/workflows/codeql.yml"],
+            ("actions", "javascript-typescript", "python"),
+        ),
+        (
+            ["crates/exuvia-rolldown/Cargo.lock", "exuvia/views.py", "site/src/lib/examples.ts", ".github/workflows/publish-rolldown.yml"],
+            ("actions", "javascript-typescript", "python", "rust"),
+        ),
+    ],
+)
+def test_codeql_language_classification(paths: list[str], expected: tuple[str, ...]) -> None:
+    scope = ci_scope.classify_codeql_paths(paths)
+    assert scope.languages == expected
+
+
+def test_codeql_cli_outputs_and_fallbacks(tmp_path: Path) -> None:
+    # Scoped file list skips untouched languages (including rust).
+    out = tmp_path / "out_ts.txt"
+    rc = ci_scope.main(
+        [
+            "codeql",
+            "--files",
+            "examples/slopdex/views/this_year_in_slop/App.tsx",
+            "examples/slopdex/views/this_year_in_slop/styles.css",
+            "--github-output",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    lines = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
+    assert json.loads(lines["languages"]) == ["javascript-typescript"]
+    assert lines["has_languages"] == "true"
+
+    # Docs-only change skips CodeQL completely.
+    docs_out = tmp_path / "out_docs.txt"
+    rc = ci_scope.main(["codeql", "--files", "docs/views.md", "--github-output", str(docs_out)])
+    assert rc == 0
+    docs_lines = dict(line.split("=", 1) for line in docs_out.read_text(encoding="utf-8").splitlines())
+    assert json.loads(docs_lines["languages"]) == []
+    assert docs_lines["has_languages"] == "false"
+
+    # Zero SHA / unresolvable git range falls back safely to all languages.
+    zero_out = tmp_path / "out_zero.txt"
+    rc = ci_scope.main(["codeql", "--git-range", f"{'0' * 40}..HEAD", "--github-output", str(zero_out)])
+    assert rc == 0
+    zero_lines = dict(line.split("=", 1) for line in zero_out.read_text(encoding="utf-8").splitlines())
+    assert json.loads(zero_lines["languages"]) == list(ci_scope.CODEQL_LANGUAGES)
+    assert zero_lines["has_languages"] == "true"
+
+    # --all and --languages work for schedule / workflow_dispatch.
+    all_out = tmp_path / "out_all.txt"
+    assert ci_scope.main(["codeql", "--all", "--github-output", str(all_out)]) == 0
+    all_lines = dict(line.split("=", 1) for line in all_out.read_text(encoding="utf-8").splitlines())
+    assert json.loads(all_lines["languages"]) == list(ci_scope.CODEQL_LANGUAGES)
+
+    subset_out = tmp_path / "out_subset.txt"
+    assert ci_scope.main(["codeql", "--languages", "rust, python", "--github-output", str(subset_out)]) == 0
+    subset_lines = dict(line.split("=", 1) for line in subset_out.read_text(encoding="utf-8").splitlines())
+    assert json.loads(subset_lines["languages"]) == ["python", "rust"]
+
+    assert ci_scope.main(["codeql", "--languages", "cobol"]) == 2
+
+
+def test_codeql_workflow_structure() -> None:
+    wf_path = REPO / ".github" / "workflows" / "codeql.yml"
+    wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    on_cfg = wf[True] if True in wf else wf["on"]
+
+    assert "pull_request" in on_cfg
+    assert "push" in on_cfg
+    assert "schedule" in on_cfg
+    assert "workflow_dispatch" in on_cfg
+
+    jobs = wf["jobs"]
+    assert "changes" in jobs and "analyze" in jobs
+    assert jobs["analyze"]["needs"] == "changes"
+    assert jobs["analyze"]["permissions"]["security-events"] == "write"
+
+    # Every action step uses a 40-char pinned commit SHA.
+    for job in jobs.values():
+        for step in job["steps"]:
+            uses = step.get("uses")
+            if uses:
+                _, ref = uses.split("@", 1)
+                assert len(ref) == 40 and all(c in "0123456789abcdef" for c in ref), uses
+

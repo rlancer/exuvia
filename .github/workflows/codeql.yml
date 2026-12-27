@@ -1,0 +1,111 @@
+name: CodeQL
+
+# Path-aware CodeQL scanning replacing GitHub's Default Setup.
+#
+# Default Setup runs every detected language (including `rust`, ~4-5 min for
+# crates/exuvia-rolldown) on every PR and push to `main` even when only docs,
+# views or Python changed. Here `changes` (scripts/ci_scope.py codeql) picks
+# only the languages touched by a PR or push to `main`, while the weekly
+# schedule (and manual dispatch) runs all four languages so new CodeQL queries
+# still scan unchanged code.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      languages:
+        description: "Languages to analyze ('all' or comma-separated subset)"
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Detect CodeQL languages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      languages: ${{ steps.diff.outputs.languages }}
+      has_languages: ${{ steps.diff.outputs.has_languages }}
+      reason: ${{ steps.diff.outputs.reason }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Pushes to main need git history for the before..sha diff; PRs,
+          # schedules and manual dispatches only need the checked-out tree.
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
+
+      - id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          INPUT_LANGUAGES: ${{ inputs.languages }}
+        run: |
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            python3 scripts/ci_scope.py codeql --all --github-output "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -z "$INPUT_LANGUAGES" ] || [ "$INPUT_LANGUAGES" = "all" ]; then
+              python3 scripts/ci_scope.py codeql --all --github-output "$GITHUB_OUTPUT"
+            else
+              python3 scripts/ci_scope.py codeql --languages "$INPUT_LANGUAGES" --github-output "$GITHUB_OUTPUT"
+            fi
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            count=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.changed_files')
+            if [ "$count" -ge 3000 ]; then
+              python3 scripts/ci_scope.py codeql --all --github-output "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            gh api --paginate "repos/${REPO}/pulls/${PR}/files" --jq '.[].filename' \
+              | python3 scripts/ci_scope.py codeql --pr-files-stdin --github-output "$GITHUB_OUTPUT"
+          else
+            python3 scripts/ci_scope.py codeql \
+              --git-range "${BEFORE}..${SHA}" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.has_languages == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.changes.outputs.languages) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
