@@ -18,6 +18,7 @@ on:
       - examples/slopdex/tools/**
       - examples/slopdex/nodes/catalogue*
       - examples/slopdex/nodes/awards.sql
+      - examples/slopdex/nodes/star_history.py
       - examples/slopdex/nodes/rewrites_found.sql
       - .github/workflows/slopdex-catalogue.yml
   workflow_dispatch:
@@ -66,12 +67,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: uvx --from exuvia python tools/collect.py --minutes 300
 
-      # Skips itself without the secret. A fine-grained token that reads public
-      # repositories and nothing else is enough.
-      - name: When projects got their 1,000th star
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      - name: Stars a day
         env:
-          SLOPDEX_TOKEN: ${{ secrets.SLOPDEX_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: uvx --from exuvia python tools/stars.py
 
       - name: Keep the months
@@ -116,9 +114,9 @@ jobs:
         run: |
           title="Slopdex data (not a version of exuvia)"
           if gh release view slopdex-data > /dev/null 2>&1; then
-            gh release upload slopdex-data release/slopdex.parquet release/awards.csv --clobber
+            gh release upload slopdex-data release/slopdex.parquet release/star_history.parquet release/awards.csv --clobber
             gh release edit slopdex-data --title "$title" --notes-file release/notes.md --prerelease
           else
-            gh release create slopdex-data release/slopdex.parquet release/awards.csv \
+            gh release create slopdex-data release/slopdex.parquet release/star_history.parquet release/awards.csv \
               --target "$SHA" --title "$title" --notes-file release/notes.md --prerelease
           fi

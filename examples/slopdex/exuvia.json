@@ -49,6 +49,7 @@
       "description": "Every project since 2025 with 50 stars or more, and the candidates for the awards",
       "nodes": [
         "catalogue",
+        "star_history",
         "catalogue_summary",
         "rewrites_found",
         "awards"

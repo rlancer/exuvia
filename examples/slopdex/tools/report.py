@@ -50,7 +50,7 @@ TABLES = {
 
 CATALOGUE = {
     "The catalogue": "select * from catalogue_summary order by year, how_many desc",
-    "Candidates for the awards": "select award, rank, repo, score, unit, stars, forks, label, agents, language, created, description from awards where rank <= 6 order by place, rank",
+    "Candidates for the awards": "select award, rank, repo, score, unit, stars, forks, best_day_pct, label, agents, language, created, description from awards where rank <= 6 order by place, rank",
     "Agents, in projects made this year": """select agent, count(*) as projects from (select unnest(agents) as agent from catalogue where year(created_at) = (select max(year(created_at)) from catalogue))
         group by agent order by projects desc, agent""",
     "By month of creation": """select strftime(created_at, '%Y-%m') as month, count(*) as projects, round(100 * avg((label in ('AI-built', 'AI-heavy'))::int), 1) as built_or_heavy_pct,

@@ -18,6 +18,7 @@ on:
       - "!examples/slopdex/lib/catalogue.py"
       - "!examples/slopdex/nodes/catalogue*"
       - "!examples/slopdex/nodes/awards.sql"
+      - "!examples/slopdex/nodes/star_history.py"
       - "!examples/slopdex/nodes/rewrites_found.sql"
       - "!examples/slopdex/tools/collect.py"
       - "!examples/slopdex/tools/stars.py"

@@ -1,4 +1,4 @@
-"""Write what the `slopdex-data` release holds: release/slopdex.parquet, release/awards.csv and release/notes.md.
+"""Write what the `slopdex-data` release holds: release/slopdex.parquet, release/star_history.parquet, release/awards.csv and release/notes.md.
 
     uvx --from exuvia python tools/release_notes.py
 
@@ -25,6 +25,7 @@ NOTES = """The Slopdex: every public GitHub repository created since 1 January 2
 
 - `slopdex.parquet` has one row per project. Open it with DuckDB, pandas or anything that reads Parquet:
   `select * from 'https://github.com/rlancer/exuvia/releases/download/slopdex-data/slopdex.parquet' where label = 'AI-built' order by stars desc`
+- `star_history.parquet` has the stars a day of the AI-built and AI-heavy projects with 1,000 stars or more, of the stars they still have.
 - `awards.csv` has candidates for the awards of *This Year in Slop*. They are not winners: nobody has looked at them yet.
 
 **What the labels mean.** AI-built: agents marked 80% or more of the newest 100 commits. AI-heavy: 50% to 79%. Some AI: fewer. A mark says an agent took part, not that no person did, and no mark says nothing, because many agents never sign. A project with fewer than 10 commits, or with commits from before 2025, gets no such label. The name is a joke about the word and not a verdict: nothing here scores anybody's project.
@@ -45,6 +46,7 @@ def main() -> None:
             return pa.ipc.open_stream(b"".join(ws.query_arrow(sql))).read_all()
 
         projects = table("select * from catalogue order by stars desc, repo")
+        stars = table("select * from star_history order by repo, day")
         awards = table("select * exclude (agents), array_to_string(agents, ', ') as agents from awards order by place, rank")
         years = table("""select label, count(*) filter (year(created_at) = 2025) as "Created 2025", count(*) filter (year(created_at) = 2026) as "Created 2026"
             from catalogue group by label order by count(*) desc""")
@@ -52,6 +54,7 @@ def main() -> None:
     finally:
         ws.store.close()
     pq.write_table(projects, out / "slopdex.parquet", compression="zstd", compression_level=15)
+    pq.write_table(stars, out / "star_history.parquet", compression="zstd")
     pa.csv.write_csv(awards, out / "awards.csv")
     lines = [f"| {' | '.join(years.column_names)} |", "|" + "---|" * years.num_columns]
     lines += [f"| {' | '.join(f'{v:,}' if isinstance(v, int) else cell(v) for v in row.values())} |" for row in years.to_pylist()]
