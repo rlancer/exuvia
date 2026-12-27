@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Code } from "@astryxdesign/core/Code";
@@ -19,9 +18,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { integrationApi, type AdminIntegration, type IntegrationPlugin } from "./api";
 import { Code as CodeBlock } from "./Code";
-import { IconCopy } from "./icons";
 import { agentSetupPrompt, callbackUrl, copyOf, hostsOf, idProblem, linked, setupOf, sourceOf, variablesOf } from "./integrationCatalog";
-import { useCopyToast } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 
 /** Where an install reads the manifest from: a plugin the hub offers, or one loaded by URL or as JSON. */
@@ -79,18 +76,10 @@ export function Notes({ text }: { text: string }) {
 
 /** The callback URL, to paste into the provider's form. */
 export function CallbackUrl({ url }: { url: string }) {
-  const copyText = useCopyToast();
   return (
     <VStack gap={1}>
       <Text weight="medium">Callback URL</Text>
-      <div {...stylex.props(styles.copied)}>
-        <Text type="code" xstyle={[styles.breaks, styles.address]}>
-          {url}
-        </Text>
-        <Button size="sm" icon={<IconCopy />} label="Copy callback URL" xstyle={styles.whole} onClick={() => copyText(url, "Callback URL")}>
-          Copy
-        </Button>
-      </div>
+      <CodeBlock text={url} label="Copy callback URL" />
       <Text type="supporting" color="secondary">
         The provider may call it a redirect URI.
       </Text>
@@ -737,18 +726,4 @@ const styles = stylex.create({
   start: { alignSelf: "flex-start" },
   // An address or a variable has no spaces to wrap at.
   breaks: { overflowWrap: "anywhere" },
-  whole: { flexShrink: 0 },
-  // Too narrow for a line of it beside Copy, the button goes under it.
-  address: { flexGrow: 1, flexBasis: "240px" },
-  copied: {
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacingVars["--spacing-2"],
-    paddingBlock: spacingVars["--spacing-2"],
-    paddingInline: spacingVars["--spacing-3"],
-    backgroundColor: colorVars["--color-background-muted"],
-    borderRadius: radiusVars["--radius-element"],
-  },
 });

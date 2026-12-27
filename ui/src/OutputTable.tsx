@@ -18,6 +18,7 @@ import { DownloadMenu, tableItems } from "./Export";
 import { nodeExportUrl, saveQuery, saveUrl } from "./download";
 import { CodeEditor } from "./ui/CodeEditor";
 import { duckdbSql } from "./sqlComplete";
+import { CopyButton } from "./ui/CopyButton";
 import { oneOf, usePersisted } from "./ui/usePersisted";
 import { chartBrush, chartedPart, ChartPick, RowsTable, rowsSource, useAskedRows, useRowPages, type ChartSelection } from "./NodeOutput";
 import { baseQuery, filterText, filterWhere, isNumeric, nextSort, tableOf, withFilter, type ColumnFilter, type Sort, type TableAsk } from "./tableQuery";
@@ -389,6 +390,7 @@ export function OutputRows({ t, dark, stats }: { t: OutputTable; dark: boolean; 
               {asked.error}
             </Text>
           }
+          endContent={<CopyButton text={asked.error} label="Copy error" />}
         />
       )}
       <RowsTable

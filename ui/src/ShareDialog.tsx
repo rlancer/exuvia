@@ -34,8 +34,9 @@ import {
 } from "./api";
 import { HUB_HOME } from "./appHost";
 import { appUrl, linkOnAppHost, linkToApp } from "./appMode";
+import { Code } from "./Code";
 import { AppDialog } from "./ui/AppDialog";
-import { useCopy } from "./ui/useCopy";
+import { CopyButton } from "./ui/CopyButton";
 import { ago } from "./util";
 
 export const GENERAL_LABEL: Record<GeneralAccess, string> = {
@@ -480,9 +481,6 @@ function AppLink(props: {
   onApps: (a: AppAddresses) => void;
 }) {
   const [view, setView] = useState(props.views.some((v) => v.name === props.initial) ? props.initial! : props.views[0].name);
-  const [copied, copy] = useCopy();
-  const [rowCopied, copyRow] = useCopy();
-  const [lastRow, setLastRow] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -520,7 +518,7 @@ function AppLink(props: {
       <HStack gap={2} vAlign="end" wrap="wrap">
         <Selector label="View" isLabelHidden options={viewOptions(props.views)} value={view} onChange={(v) => v && setView(v)} containerXstyle={styles.role} />
         <TextInput label="The view's address as an app" isLabelHidden isReadOnly value={url} containerXstyle={styles.grow} />
-        <Button label={copied ? "Copied" : "Copy"} onClick={() => copy(url)} />
+        <CopyButton text={url} label="Copy link" size="md" variant="secondary" />
       </HStack>
       {apps && apps.apps.length > 0 && (
         <List hasDividers edge="flush">
@@ -531,15 +529,7 @@ function AppLink(props: {
               description={`Opens ${title(a.view)}`}
               endContent={
                 <HStack gap={1}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    label={rowCopied && lastRow === a.name ? "Copied" : "Copy"}
-                    onClick={() => {
-                      setLastRow(a.name);
-                      copyRow(a.url);
-                    }}
-                  />
+                  <CopyButton text={a.url} label={`Copy the address of ${a.name}`} tooltip="Copy address" />
                   {apps.can_manage && (
                     <Button size="sm" variant="ghost" label="Remove" isDisabled={busy} onClick={() => change(() => appsApi.remove(props.project, a.name))} />
                   )}
@@ -583,7 +573,6 @@ function Links(props: {
 }) {
   const [name, setName] = useState("");
   const [expiry, setExpiry] = useState("0");
-  const [copied, copy] = useCopy();
   // What the new link opens: the workbench (""), or a view as an app.
   const [opens, setOpens] = useState("");
   // A view with an address of its own opens the link there.
@@ -615,7 +604,7 @@ function Links(props: {
               />
             )}
             <TextInput label="The new link" isLabelHidden isReadOnly value={made} containerXstyle={styles.grow} />
-            <Button label={copied ? "Copied" : "Copy"} onClick={() => copy(made)} />
+            <CopyButton text={made} label="Copy link" size="md" variant="secondary" />
           </HStack>
         </Banner>
       )}
@@ -960,7 +949,6 @@ function PublishersSection(props: { project: string }) {
   const [name, setName] = useState("");
   const [selectedNodes, setSelectedNodes] = useState<string[]>([]);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
-  const [copied, copy] = useCopy();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -1033,12 +1021,9 @@ function PublishersSection(props: { project: string }) {
         </Text>
         {err && <Banner status="error" title={err} />}
         {createdToken && (
-          <Banner
-            status="success"
-            title="Publisher token created (shown once)"
-            description={createdToken}
-            endContent={<Button size="sm" label={copied ? "Copied" : "Copy token"} onClick={() => void copy(createdToken)} />}
-          />
+          <Banner status="success" title="Publisher token created. It is shown once: copy it now." collapsible={false}>
+            <Code text={createdToken} label="Copy token" />
+          </Banner>
         )}
         {info.publishers.length > 0 && (
           <List density="compact" hasDividers edge="flush">

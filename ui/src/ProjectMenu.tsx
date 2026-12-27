@@ -2,8 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Kbd } from "@astryxdesign/core/Kbd";
-import { useCopy } from "./ui/useCopy";
-import { IconChevronDown, IconCopy, IconDownload, IconFolder, IconGear, IconPencil, IconShare, IconTag, IconTrash, IconLink } from "./icons";
+import { COPY_WORDS, useCopy } from "./ui/useCopy";
+import { IconCheck, IconChevronDown, IconClose, IconCopy, IconDownload, IconFolder, IconGear, IconPencil, IconShare, IconTag, IconTrash, IconLink } from "./icons";
 import { pickedBy, projectMenu, type ProjectAction, type ProjectMenuAllows } from "./projectMenuItems";
 
 const ICONS: Record<ProjectAction, ReactNode> = {
@@ -26,13 +26,13 @@ const ICONS: Record<ProjectAction, ReactNode> = {
 export function ProjectMenu(props: ProjectMenuAllows & { name: string; onPick: (a: Exclude<ProjectAction, "link">) => void }) {
   const { onPick } = props;
   const [open, setOpen] = useState(false);
-  const [copied, copy] = useCopy();
+  const [copyState, copy] = useCopy();
   const sections = projectMenu(props);
 
   const pick = (a: ProjectAction) => {
     if (a === "link") {
-      // The menu says Copied for a moment, then closes.
-      void copy(location.origin + location.pathname).then(() => setTimeout(() => setOpen(false), 700));
+      // The menu says Copied for a moment, then closes; it stays to say that nothing was copied.
+      void copy(location.origin + location.pathname).then((done) => done && setTimeout(() => setOpen(false), 700));
       return;
     }
     setOpen(false);
@@ -57,8 +57,8 @@ export function ProjectMenu(props: ProjectMenuAllows & { name: string; onPick: (
     ...(i ? [{ type: "divider" as const }] : []),
     ...s.map((e) => ({
       id: e.action,
-      label: e.action === "link" && copied ? "Copied" : e.label,
-      icon: ICONS[e.action],
+      label: e.action === "link" && copyState !== "idle" ? COPY_WORDS[copyState] : e.label,
+      icon: e.action !== "link" || copyState === "idle" ? ICONS[e.action] : copyState === "copied" ? <IconCheck /> : <IconClose />,
       variant: e.action === "delete" ? ("destructive" as const) : ("default" as const),
       hasCloseOnSelect: e.action !== "link",
       endContent: e.key ? <Kbd keys={e.key} /> : undefined,

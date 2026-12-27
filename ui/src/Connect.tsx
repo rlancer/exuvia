@@ -20,7 +20,7 @@ import { tokensApi, type AgentToken } from "./api";
 import { useAwake } from "./awake";
 import { Code } from "./Code";
 import { AppDialog } from "./ui/AppDialog";
-import { useCopy } from "./ui/useCopy";
+import { CopyButton } from "./ui/CopyButton";
 import { CONNECT_CLIENTS, INSTALL_UV, mcpSetup, needsUv, type ConnectClient, type McpSetup, type ShellCommand } from "./mcp";
 import { useMe } from "./useMe";
 import { ago } from "./util";
@@ -101,18 +101,15 @@ function More({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** One value to paste into a form elsewhere, with its own Copy button. */
+/** One value to paste into a form elsewhere, with its own button to copy it. */
 function Field(props: { label: string; value: string; copyable?: boolean }) {
-  const [copied, copy] = useCopy();
   return (
     <ListItem
       label={props.label}
       endContent={
         <HStack gap={2} vAlign="center">
           <InlineCode>{props.value}</InlineCode>
-          {props.copyable !== false && (
-            <Button size="sm" variant="ghost" label={copied ? "Copied" : "Copy"} onClick={() => copy(props.value)} />
-          )}
+          {props.copyable !== false && <CopyButton text={props.value} label={`Copy ${props.label}`} />}
         </HStack>
       }
     />

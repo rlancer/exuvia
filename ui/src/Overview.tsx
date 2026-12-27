@@ -14,6 +14,7 @@ import { IconChevronRight, MOD } from "./icons";
 import { DownloadMenu, tableItems } from "./Export";
 import { saveQuery } from "./download";
 import { DataTable } from "./NodeOutput";
+import { CopyButton } from "./ui/CopyButton";
 import { StateDot } from "./ui/state";
 import { useColorMode } from "./theme/colorMode";
 
@@ -109,6 +110,7 @@ export function Overview(props: { nodes: GraphNode[]; onSelect: (n: string) => v
                 {err}
               </Text>
             }
+            endContent={<CopyButton text={err} label="Copy error" />}
           />
         )}
         {res && (

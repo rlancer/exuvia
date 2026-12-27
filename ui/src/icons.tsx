@@ -90,15 +90,17 @@ export const IconGear = icon(
     <path d="M6.8 3.2L6.9 1.7L9.1 1.7L9.2 3.2L10.5 3.8L11.7 2.8L13.2 4.3L12.2 5.5L12.8 6.8L14.3 6.9L14.3 9.1L12.8 9.2L12.2 10.5L13.2 11.7L11.7 13.2L10.5 12.2L9.2 12.8L9.1 14.3L6.9 14.3L6.8 12.8L5.5 12.2L4.3 13.2L2.8 11.7L3.8 10.5L3.2 9.2L1.7 9.1L1.7 6.9L3.2 6.8L3.8 5.5L2.8 4.3L4.3 2.8L5.5 3.8z" />
   </>,
 );
-/** Copy: two sheets. */
 export const IconPencil = icon(<path d="M10.6 2.9a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2L5.6 12.9l-3.1.6.6-3.1zM9.4 4.1l2.5 2.5" />);
 export const IconLink = icon(<path d="M6.8 9.2a2.5 2.5 0 0 0 3.5 0l2.4-2.4a2.5 2.5 0 0 0-3.5-3.5l-.9.9M9.2 6.8a2.5 2.5 0 0 0-3.5 0L3.3 9.2a2.5 2.5 0 0 0 3.5 3.5l.9-.9" />);
+/** Copy: two sheets. */
 export const IconCopy = icon(<path d="M5.5 5.5V3a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-.5.5h-2.5M3 5.5h7a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V6a.5.5 0 0 1 .5-.5z" />);
+/** Done: a tick, for a moment after a copy. */
+export const IconCheck = icon(<path d="M3 8.6l3.1 3.1L13 4.6" />);
 /** Stages: layers stacked, for stages of nodes. */
 export const IconLayers = icon(<path d="M8 2.2 1.8 5.4 8 8.6l6.2-3.2L8 2.2zM1.8 8.2 8 11.4l6.2-3.2M1.8 10.9 8 14.1l6.2-3.2" />);
-/** A view: a window with its bar. */
 /** A post to the timeline: a megaphone. */
 export const IconPost = icon(<path d="M2 6.2v3.6h2.6L9.5 13V3L4.6 6.2zM12 5.6a3.3 3.3 0 0 1 0 4.8" />);
+/** A view: a window with its bar. */
 export const IconWindow = icon(<path d="M2.5 3.2h11a.7.7 0 0 1 .7.7v8.2a.7.7 0 0 1-.7.7h-11a.7.7 0 0 1-.7-.7V3.9a.7.7 0 0 1 .7-.7zM1.8 6h12.4" />);
 /** What the graph is doing: a pulse line. */
 export const IconActivity = icon(<path d="M1.5 8.5h3l1.8-4.5 3.4 8 1.8-3.5h3" />);
