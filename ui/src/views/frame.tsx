@@ -610,7 +610,7 @@ export function ViewFrame(props: {
         ref={ref}
         {...stylex.props(styles.frame, props.hidden && styles.hidden)}
         title={title}
-        sandbox="allow-scripts"
+        sandbox="allow-scripts allow-forms"
         referrerPolicy="no-referrer"
         hidden={props.hidden}
       />

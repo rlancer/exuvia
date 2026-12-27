@@ -40,9 +40,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -57,6 +59,53 @@ _DATE_LIKE = re.compile(r"^\d{4}-\d{2}")
 
 class PartitionError(ValueError):
     """A partitioned run returned something that can't be committed."""
+
+
+def normalize_partition_value(value: Any) -> str:
+    """Convert a partition value to the canonical text form stored in manifests
+    (matching DuckDB's ``cast(col as varchar)``)."""
+    if type(value).__module__ == "numpy" and hasattr(value, "item") and not isinstance(value, (list, tuple)):
+        try:
+            value = value.item()
+        except ValueError:
+            pass
+    if (
+        value is None
+        or (isinstance(value, float) and math.isnan(value))
+        or type(value).__name__ in ("NAType", "NaTType")
+    ):
+        raise PartitionError("partition value cannot be null")
+    if isinstance(value, (dict, list, tuple, set, frozenset)):
+        raise PartitionError(f"invalid partition value {value!r}")
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        try:
+            return bytes(value).decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise PartitionError(f"invalid UTF-8 bytes partition value: {e}") from e
+    if isinstance(value, str):
+        return value
+    return str(value)
+
+
+def normalize_drop_partitions(values: Any) -> list[str]:
+    """Normalize a list/iterable of partition values to drop into a deduplicated,
+    order-preserving list of canonical partition strings."""
+    if isinstance(values, dict):
+        raise PartitionError("drop_partitions must be a list of partition values, not a dict")
+    if isinstance(values, (str, bytes, bytearray, memoryview)) or not isinstance(values, Iterable):
+        items: Iterable[Any] = (values,)
+    else:
+        items = values
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        s = normalize_partition_value(item)
+        if s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
 
 
 @dataclass
@@ -333,6 +382,7 @@ def commit(
     verified: bool = False,
     merge: bool = False,
     retract: list[dict[str, Any]] | None = None,
+    drop_partitions: list[str] | None = None,
     log: Callable[[str], None] | None = None,
 ) -> Commit | None:
     """Commit the rows of the Parquet file ``staged`` (None: no rows) on top
@@ -351,6 +401,13 @@ def commit(
     Replaying a retraction whose keys are absent changes nothing and returns
     None.
 
+    With ``drop_partitions`` (list of partition values from
+    ``exuvia.drop_partitions()`` or a push's ``drop_partitions=``), those
+    stored partitions are removed without a full refresh. Dropping an absent
+    partition is a no-op; combining ``drop_partitions`` with ``full_refresh``
+    or writing/retracting the same partition in the same run raises
+    ``PartitionError``.
+
     With a ``unique`` key (keys.py) the rows must hold it, and so must the
     whole output they make, whether or not anything changed: raises
     KeyViolation otherwise, having written nothing that stays. ``verified``
@@ -367,6 +424,12 @@ def commit(
             )
         if full_refresh:
             raise PartitionError("retract cannot be combined with full_refresh")
+    drop_set: set[str] = set()
+    if drop_partitions is not None:
+        drop_set = set(normalize_drop_partitions(drop_partitions))
+        if full_refresh and drop_set:
+            raise PartitionError("drop_partitions cannot be combined with full_refresh")
+    has_drop = bool(drop_set)
     digests: dict[str, tuple[str, int]] = {}
     retracted_rows = 0
     retract_touched: set[str] = set()
@@ -394,6 +457,16 @@ def commit(
         if nulls:
             some = "1 row" if nulls == 1 else f"{nulls} rows"
             raise PartitionError(f"{some} returned {'has' if nulls == 1 else 'have'} no `{key}`: every row needs a partition value")
+        if has_drop:
+            staged_parts = {
+                v for (v,) in con.execute(f"select distinct cast({q} as varchar) from _new").fetchall()
+            }
+            conflict = sort_values(staged_parts & drop_set)
+            if conflict:
+                shown = ", ".join(conflict[:5]) + (f" and {len(conflict) - 5} more" if len(conflict) > 5 else "")
+                raise PartitionError(
+                    f"cannot both write and drop the same partition(s) in one run: {shown}"
+                )
         if unique:
             extra = keys.check(con, "_new", unique)
             if extra and on_duplicate != "last":
@@ -408,6 +481,15 @@ def commit(
     if has_retract:
         assert unique is not None and retract is not None
         req_cols, held_retract = _load_retract_table(con, base, unique, retract, type_map)
+        if has_drop:
+            retract_conflict = sort_values(held_retract & drop_set)
+            if retract_conflict:
+                shown = ", ".join(retract_conflict[:5]) + (
+                    f" and {len(retract_conflict) - 5} more" if len(retract_conflict) > 5 else ""
+                )
+                raise PartitionError(
+                    f"cannot both retract keys from and drop the same partition(s) in one push: {shown}"
+                )
         if staged is not None:
             overlap_pred = _match_sql("n", "r", req_cols, type_map)
             (overlap,) = con.execute(
@@ -454,11 +536,12 @@ def commit(
     changed = sort_values(v for v, (d, _) in digests.items() if (base.partitions.get(v) or (None,))[0] != d)
     if full_refresh:
         removed = sort_values(set(base.partitions) - set(digests))
-    elif retract_touched and (retracted_rows > 0):
-        # Any partition touched by a retraction that now has 0 surviving rows is removed.
-        removed = sort_values(v for v in retract_touched if v not in digests)
     else:
-        removed = []
+        removed_set: set[str] = drop_set & set(base.partitions)
+        if retract_touched and (retracted_rows > 0):
+            # Any partition touched by a retraction that now has 0 surviving rows is removed.
+            removed_set.update(v for v in retract_touched if v not in digests)
+        removed = sort_values(removed_set)
     if not changed and not removed:
         if unique and not verified:
             keys.check_output(con, [w.local(f["file"]) for f in base.files], unique, key)

@@ -127,6 +127,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
   },
   "sec-research": {
     summary: "See what 24 of the biggest U.S. companies told investors could go wrong, from 2021 to now: twelve themes, the sentence behind every square, and a search of the newest reports.",
+    video: "sec-research",
     repoPath: "examples/sec_research",
     liveUrl: "/demos/sec-research/",
     glow: "255 207 51",

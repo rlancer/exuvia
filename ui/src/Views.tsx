@@ -282,7 +282,7 @@ function ViewPane(props: {
   onContext?: (context: AgentContext | null) => void;
 }) {
   const { view, params, dark, pane } = props;
-  const { canEdit } = useAccess();
+  const { canEdit, canRun } = useAccess();
   const [status, setStatus] = useState<FrameStatus>({ phase: "loading" });
   const [errors, setErrors] = useState<FrameError[]>([]);
   const [runErr, setRunErr] = useState<string | null>(null);
@@ -399,7 +399,7 @@ function ViewPane(props: {
                       </Tooltip>
                     );
                   })}
-                  {canEdit && toRun.length > 0 && (
+                  {canRun && toRun.length > 0 && (
                     <Button
                       size="sm"
                       variant="primary"

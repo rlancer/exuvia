@@ -24,10 +24,37 @@ select * from source where $last_partition is null or date > $last_partition
   those rows replace whatever that partition held, and every partition the
   run leaves out is kept. A daily run returns today's rows, a backfill ten
   years of them in one call, a correction the day it fixes. `None` or no rows
-  changes nothing (a holiday). Every row needs a value in the column.
+  changes nothing (a holiday), unless the run drops partitions with
+  `exuvia.drop_partitions()`. Every row needs a value in the column.
 - **What it already has.** `exuvia.partitions()` lists the stored values as
   text, in order (dates and numbers sort as such); a SQL node gets the newest
   as `$last_partition` (null when there is none).
+- **Dropping partitions without a full refresh.** When something disappears at
+  the source (a deleted document, a withdrawn day), call
+  `exuvia.drop_partitions(*values)` inside the node run to remove those
+  partitions while keeping every other stored partition untouched:
+
+  ```python
+  @exuvia.node(partition_by="doc")
+  def chunks(documents):
+      current = set(documents["doc"])
+      gone = [d for d in exuvia.partitions() if d not in current]
+      if gone:
+          exuvia.drop_partitions(gone)
+      changed = documents[documents["needs_embed"]]
+      return embed(changed) if len(changed) else None
+  ```
+
+  `exuvia.drop_partitions(...)` accepts one or more values or iterables of them
+  (strings and bytes are treated as single values). Dropping a partition that
+  is not stored is a no-op (nothing is rewritten and downstream nodes do not
+  re-run); returning rows for a partition and dropping that same partition in
+  the same run fails, as does combining non-empty drops with a full refresh.
+  Dropping every remaining partition leaves an empty 0-row table that preserves
+  its schema, and `exuvia.partitions()` becomes `[]`. Works on both regular
+  `partition_by` and `merge=True` partitioned nodes. For partitioned push nodes,
+  pass `drop_partitions=[...]` to `exuvia.push(...)` or `?drop_partitions=[...]`
+  on `POST /api/nodes/{name}/push` (see [Push nodes](push-nodes.md)).
 - **Downstream nodes read the whole history** as their input table, and
   `<node>` in `query_data`, views and `/api/query` is all of it.
 - **Identical rows change nothing.** A partition is identified by a hash of
@@ -73,9 +100,10 @@ select * from source where $last_partition is null or date > $last_partition
   rows before they merge. A merged partition is digested like any other, so a
   merge that changes nothing writes nothing and runs nothing downstream; only
   the files holding the partitions a run returns are read. **A merge never
-  removes a row**: to delete rows, or to move a row to another partition, run
-  a full refresh, which doesn't merge: what that run returns becomes the
-  whole output.
+  removes a row implicitly**: to remove whole partitions use
+  `exuvia.drop_partitions()`, to withdraw individual keys on a push node use
+  `exuvia.retract()`, or run a full refresh, which doesn't merge: what that
+  run returns becomes the whole output.
 - **Columns that change.** The files are read together by column name, so a
   column added in a later run reads as null in the partitions stored before
   it, until a run rewrites them or a full refresh. A column whose type
@@ -89,7 +117,7 @@ select * from source where $last_partition is null or date > $last_partition
 - One partition column per node, and one table: a node with several outputs
   can't be partitioned. A push node can (`push=True, partition_by="date"`):
   each push replaces the partitions it holds (or, with `merge=True`, merges
-  into them).
+  into them), and can drop stored partitions with `drop_partitions=`.
 
 **How it is stored.** The output is a manifest of Parquet files: one per
 partition as it is written, in `.exuvia/artifacts/<node>/` like every output

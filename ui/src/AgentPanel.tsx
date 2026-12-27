@@ -17,9 +17,10 @@ import { Text } from "@astryxdesign/core/Text";
 import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
 import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type GraphNode } from "./api";
+import { useAccess } from "./Access";
 import { onPageEvent } from "./pageEvents";
 import { createChatSession, mergeDraft, type ChatSessionDeps, type PendingPrompt } from "./agentSession";
-import { STARTERS, approvedText, blocks, chatKey, requestsOf, usageText, type Item, type Usage } from "./chat";
+import { agentPlaceholder, agentSuggestions, approvedText, blocks, chatKey, requestsOf, usageText, type Item, type Usage } from "./chat";
 import { useAsked } from "./asked";
 import { AgentMcpDialog } from "./AgentMcp";
 import type { OnScreen } from "./onScreen";
@@ -182,7 +183,7 @@ export function SidePanel({
   /** The Files and History tabs' contents; without them the panel is the chat alone (a view shown as an app). The chat stays mounted under them, so a reply keeps streaming. */
   files?: ReactNode;
   history?: ReactNode;
-  /** Whether this page has the Agent tab: not for a viewer of a shared project (the agent changes it). */
+  /** Whether this page has the Agent tab: not for a viewer of a shared project (editors on a locked project still get its read and run tools). */
   agent?: boolean;
   /** A prompt queued from elsewhere (Ctrl+K, StartPanel, Inspector), sent once the panel is ready. */
   pendingPrompt?: PendingPrompt | null;
@@ -190,6 +191,7 @@ export function SidePanel({
   /** Opened by a button that is gone now: the focus goes to the panel, not to the top of the page. */
   takeFocus?: boolean;
 }) {
+  const { canEdit, locked } = useAccess();
   const [items, setItems] = useState<Item[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [mcpOpen, setMcpOpen] = useState(false);
@@ -277,7 +279,7 @@ export function SidePanel({
   // it goes on from there. Sent once its turn is over and nothing it asked for since the last message waits.
   const requests = useAsked(chat.id(), items);
   const [approved, setApproved] = useState<string[]>([]);
-  const waits = requestsOf(items, true).some((a) => (requests.states[a.id]?.status ?? "waiting") === "waiting");
+  const waits = canEdit && requestsOf(items, true).some((a) => (requests.states[a.id]?.status ?? "waiting") === "waiting");
   const send = (text: string, keepDraft = false) => {
     setApproved([]);
     void chat.send(text, keepDraft);
@@ -311,26 +313,7 @@ export function SidePanel({
     };
   }, [enabled, agent, tab, empty]);
 
-  const suggestions = !hasNodes
-    ? STARTERS
-    : view
-      ? [
-          `What stands out in ${view.title}?`,
-          `Explain how the figures in ${view.title} are made`,
-          "What changed since the runs before?",
-        ]
-      : selected
-        ? [
-            `Explain what ${selected.name} does and what its output looks like`,
-            `Add a chart to ${selected.name}`,
-            `Build a node downstream of ${selected.name} that flags outliers`,
-          ]
-        : [
-            // Any project's, not one example's: nothing here assumes what the data is.
-            "Summarize this pipeline and what the latest data shows",
-            "Add a check that the latest data is complete and flag what's missing",
-            "Schedule the source nodes to refresh every weekday morning",
-          ];
+  const suggestions = agentSuggestions({ hasNodes, canEdit, view: view?.title ?? null, node: selected?.name ?? null });
 
   /** A step that touched a node opens that node, from the step's detail. */
   const call = (it: ToolStep, i: number): ChatToolCallItem => ({
@@ -420,7 +403,7 @@ export function SidePanel({
                 onSubmit={(text) => send(text)}
                 onStop={stop}
                 isStopShown={busy}
-                placeholder={view && useCtx ? "Ask about this view…" : hasNodes ? "Ask for a node, a fix, a chart, an analysis…" : "Describe what you want to build…"}
+                placeholder={agentPlaceholder({ hasNodes, canEdit, view: !!(view && useCtx) })}
                 drawer={
                   context ? (
                     <ChatComposerDrawer>
@@ -520,6 +503,8 @@ export function SidePanel({
                                 asked={b.asked}
                                 state={requests.states[b.asked.id]}
                                 error={requests.error}
+                                canEdit={canEdit}
+                                locked={!!locked}
                                 onAnswer={async (approves) => {
                                   await requests.refresh();
                                   if (approves) setApproved((xs) => [...xs, approvedText(b.asked)]);

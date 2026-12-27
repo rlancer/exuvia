@@ -42,11 +42,12 @@ from . import __version__, envvars
 from .envvars import EnvError
 from .executor import POOL_HEADER, CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip, pack_manifest_bundle
 from .project import MAX_TIMEOUT, NODE_NAME
-from .source_files import STORED_NAME
+from .source_files import MAX_SOURCE_FILE_BYTES, STORED_NAME
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 BUNDLE_ID = re.compile(r"^[0-9a-f]{24}$")
 CHUNK_ID = re.compile(r"^[0-9a-f]{16}$")
+FILE_ID = re.compile(r"^exf_[0-9a-f]{16}$")
 RUN_TTL_S = 2 * 3600
 
 
@@ -248,6 +249,37 @@ def create_executor_app() -> FastAPI:
             raise
         return {"ok": True}
 
+    @app.put("/v1/runs/{run_id}/input-files/{file_id}", dependencies=[Depends(auth)])
+    async def put_input_file(run_id: str, file_id: str, request: Request) -> dict[str, Any]:
+        if not FILE_ID.fullmatch(file_id):
+            raise HTTPException(400, "bad input file id")
+        d = (run_dir(run_id) / "input_files").resolve()
+        if not d.is_relative_to(runs_base):
+            raise HTTPException(400, "bad run id")
+        target = (d / file_id).resolve()
+        if not target.is_relative_to(d):
+            raise HTTPException(400, "bad input file id")
+        d.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".incoming-")
+        size = 0
+        try:
+            with os.fdopen(fd, "wb") as out:
+                async for part in request.stream():
+                    if part:
+                        size += len(part)
+                        if size > MAX_SOURCE_FILE_BYTES:
+                            raise HTTPException(
+                                413,
+                                f"input file exceeds maximum size ({MAX_SOURCE_FILE_BYTES // (1 << 20)} MB)",
+                            )
+                        out.write(part)
+            os.replace(tmp, target)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+        return {"ok": True}
+
     @app.post("/v1/runs/{run_id}", dependencies=[Depends(auth)])
     async def start_run(run_id: str, request: Request) -> StreamingResponse:
         rd = run_dir(run_id)
@@ -290,6 +322,21 @@ def create_executor_app() -> FastAPI:
                 **({"view": meta["view"]} if "view" in meta else {}),
                 **({"transitive": True} if meta.get("transitive") else {}),
             }
+        raw_input_files = spec.get("input_files") or {}
+        if not isinstance(raw_input_files, dict):
+            raise HTTPException(400, "bad input_files")
+        input_files: dict[str, dict[str, Any]] = {}
+        input_files_dir = (rd / "input_files").resolve()
+        for fid, meta in raw_input_files.items():
+            if not isinstance(fid, str) or not FILE_ID.fullmatch(fid) or not isinstance(meta, dict):
+                raise HTTPException(400, "bad input file spec")
+            f = (input_files_dir / fid).resolve()
+            if not f.is_relative_to(input_files_dir) or not f.is_file():
+                raise HTTPException(409, f"input file {fid} not uploaded")
+            input_files[fid] = {
+                **{k: v for k, v in meta.items() if k != "path"},
+                "path": str(f),
+            }
         params = spec.get("params") or {}
         if not isinstance(params, dict) or not all(NODE_NAME.match(str(k)) for k in params):
             raise HTTPException(400, "bad params")
@@ -321,6 +368,7 @@ def create_executor_app() -> FastAPI:
             root=root,
             out_dir=rd / "out",
             inputs=inputs,
+            input_files=input_files,
             params=params,
             env=env,
             partition_by=spec.get("partition_by") if isinstance(spec.get("partition_by"), str) else None,

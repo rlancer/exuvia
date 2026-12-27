@@ -321,3 +321,70 @@ def test_save_during_run_sync_keeps_backup_pending(tmp_path, monkeypatch):
         # Pending state MUST remain scheduled instead of being cleared to None!
         assert b.due_at() is not None
 
+
+def test_batched_session_preserves_isolation_tags_and_push_failure_recovery(tmp_path, monkeypatch):
+    """Sharing one MirrorSession across projects still isolates per-project
+    errors, pushes code tags, recovers after cache deletion, and records
+    staged projects as failed when the final push fails."""
+    hub_dir, remote = tmp_path / "hub", bare(tmp_path / "remote.git")
+    project(hub_dir, "sales", "Sales")
+    project(hub_dir, "mkt", "Marketing")
+    monkeypatch.setenv("EXUVIA_BACKUP_REMOTE", str(remote))
+    monkeypatch.setenv("EXUVIA_BACKUP_DELAY", "3600")
+    with TestClient(create_hub_app(hub_dir)) as c:
+        load(c, "sales", "mkt")
+        b = c.app.state.hub.backup
+        monkeypatch.setattr(b, "poke", lambda: None)
+        b.configure(enabled=True)
+
+        # Tag both projects and push together in one batched session.
+        c.portal.call(c.app.state.hub.get, "sales").ws.create_tag("v1")
+        c.portal.call(c.app.state.hub.get, "mkt").ws.create_tag("v1")
+        out = b._run_sync(None, False)
+        assert out.ok
+        assert git(remote, "rev-parse", "sales/v1^{commit}")
+        assert git(remote, "rev-parse", "marketing/v1^{commit}")
+
+        # Delete local cache and push updates for both projects (shallow fetch + deepen).
+        shutil.rmtree(b.work)
+        save(c, "sales", V2)
+        save(c, "mkt", V2)
+        out = b._run_sync(None, False)
+        assert out.ok
+        assert "[4, 5]" in git(remote, "show", "exuvia:sales/nodes/nums.py")
+        assert "[4, 5]" in git(remote, "show", "exuvia:marketing/nodes/nums.py")
+
+        # Hand-edit sales/ on the remote: sales fails, but mkt still succeeds in the same run.
+        clone = tmp_path / "clone"
+        subprocess.run(["git", "clone", "-q", "-b", "exuvia", str(remote), str(clone)], check=True)
+        (clone / "sales" / "nodes" / "nums.py").write_text("x = 99\n", encoding="utf-8")
+        git(clone, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-qam", "hand edit")
+        git(clone, "push", "-q", "origin", "exuvia")
+        save(c, "sales", V1)
+        save(c, "mkt", V1)
+        out = b._run_sync(None, False)
+        assert not out.ok
+        by_id = {p["id"]: p for p in out.projects}
+        assert not by_id["sales"]["ok"] and "did not make" in by_id["sales"]["error"]
+        assert by_id["mkt"]["ok"]
+        assert "[1, 2, 3]" in git(remote, "show", "exuvia:marketing/nodes/nums.py")
+
+        # If the final push fails after commits are staged, mkt is recorded ok=False (not ok=True)
+        # and succeeds on the next run once the remote accepts pushes again.
+        c.patch("/api/admin/backup/projects/sales", json={"included": False})
+        save(c, "mkt", V2)
+        from exuvia.mirror import MirrorError, MirrorSession
+
+        orig_flush = MirrorSession.flush
+        monkeypatch.setattr(MirrorSession, "flush", lambda self: (_ for _ in ()).throw(MirrorError("git push failed: denied")))
+        out = b._run_sync(None, False)
+        assert not out.ok and "denied" in (out.error or "")
+        rows = b.store.projects()
+        assert rows["mkt"]["ok"] == 0 and "denied" in (rows["mkt"]["error"] or "")
+
+        monkeypatch.setattr(MirrorSession, "flush", orig_flush)
+        out = b._run_sync(None, False)
+        assert out.ok
+        assert "[4, 5]" in git(remote, "show", "exuvia:marketing/nodes/nums.py")
+
+

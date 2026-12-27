@@ -375,31 +375,58 @@ class DesktopRunner:
         in_dir = root / "in"
         shutil.rmtree(in_dir, ignore_errors=True)
         try:
-            inputs = unpack_inputs(packed, in_dir)
-        except InputError as e:
-            return {"ok": False, "error": str(e)}
-        if not self._started:
-            self.executor.start()
-            self._started = True
-        req = ExecRequest(
-            run_id=job["id"],
-            node=job["node"],
-            kind=job["kind"],
-            path=job["path"],
-            root=code,
-            out_dir=out_dir,
-            inputs=inputs,
-            params=job.get("params") or {},
-            env=job.get("env") or {},
-            partition_by=job.get("partition_by"),
-            partitions=job.get("partitions") or [],
-            state=job.get("state") if isinstance(job.get("state"), dict) else {},
-            timeout=job.get("timeout"),
-            cancelled=beat.gone.is_set,
-            on_progress=beat.progress,
-        )
-        beat.cancel = lambda: self.executor.cancel(job["id"])
-        try:
+            try:
+                inputs = unpack_inputs(packed, in_dir)
+            except InputError as e:
+                return {"ok": False, "error": str(e)}
+            raw_input_files = job.get("input_files") or {}
+            input_files: dict[str, dict[str, Any]] = {}
+            if raw_input_files:
+                if not isinstance(raw_input_files, dict):
+                    return {"ok": False, "error": "invalid input_files metadata from hub"}
+                in_files_dir = in_dir / "files"
+                in_files_dir.mkdir(parents=True, exist_ok=True)
+                jid, token = job["id"], job["token"]
+                for fid, meta in raw_input_files.items():
+                    if not isinstance(fid, str) or not re.fullmatch(r"exf_[0-9a-f]{16}", fid) or not isinstance(meta, dict):
+                        return {"ok": False, "error": f"invalid input file metadata from hub: {fid!r}"}
+                    expected_sha = meta.get("sha256")
+                    if not isinstance(expected_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+                        return {"ok": False, "error": f"input file {fid} is missing a valid sha256"}
+                    r = self._call("GET", f"/api/runners/jobs/{jid}/input-files/{fid}", params={"token": token})
+                    if r.status_code >= 400:
+                        return {"ok": False, "error": f"could not download input file {fid}: {r.text[:300]}"}
+                    data = r.content
+                    if hashlib.sha256(data).hexdigest() != expected_sha:
+                        return {"ok": False, "error": f"the input file {fid} doesn't match its sha256: it was not used"}
+                    dest = in_files_dir / fid
+                    dest.write_bytes(data)
+                    input_files[fid] = {
+                        **{k: v for k, v in meta.items() if k != "path"},
+                        "path": str(dest),
+                    }
+            if not self._started:
+                self.executor.start()
+                self._started = True
+            req = ExecRequest(
+                run_id=job["id"],
+                node=job["node"],
+                kind=job["kind"],
+                path=job["path"],
+                root=code,
+                out_dir=out_dir,
+                inputs=inputs,
+                input_files=input_files,
+                params=job.get("params") or {},
+                env=job.get("env") or {},
+                partition_by=job.get("partition_by"),
+                partitions=job.get("partitions") or [],
+                state=job.get("state") if isinstance(job.get("state"), dict) else {},
+                timeout=job.get("timeout"),
+                cancelled=beat.gone.is_set,
+                on_progress=beat.progress,
+            )
+            beat.cancel = lambda: self.executor.cancel(job["id"])
             res = self.executor.execute(req, beat.write)
         finally:  # what other nodes hold is not kept on this machine
             shutil.rmtree(in_dir, ignore_errors=True)
@@ -410,6 +437,8 @@ class DesktopRunner:
         }
         if res.ok and res.source_files:
             result["source_files"] = res.source_files
+        if res.ok and res.drop_partitions:
+            result["drop_partitions"] = res.drop_partitions
         if res.ok and res.kind not in (None, "none") and res.artifact_path:
             result["_output"] = res.artifact_path
         return result

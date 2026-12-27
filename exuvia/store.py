@@ -1457,6 +1457,25 @@ class Store:
             out.append(d)
         return out
 
+    def source_files_for_node(self, node: str, params_key: str = "") -> list[dict[str, Any]]:
+        """Non-expired source files attached to succeeded, non-expired runs of
+        ``(node, params_key)`` (for partitioned upstream nodes whose output
+        spans multiple runs; excludes unbound ``staged-*`` placeholders)."""
+        rows = self._q(
+            "select sf.* from source_files sf "
+            "join runs r on r.project = sf.project and r.id = sf.run_id "
+            "where sf.project=? and sf.node=? and sf.params_key=? "
+            "and sf.expired_at is null and r.status='success' and r.expired_at is null "
+            "order by sf.created_at asc, sf.id asc",
+            (self.scope, node, params_key),
+        )
+        out = []
+        for r in rows:
+            d = dict(r)
+            d.pop("project", None)
+            out.append(d)
+        return out
+
     def rebind_source_files(self, file_ids: list[str], node: str, run_id: str, params_key: str) -> list[str]:
         """Bind staged/existing source files belonging to ``node`` to ``run_id``."""
         bound: list[str] = []

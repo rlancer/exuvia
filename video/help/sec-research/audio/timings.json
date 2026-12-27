@@ -1,0 +1,50 @@
+{
+ "ask": {
+  "duration": 8.202
+ },
+ "pile": {
+  "duration": 8.934
+ },
+ "build": {
+  "duration": 10.553
+ },
+ "fetch": {
+  "duration": 11.912
+ },
+ "read": {
+  "duration": 8.516
+ },
+ "check": {
+  "duration": 8.411
+ },
+ "grid": {
+  "duration": 10.083
+ },
+ "jump": {
+  "duration": 8.725
+ },
+ "trust": {
+  "duration": 10.266
+ },
+ "square": {
+  "duration": 7.34
+ },
+ "words": {
+  "duration": 4.937
+ },
+ "meaning": {
+  "duration": 14.08
+ },
+ "enough": {
+  "duration": 5.93
+ },
+ "stale": {
+  "duration": 8.882
+ },
+ "publish": {
+  "duration": 8.124
+ },
+ "end": {
+  "duration": 5.172
+ }
+}

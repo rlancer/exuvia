@@ -553,3 +553,395 @@ def test_backfill_from_the_command_line_and_the_agent(tmp_path):
 
 def go_plain(coro_fn):
     return asyncio.run(coro_fn())
+
+
+# ---------------------------------------------------------------------------
+# #851: Dropping partitions without a full refresh
+# ---------------------------------------------------------------------------
+
+
+def test_drop_partitions_lifecycle_and_downstream_cascade(tmp_path):
+    """exuvia.drop_partitions() removes named partitions with return None,
+    combines with adding/replacing other partitions, is a no-op for absent
+    partitions (no spurious cascade), and leaves an empty schema-preserving
+    table when all partitions are dropped."""
+    root = tmp_path / "docs_proj"
+    root.mkdir()
+    (root / "data").mkdir()
+    write(root, "nodes/chunks.py", '''
+        import json, os
+        import pandas as pd
+        import exuvia
+
+        @exuvia.node(partition_by="doc")
+        def chunks():
+            have = exuvia.partitions()
+            print("have", json.dumps(have))
+            spec = json.loads(open("data/step.json").read())
+            for drop in spec.get("drop", []):
+                exuvia.drop_partitions(drop)
+            if "drop_many" in spec:
+                exuvia.drop_partitions(spec["drop_many"])
+            rows = spec.get("rows")
+            if rows is None:
+                return None
+            return pd.DataFrame(rows)
+    ''')
+    write(root, "nodes/search.py", '''
+        import exuvia
+
+        @exuvia.node()
+        def search(chunks):
+            if len(chunks) == 0:
+                return {"docs": [], "count": 0}
+            return {"docs": sorted(chunks["doc"].unique().tolist()), "count": len(chunks)}
+    ''')
+    ws = Workspace(root)
+
+    def step(payload, **kw):
+        (root / "data" / "step.json").write_text(json.dumps(payload), encoding="utf-8")
+        return run(ws, ["chunks"], force={"chunks"}, **kw)["chunks"]
+
+    # 1. Seed partitions "a" and "b"
+    r1 = step({"rows": {"doc": ["a", "a", "b"], "text": ["a1", "a2", "b1"]}})
+    assert r1["status"] == "success", r1["error"]
+    assert [p["value"] for p in ws.partitions_of("chunks")["partitions"]] == ["a", "b"]
+    assert ws.preview("search")["value"] == {"docs": ["a", "b"], "count": 3}
+
+    # 2. Drop "a" with return None -> "a" gone, "b" kept, downstream cascades once
+    search_runs_before = len(ws.store.runs_for("search"))
+    r2 = step({"drop": ["a"], "rows": None})
+    assert r2["status"] == "success", r2["error"]
+    assert r2["artifact_id"] != r1["artifact_id"]
+    assert [p["value"] for p in ws.partitions_of("chunks")["partitions"]] == ["b"]
+    assert ws.query("select doc, text from chunks order by doc, text")["rows"] == [["b", "b1"]]
+    assert len(ws.store.runs_for("search")) == search_runs_before + 1
+    assert ws.preview("search")["value"] == {"docs": ["b"], "count": 1}
+
+    # 3. Drop absent partition "missing" with return None -> no-op, NO cascade
+    search_runs_noop = len(ws.store.runs_for("search"))
+    r3 = step({"drop": ["missing"], "rows": None})
+    assert r3["status"] == "success", r3["error"]
+    assert r3["artifact_id"] == r2["artifact_id"] and r3["version"] == r2["version"]
+    assert "no partition changed" in ws.store.run(r3["id"])["log"]
+    assert len(ws.store.runs_for("search")) == search_runs_noop
+
+    # 4. Drop "b" (via iterable) AND add "c" + "d" in one run
+    r4 = step({"drop_many": ["b"], "rows": {"doc": ["c", "d"], "text": ["c1", "d1"]}})
+    assert r4["status"] == "success", r4["error"]
+    assert [p["value"] for p in ws.partitions_of("chunks")["partitions"]] == ["c", "d"]
+    assert ws.query("select doc, text from chunks order by doc")["rows"] == [["c", "c1"], ["d", "d1"]]
+    assert ws.preview("search")["value"] == {"docs": ["c", "d"], "count": 2}
+
+    # 5. Drop ALL remaining partitions -> 0-row table preserving schema, exuvia.partitions() becomes []
+    r5 = step({"drop_many": ["c", "d"], "rows": None})
+    assert r5["status"] == "success", r5["error"]
+    assert r5["rows"] == 0
+    assert [c["name"] for c in r5["schema"]] == ["doc", "text"]
+    assert ws.partitions_of("chunks")["partitions"] == []
+    prev = ws.preview("chunks")
+    assert prev["rows"] == [] and prev["total"] == 0
+    assert [c["name"] for c in prev["columns"]] == ["doc", "text"]
+    assert ws.preview("search")["value"] == {"docs": [], "count": 0}
+
+    # Next run sees exuvia.partitions() == []
+    r6 = step({"rows": None})
+    assert r6["status"] == "success"
+    assert log_have(ws, r6["id"]) == []
+
+
+def test_drop_partitions_errors_and_sdk_semantics(tmp_path):
+    """Conflict with returned rows, non-partitioned node RuntimeError,
+    full_refresh combination error, and REPL/validation behavior."""
+    import exuvia
+
+    # Outside a node run: no-op, but validates arguments (None, dict)
+    exuvia.drop_partitions("a", ["b", "c"])
+    exuvia.drop_partitions()
+    with pytest.raises(ValueError, match="(?i)none|null"):
+        exuvia.drop_partitions(None)
+    with pytest.raises(ValueError, match="(?i)null"):
+        exuvia.drop_partitions(["a", None])
+    with pytest.raises(TypeError):
+        exuvia.drop_partitions({"a": 1})
+
+    root = tmp_path / "err_proj"
+    root.mkdir()
+    (root / "data").mkdir()
+    write(root, "nodes/part.py", '''
+        import json
+        import pandas as pd
+        import exuvia
+
+        @exuvia.node(partition_by="doc")
+        def part():
+            spec = json.loads(open("data/step.json").read())
+            if spec.get("drop"):
+                exuvia.drop_partitions(spec["drop"])
+            if spec.get("rows") is None:
+                return None
+            return pd.DataFrame(spec["rows"])
+    ''')
+    write(root, "nodes/plain.py", '''
+        import exuvia
+
+        @exuvia.node()
+        def plain():
+            exuvia.drop_partitions("a")
+            return {"ok": True}
+    ''')
+    ws = Workspace(root)
+
+    # Non-partitioned node raises RuntimeError
+    r_plain = run(ws, ["plain"])["plain"]
+    assert r_plain["status"] == "failed"
+    assert "RuntimeError" in r_plain["error"] and "not partitioned" in r_plain["error"]
+
+    # Seed "a" and "b"
+    (root / "data" / "step.json").write_text(
+        json.dumps({"rows": {"doc": ["a", "b"], "v": [1, 2]}}), encoding="utf-8"
+    )
+    r_seed = run(ws, ["part"])["part"]
+    assert r_seed["status"] == "success", r_seed["error"]
+
+    # Conflict: writing rows for "a" AND dropping "a" fails cleanly; prior output stays
+    (root / "data" / "step.json").write_text(
+        json.dumps({"drop": ["a"], "rows": {"doc": ["a"], "v": [99]}}), encoding="utf-8"
+    )
+    r_conflict = run(ws, ["part"], force={"part"})["part"]
+    assert r_conflict["status"] == "failed"
+    assert "PartitionError" in r_conflict["error"] and "a" in r_conflict["error"]
+    assert ws.query("select doc, v from part order by doc")["rows"] == [["a", 1], ["b", 2]]
+
+    # Combining drop_partitions with full_refresh=True fails cleanly; prior output stays
+    (root / "data" / "step.json").write_text(
+        json.dumps({"drop": ["a"], "rows": {"doc": ["b"], "v": [2]}}), encoding="utf-8"
+    )
+    r_fr = run(ws, ["part"], force={"part"}, full_refresh={"part"})["part"]
+    assert r_fr["status"] == "failed"
+    assert "full_refresh" in r_fr["error"]
+    assert ws.query("select doc, v from part order by doc")["rows"] == [["a", 1], ["b", 2]]
+
+
+def test_drop_partitions_merge_and_non_string_columns_and_compacted(tmp_path, monkeypatch):
+    """drop_partitions works on merge=True nodes, int/date partition columns,
+    and compacted multi-partition files."""
+    monkeypatch.setattr(partitions, "COMPACT_AFTER", 1)
+    root = tmp_path / "typed_proj"
+    root.mkdir()
+    (root / "data").mkdir()
+
+    # 1. merge=True node with int partition column
+    write(root, "nodes/ledger.py", '''
+        import json
+        import pandas as pd
+        import exuvia
+
+        @exuvia.node(partition_by="year", key="id", merge=True)
+        def ledger():
+            spec = json.loads(open("data/ledger.json").read())
+            if spec.get("drop"):
+                exuvia.drop_partitions(*spec["drop"])
+            if spec.get("rows") is None:
+                return None
+            return pd.DataFrame(spec["rows"])
+    ''')
+    # 2. date partition column
+    write(root, "nodes/cal.py", '''
+        import datetime, json
+        import pandas as pd
+        import exuvia
+
+        @exuvia.node(partition_by="day")
+        def cal():
+            spec = json.loads(open("data/cal.json").read())
+            if spec.get("drop"):
+                exuvia.drop_partitions([datetime.date.fromisoformat(d) for d in spec["drop"]])
+            if spec.get("rows") is None:
+                return None
+            rows = spec["rows"]
+            return pd.DataFrame({
+                "day": [datetime.date.fromisoformat(d) for d in rows["day"]],
+                "v": rows["v"],
+            })
+    ''')
+    ws = Workspace(root)
+
+    # Seed ledger across 3 years so compaction merges them into 1 file
+    for yr, ids in ((2023, [1]), (2024, [2]), (2025, [3])):
+        (root / "data" / "ledger.json").write_text(
+            json.dumps({"rows": {"year": [yr], "id": ids, "amt": [yr * 10]}}), encoding="utf-8"
+        )
+        res = run(ws, ["ledger"], force={"ledger"})["ledger"]
+        assert res["status"] == "success", res["error"]
+    assert [p["value"] for p in ws.partitions_of("ledger")["partitions"]] == ["2023", "2024", "2025"]
+
+    # Drop int partition 2024 while merging a new key into 2025 (on a merge=True node!)
+    (root / "data" / "ledger.json").write_text(
+        json.dumps({"drop": [2024], "rows": {"year": [2025], "id": [4], "amt": [20254]}}), encoding="utf-8"
+    )
+    res = run(ws, ["ledger"], force={"ledger"})["ledger"]
+    assert res["status"] == "success", res["error"]
+    assert [p["value"] for p in ws.partitions_of("ledger")["partitions"]] == ["2023", "2025"]
+    assert ws.query("select year, id, amt from ledger order by year, id")["rows"] == [
+        [2023, 1, 20230],
+        [2025, 3, 20250],
+        [2025, 4, 20254],
+    ]
+
+    # Seed date-partitioned node and drop using datetime.date objects
+    (root / "data" / "cal.json").write_text(
+        json.dumps({"rows": {"day": ["2026-01-01", "2026-01-02"], "v": [10, 20]}}), encoding="utf-8"
+    )
+    r_cal1 = run(ws, ["cal"])["cal"]
+    assert r_cal1["status"] == "success", r_cal1["error"]
+    (root / "data" / "cal.json").write_text(
+        json.dumps({"drop": ["2026-01-01"], "rows": None}), encoding="utf-8"
+    )
+    r_cal2 = run(ws, ["cal"], force={"cal"})["cal"]
+    assert r_cal2["status"] == "success", r_cal2["error"]
+    assert [p["value"] for p in ws.partitions_of("cal")["partitions"]] == ["2026-01-02"]
+    assert ws.query("select cast(day as varchar), v from cal")["rows"] == [["2026-01-02", 20]]
+
+
+def test_drop_partitions_remote_executor_round_trip(tmp_path, monkeypatch):
+    """drop_partitions survives the RemoteExecutor <-> executor_service HTTP
+    NDJSON wire format (both with return None and with a returned DataFrame)."""
+    import socket
+    import threading
+    import time
+    import uvicorn
+
+    from exuvia.executor import RemoteExecutor
+    from exuvia.executor_service import create_executor_app
+
+    exec_dir = tmp_path / "exec"
+    monkeypatch.setenv("EXUVIA_EXECUTOR_DIR", str(exec_dir))
+    monkeypatch.setenv("EXUVIA_EXECUTOR_TOKEN", "drop-tok")
+    monkeypatch.setenv("EXUVIA_MAX_PARALLEL", "1")
+    monkeypatch.delenv("EXUVIA_EXECUTOR_POOL", raising=False)
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    app = create_executor_app()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        import httpx
+
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            try:
+                if httpx.get(f"http://127.0.0.1:{port}/healthz", timeout=1.0).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.05)
+
+        root = tmp_path / "remote_proj"
+        root.mkdir()
+        (root / "data").mkdir()
+        write(root, "nodes/docs.py", '''
+            import json
+            import pandas as pd
+            import exuvia
+
+            @exuvia.node(partition_by="doc")
+            def docs():
+                spec = json.loads(open("data/step.json").read())
+                if spec.get("drop"):
+                    exuvia.drop_partitions(spec["drop"])
+                if spec.get("rows") is None:
+                    return None
+                return pd.DataFrame(spec["rows"])
+        ''')
+        ws = Workspace(root, executor=RemoteExecutor(f"http://127.0.0.1:{port}", "drop-tok"))
+        try:
+            (root / "data" / "step.json").write_text(
+                json.dumps({"rows": {"doc": ["a", "b"], "v": [1, 2]}}), encoding="utf-8"
+            )
+            r1 = run(ws, ["docs"])["docs"]
+            assert r1["status"] == "success", r1["error"]
+            assert [p["value"] for p in ws.partitions_of("docs")["partitions"]] == ["a", "b"]
+
+            # Drop "a" with return None across RemoteExecutor
+            (root / "data" / "step.json").write_text(
+                json.dumps({"drop": ["a"], "rows": None}), encoding="utf-8"
+            )
+            r2 = run(ws, ["docs"], force={"docs"})["docs"]
+            assert r2["status"] == "success", r2["error"]
+            assert [p["value"] for p in ws.partitions_of("docs")["partitions"]] == ["b"]
+            assert ws.query("select doc, v from docs")["rows"] == [["b", 2]]
+        finally:
+            ws.executor.close()
+            ws.store.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)
+
+
+def test_drop_partitions_edge_cases_and_runner_wire_format(tmp_path):
+    """Strings/bytes are single values (not character/byte iterables),
+    retract+drop_partitions works when disjoint and errors on overlap,
+    and DesktopRunner/Broker wire format preserves drop_partitions."""
+    import exuvia
+    from exuvia.runners import Broker, Job
+
+    # 1. String and bytes are single partition values, not iterables; repeated calls dedupe in order
+    prev_rt = exuvia._runtime
+    try:
+        exuvia._runtime = {"node": "n", "partitions": ["abc", "xyz"]}
+        exuvia.drop_partitions("abc", b"xyz")
+        exuvia.drop_partitions(["abc", 42, True])
+        assert exuvia._runtime["drop_partitions"] == ["abc", "xyz", "42", "true"]
+    finally:
+        exuvia._runtime = prev_rt
+
+    # 2. retract + drop_partitions on a keyed merge node: conflict on same partition, clean on disjoint
+    w = partitions.Writer(
+        tmp_path / "out",
+        lambda p: Path(p).relative_to(tmp_path).as_posix(),
+        lambda rel: str(tmp_path / rel),
+    )
+    seed = tmp_path / "seed.parquet"
+    pd.DataFrame({
+        "day": ["2026-01-01", "2026-01-01", "2026-01-02"],
+        "id": [1, 2, 3],
+        "v": ["a", "b", "c"],
+    }).to_parquet(seed)
+    m = partitions.commit(partitions.Manifest("day"), str(seed), w, unique=["id"], merge=True).manifest
+
+    # Overlap: retracting key in 2026-01-01 AND dropping 2026-01-01 fails
+    with pytest.raises(partitions.PartitionError, match="retract.*drop"):
+        partitions.commit(
+            m, None, w, unique=["id"], verified=True, merge=True,
+            retract=[{"day": "2026-01-01", "id": 1}],
+            drop_partitions=["2026-01-01"],
+        )
+
+    # Disjoint: retract key 1 in 2026-01-01 AND drop 2026-01-02 in one commit
+    c = partitions.commit(
+        m, None, w, unique=["id"], verified=True, merge=True,
+        retract=[{"day": "2026-01-01", "id": 1}],
+        drop_partitions=["2026-01-02"],
+    )
+    assert c is not None
+    assert c.retracted_rows == 1
+    assert c.changed_partitions == ["2026-01-01"]
+    assert c.removed_partitions == ["2026-01-02"]
+    assert list(c.manifest.partitions) == ["2026-01-01"]
+    assert c.manifest.rows == 1
+
+    # 3. Broker.finish() preserves drop_partitions from DesktopRunner results
+    broker = Broker()
+    job = Job("r1", "proj", "desk", "docs", {}, tmp_path / "jobout", lambda _: None)
+    job.state, job.token, job.runner = "claimed", "tok", "u|desk"
+    broker._jobs["r1"] = job
+    broker.finish("r1", "tok", "u|desk", {"ok": True, "kind": "none", "drop_partitions": ["a", "b"]})
+    assert job.result is not None
+    assert job.result.ok is True
+    assert job.result.drop_partitions == ["a", "b"]
+
+

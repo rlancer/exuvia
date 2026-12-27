@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from . import auth
@@ -137,6 +138,18 @@ def _runner_routes(
             with suppress(FileNotFoundError):
                 os.unlink(tmp)
         return {"ok": True, "bytes": size}
+
+    @app.get("/api/runners/jobs/{job_id}/input-files/{file_id}")
+    async def runner_input_file(
+        job_id: str, file_id: str, request: Request, token: str = Query(...)
+    ) -> FileResponse:
+        """Download an upstream source file attached to a claimed job (#852)."""
+        runner = runner_key() + name_of(request)
+        try:
+            path = await asyncio.to_thread(broker.input_file, job_id, token, runner, file_id)
+        except RunnerError as e:
+            raise fail(e) from None
+        return FileResponse(path, media_type="application/octet-stream")
 
     @app.put("/api/runners/jobs/{job_id}/output")
     async def runner_output(

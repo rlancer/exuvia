@@ -164,6 +164,38 @@ exuvia push model_scores --retract retracted_keys.json --url https://exuvia.exam
 
 Over HTTP, call `POST /api/nodes/{name}/retract` with `{"keys": [...], "params": {...}, "note": "..."}` (or pass `?retract=` alongside a push to upsert and retract in one run). Each push or retraction returns a `receipt` (`inserted`, `updated`, `retracted`, `active_rows`). Retracted keys disappear from the active output while prior runs stay in history; to reverse a mistaken withdrawal, push the key again.
 
+## Dropping partitions
+
+A partitioned push node (`push=True, partition_by=...`) can drop whole stored
+partitions without re-uploading the remaining partitions:
+
+```python
+# Drop partitions alone (no data body)
+exuvia.push(
+    "https://exuvia.example.com/p/research",
+    "doc_chunks",
+    drop_partitions=["timeline.md"],
+    note="removed deleted doc",
+)
+
+# Or replace/add some partitions while dropping others in one run
+exuvia.push(
+    "https://exuvia.example.com/p/research",
+    "doc_chunks",
+    new_chunks_df,
+    drop_partitions=["timeline.md"],
+)
+```
+
+Over HTTP, pass `?drop_partitions=["timeline.md"]` on
+`POST /api/nodes/{name}/push` (or on a push-batch stage request
+`POST /api/push-batches/{batch_id}/nodes/{name}`), with either a Parquet body
+for other partitions or an empty body (with a non-form `Content-Type` such as
+`application/json`). Dropping an already-absent partition is a no-op
+(`receipt.changed` is `false` and nothing downstream cascades); touching the
+same partition in both the pushed rows and `drop_partitions` fails with `422`.
+The receipt lists removed partitions in `receipt.removed_partitions`.
+
 ## Atomic multi-node push batches
 
 When several push nodes must advance together so downstream joins never see
@@ -194,6 +226,19 @@ DOCX, XLSX, CSV, PPTX, EML, MSG, images, or any binary) to a push run via
 to upload files first and reference their returned `exf_...` IDs in
 `?attach_files=` on `POST /api/nodes/{name}/push` so table rows and source
 files commit together in one versioned run (see [Views](views.md#versioned-source-files)).
+
+Because a push node runs no code on the hub, a downstream Python node can read
+the uploaded bytes directly with `exuvia.open_file(ref)` or
+`exuvia.read_file(ref)` (accepting either the `SourceFile` dict from a
+standalone `push_file` or an `exf_...` id column from a staged push):
+
+```python
+@exuvia.node()
+def parse_upload(inbox):
+    # inbox is the SourceFile dict pushed via POST /api/nodes/inbox/files
+    raw = exuvia.read_file(inbox)
+    return {"filename": inbox["filename"], "bytes": len(raw)}
+```
 
 ## Runners: nodes that run on someone's desktop
 

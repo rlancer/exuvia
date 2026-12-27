@@ -60,7 +60,9 @@ def documents():
 ```
 
 Documents can come from anywhere a node can reach: a bucket, an API, a mailbox,
-or a machine that sends them with a [push node](push-nodes.md). For Word,
+or a machine that sends them with a [push node](push-nodes.md) (downstream
+Python nodes can open pushed or upstream attached files with
+`exuvia.open_file(file_id)` or `exuvia.read_file(file_id)`). For Word,
 Excel or HTML, change the reader and keep the columns.
 
 ## Cut and embed them
@@ -105,17 +107,20 @@ def passages(documents):
 # lib/embeddings.py
 import os
 
+import numpy as np
+
 MODEL = "openai/text-embedding-3-small"
 
 
-def embed(texts: list[str]) -> list[list[float]]:
+def embed(texts: list[str]) -> list[np.ndarray]:
     import openai
 
     client = openai.OpenAI(api_key=os.environ["OPENROUTER_API_KEY"], base_url="https://openrouter.ai/api/v1")
     vectors = []
     for n in range(0, len(texts), 128):
         answer = client.embeddings.create(model=MODEL, input=texts[n : n + 128])
-        vectors += [item.embedding for item in answer.data]
+        # float32 keeps Parquet files and DuckDB scans half the size of Python's 64-bit float.
+        vectors += [np.asarray(item.embedding, dtype=np.float32) for item in answer.data]
     return vectors
 ```
 
@@ -260,8 +265,8 @@ in the SEC example a search reads the 12 nearest of 138 groups and finds 8 or 9 
 the ten passages an exact search would. Reading 24 finds more, and short phrases
 do worse than full questions.
 
-Comparing with all of 20,000 passages took 0.6 seconds, and 100,000 took 2.7,
-on four cores with embeddings of 1,536 numbers.
+Comparing with all of 20,000 passages took 0.3 seconds, and 100,000 took 0.9,
+on four cores with float32 embeddings of 1,536 numbers.
 
 ## Which models
 
