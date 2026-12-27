@@ -8,9 +8,10 @@ import json
 import shutil
 import subprocess
 import sys
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -18,6 +19,8 @@ from exuvia.server import create_app
 from exuvia.workspace import Workspace
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "slopdex"
+
+CATALOGUE = {"catalogue", "catalogue_summary", "rewrites_found", "awards"}
 
 # GitHub in place of the network: two repositories in every window of time,
 # with commits the way the repository's id says.
@@ -33,10 +36,18 @@ class GitHub:
             return {"total_count": 0 if "author:new" in q else 3, "incomplete_results": False, "items": []}
         people = [("new", "User"), ("old", "User"), ("robot", "Bot")]
         return {"total_count": 50 if "Co-" in q else 1000, "incomplete_results": False, "items": [{"author": {"login": n, "type": t}} for n, t in people] + [{"author": None}]}
+    def __init__(self, reserve=0):
+        pass
     def query(self, query, **v):
         if "u0: user" in query:
             year = datetime.now().year
             return {alias: {"createdAt": f"{year if login == 'new' else 2015}-01-05T00:00:00Z"} for alias, login in re.findall(r'(u\\d+): user\\(login: "(\\w+)"', query)}
+        if "month1" in query:
+            asked = re.findall(r'(r\\d+): node\\(id: "(.*?)"', query)
+            made = {alias: self.repo(id) for alias, id in asked}
+            for n in made.values():
+                n |= {"nameWithOwner": n["id"], "stargazerCount": 1500, "createdAt": "2026-12-20T00:00:00Z", "month1": n["defaultBranchRef"], "description": "A rewrite of it in Rust"}
+            return made
         if "r0: node" in query:
             created = re.findall(r'(r\\d+): node.*?since: "(.*?)"', query)
             return {alias: {"releases": {"nodes": [{"publishedAt": at}]}, "defaultBranchRef": {"target": {"history": {"totalCount": 120}}}} for alias, at in created}
@@ -52,6 +63,8 @@ class GitHub:
         def commit(i, message, name="Ada", email="ada@example.com"):
             return {"oid": f"{id}-{i}", "committedDate": f"2026-02-{i + 1:02d}T10:00:00Z", "message": message, "author": {"name": name, "email": email, "user": None}}
         log = [commit(i, "Add it\\n\\nCo-Authored-By: Claude Opus <noreply@anthropic.com>") for i in range(agent)]
+        if how == "built":  # a second agent on one of them
+            log[1]["message"] += "\\nCo-authored-by: Cursor <cursoragent@cursor.com>"
         log += [commit(agent + i, "Fix | it") for i in range(other)]
         log += [commit(20, "Merge pull request #1 from a/b"), commit(21, "Bump x", "dependabot[bot]", "dependabot[bot]@users.noreply.github.com")]
         files = {k: None for k in ("claude_md", "agents_md", "claude_dir", "cursor_dir", "cursorrules", "copilot_md", "gemini_md")}
@@ -130,7 +143,10 @@ def test_project_structure():
     assert set(nodes) == {
         "pool", "history", "projects", "pilot_results", "agents_seen", "hand_check",
         "highlights", "by_month", "commit_search", "pace", "rewrites", "rewrites_by_year",
+        "catalogue", "catalogue_summary", "rewrites_found", "awards",
     }
+    # The catalogue is built without the pilot: a column named after one of its nodes would run it.
+    assert all(set(nodes[name]["deps"]) <= CATALOGUE for name in CATALOGUE)
 
 
 def test_labels_and_report(tmp_path):
@@ -145,7 +161,7 @@ def test_labels_and_report(tmp_path):
         ws = Workspace(root)
         try:
             ws.bus.bind(asyncio.get_running_loop())
-            await ws.run(sorted(p.stem for p in (root / "nodes").iterdir() if p.is_file()))
+            await ws.run(sorted(p.stem for p in (root / "nodes").iterdir() if p.is_file() and p.stem not in CATALOGUE))
             labels = ws.query("select split_part(repo, '/', 1) as how, label, commits_read, handoffs, people, count(*) as n from projects group by all order by 1")
             results = ws.query("select sum(read), sum(ai_built), sum(no_marks_but_agent_files), min(ai_built_pct), min(ai_built_estimate) from pilot_results")
             year = [
@@ -178,3 +194,111 @@ def test_labels_and_report(tmp_path):
     report = subprocess.run([sys.executable, str(root / "tools" / "report.py")], capture_output=True, text=True, encoding="utf-8")
     assert report.returncode == 0, report.stderr
     assert "## Who qualifies" in report.stdout and "Fix \\| it" in report.stdout and "<b>" not in report.stdout
+
+
+def copy_with_stub(tmp_path):
+    root = tmp_path / "slopdex"
+    shutil.copytree(EXAMPLE, root, ignore=shutil.ignore_patterns(".exuvia", "pilot", "catalogue", "release", "__pycache__"))
+    (root / "lib" / "github.py").write_text(GITHUB, encoding="utf-8")
+    return root
+
+
+def test_catalogue_from_collecting_to_the_release(tmp_path):
+    root = copy_with_stub(tmp_path)
+    (root / "data" / "opt_out.txt").write_text("# comment\nHEAVY\n", encoding="utf-8")
+
+    def tool(name, *args):
+        done = subprocess.run([sys.executable, str(root / "tools" / name), *args], capture_output=True, text=True, encoding="utf-8", cwd=root)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    tool("collect.py", "--sample", "40")
+    files = sorted((root / "catalogue").iterdir())
+    assert len(files) == 2 and {f.suffix for f in files} == {".parquet"}
+    # What is there is not read again.
+    before = [f.stat().st_mtime_ns for f in files]
+    tool("collect.py", "--sample", "40")
+    assert [f.stat().st_mtime_ns for f in files] == before
+
+    async def run():
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            await ws.run(sorted(CATALOGUE))
+            return (
+                ws.query("select distinct split_part(repo, '-', 1) as how, label, commits_read, commits_marked, people, commits_first_30_days from catalogue order by 1")["rows"],
+                ws.query("select distinct agents from catalogue where label = 'AI-built'")["rows"],
+                ws.query("select distinct into_language from rewrites_found")["rows"],
+                ws.query("select sum(pct_of_year), sum(how_many) = (select count(*) from catalogue) from catalogue_summary")["rows"],
+                ws.query("select count(distinct award) > 3 from awards")["rows"],
+            )
+        finally:
+            ws.store.close()
+
+    rows, agents, languages, summary, awards = asyncio.run(run())
+    # The owner who opted out has no row.
+    assert rows == [["built", "AI-built", 10, 9, 1, 12], ["few", "Too few commits", 3, 3, 1, 5], ["none", "No marks", 10, 0, 1, 12], ["old", "Older project", 10, 9, 1, 12]]
+    assert agents == [[["Claude", "Cursor"]]]
+    assert languages == [["rust"]]
+    assert summary == [[100.0, True]] and awards == [[True]]
+
+    assert "projects" in tool("release_notes.py")
+    notes = (root / "release" / "notes.md").read_text(encoding="utf-8")
+    assert "| AI-built |" in notes and "{" not in notes
+    assert (root / "release" / "slopdex.parquet").exists() and (root / "release" / "awards.csv").exists()
+    assert "## Candidates for the awards" in tool("report.py", "--catalogue")
+
+
+def test_a_month_with_too_many_projects_is_halved():
+    sys.path.insert(0, str(EXAMPLE))
+    try:
+        from lib.catalogue import find, find_all, months
+    finally:
+        sys.path.remove(str(EXAMPLE))
+        for name in [n for n in sys.modules if n == "lib" or n.startswith("lib.")]:
+            del sys.modules[name]
+
+    start, end = datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 2, 1, tzinfo=timezone.utc)
+    made = [start + timedelta(minutes=17 * i) for i in range(2600)]  # up to the last day
+    asked = []
+
+    class GitHub:
+        def query(self, query, q, after):
+            opens, closes = (datetime.fromisoformat(t.replace("Z", "+00:00")) for t in q.split()[0].removeprefix("created:").split(".."))
+            inside = [t for t in made if opens <= t <= closes]
+            asked.append(len(inside))
+            at = int(after or 0)
+            nodes = [{"id": t.isoformat()} for t in inside[at : at + 100]]
+            return {"search": {"repositoryCount": len(inside), "pageInfo": {"hasNextPage": at + 100 < min(len(inside), 1000), "endCursor": str(at + 100)}, "nodes": nodes}}
+
+    assert len(find(GitHub(), start, end)) == len(find_all(GitHub(), start, end)) == 2600
+    assert months(datetime(2026, 12, 27, tzinfo=timezone.utc))[-1] == (datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 27, tzinfo=timezone.utc))
+
+
+def test_a_throttled_query_waits_and_is_not_split(monkeypatch):
+    spec = importlib.util.spec_from_file_location("slopdex_github", EXAMPLE / "lib" / "github.py")
+    github = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(github)
+    monkeypatch.setenv("GITHUB_TOKEN", "x")
+    now, slept = [1000.0], []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(github.time, "time", lambda: now[0])
+    monkeypatch.setattr(github.time, "sleep", sleep)
+    slow_down = httpx.Response(403, json={"message": "You have exceeded a secondary rate limit"})
+    answers = [slow_down, slow_down, httpx.Response(200, json={"data": {"rateLimit": {"cost": 1, "remaining": 5}, "x": 1}})]
+    client = github.GitHub()
+    client.http = httpx.Client(transport=httpx.MockTransport(lambda request: answers.pop(0)))
+    assert client.query("{ x }") == {"x": 1}
+    assert [s for s in slept if s] == [60, 120]
+
+    client.http = httpx.Client(transport=httpx.MockTransport(lambda request: slow_down))
+    with pytest.raises(github.Throttled):
+        client.query("{ x }")
+    # A query that is too much for GitHub is the caller's to split.
+    client.http = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(502, text="too slow")))
+    with pytest.raises(RuntimeError):
+        client.query("{ x }")

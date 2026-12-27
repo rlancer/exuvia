@@ -1,6 +1,6 @@
 {
   "name": "Slopdex",
-  "instructions": "A pilot of the Slopdex: public GitHub repositories created since 2025, and which of them were built with AI agents, told from the marks agents leave on commits. pool.repos is a random sample per stratum (creation year and star band) and pool.strata says how many repositories each stratum has on GitHub, so weigh by it before saying anything about GitHub as a whole. projects has one row per sampled repository with its label. A mark proves an agent took part in a commit; a commit without one is 'unmarked', which is not proof that a person wrote it. Only the newest 100 commits are read. Never call a project slop.",
+  "instructions": "A pilot of the Slopdex: public GitHub repositories created since 2025, and which of them were built with AI agents, told from the marks agents leave on commits. pool.repos is a random sample per stratum (creation year and star band) and pool.strata says how many repositories each stratum has on GitHub, so weigh by it before saying anything about GitHub as a whole. catalogue is the whole Slopdex, every repository with 50 stars or more, one row each with its label; use it, and not the sample, for questions about projects. awards has candidates, not winners. projects has one row per sampled repository with its label. A mark proves an agent took part in a commit; a commit without one is 'unmarked', which is not proof that a person wrote it. Only the newest 100 commits are read. Never call a project slop.",
   "params": {
     "sample_size": {
       "type": "number",
@@ -42,6 +42,16 @@
         "pace",
         "rewrites",
         "rewrites_by_year"
+      ]
+    },
+    "catalogue": {
+      "title": "The Slopdex",
+      "description": "Every project since 2025 with 50 stars or more, and the candidates for the awards",
+      "nodes": [
+        "catalogue",
+        "catalogue_summary",
+        "rewrites_found",
+        "awards"
       ]
     }
   }

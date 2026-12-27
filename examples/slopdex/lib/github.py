@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+from datetime import datetime
 
 import httpx
 
@@ -13,8 +14,12 @@ URL = "https://api.github.com/graphql"
 SEARCH = "https://api.github.com/search/"
 
 
+class Throttled(Exception):
+    """GitHub kept asking to slow down. Not a RuntimeError, which means one query was too much."""
+
+
 class GitHub:
-    def __init__(self) -> None:
+    def __init__(self, reserve: int = 0) -> None:
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if not token:
             raise RuntimeError("Set GITHUB_TOKEN to a GitHub token. One with no permissions can read public repositories.")
@@ -23,16 +28,25 @@ class GitHub:
         self.calls = self.points = 0
         self.left: int | None = None
         self.next_search = 0.0
+        self.reserve = reserve
+        self.resume = 0.0  # no query before this time
 
     def query(self, query: str, **variables) -> dict:
-        """The answer's data. What GitHub could not resolve in it is null."""
-        problem = ""
-        for attempt in range(4):
+        """The answer's data. What GitHub could not resolve in it is null.
+
+        A query that asks for `rateLimit { resetAt }` too makes this wait for
+        the next hour's points when only ``reserve`` are left, so that a long
+        run leaves some for whoever else uses the token.
+        """
+        problem, tries, waits = "", 0, 0
+        while tries < 4:
+            time.sleep(max(0.0, self.resume - time.time()))
             try:
                 r = self.http.post(URL, json={"query": query, "variables": variables})
             except httpx.TransportError as e:
-                problem = repr(e)
-                time.sleep(2**attempt)
+                problem, tries = repr(e), tries + 1
+                print(f"Asking again: {problem}", flush=True)
+                time.sleep(2**tries)
                 continue
             body = r.json() if "json" in r.headers.get("content-type", "") else {}
             data = body.get("data")
@@ -42,12 +56,33 @@ class GitHub:
                     self.calls += 1
                     self.points += rate.get("cost", 0)
                     self.left = rate.get("remaining", self.left)
+                    if rate.get("resetAt") and rate["remaining"] < self.reserve:
+                        self.wait(datetime.fromisoformat(rate["resetAt"].replace("Z", "+00:00")).timestamp() + 5 - time.time(), f"{rate['remaining']} points left")
                 return data
             problem = f"{r.status_code}: {body.get('errors') or body.get('message') or r.text[:200]}"
             if r.status_code == 401:
                 break
-            time.sleep(int(r.headers.get("retry-after", 0)) or 2**attempt)
+            if r.status_code in (403, 429) or "RATE_LIMIT" in problem:
+                waits += 1
+                if waits > 12:
+                    raise Throttled(problem)
+                seconds = float(r.headers.get("retry-after", 0)) or 60 * min(waits, 5)
+                if r.headers.get("x-ratelimit-remaining") == "0":
+                    seconds = max(seconds, int(r.headers.get("x-ratelimit-reset", 0)) - time.time() + 5)
+                with self.lock:
+                    self.wait(seconds, problem)
+                continue
+            tries += 1
+            if tries >= 3 and r.status_code >= 500:
+                break  # GitHub gives up on a query that takes it too long: ask for less
+            time.sleep(2**tries)
         raise RuntimeError(f"GitHub did not answer: {problem}")
+
+    def wait(self, seconds: float, why: str) -> None:
+        """No query from any thread for this long."""
+        if time.time() + seconds > self.resume + 1:
+            self.resume = time.time() + seconds
+            print(f"Waiting {seconds:.0f} s for GitHub: {why[:160]}", flush=True)
 
     def search(self, what: str, q: str, results: int = 1) -> dict:
         """REST search, the only one that finds commits: ``total_count``, ``incomplete_results`` and ``items``.
@@ -71,7 +106,9 @@ class GitHub:
             if r.status_code in (401, 422):
                 break
             # A 403 or 429 says to slow down: at least a minute, longer each time.
-            self.next_search += float(r.headers.get("retry-after", 0)) or (60 * (attempt + 1) if r.status_code in (403, 429) else 5)
+            seconds = float(r.headers.get("retry-after", 0)) or (60 * (attempt + 1) if r.status_code in (403, 429) else 5)
+            print(f"Waiting {seconds:.0f} s for GitHub's search: {problem[:160]}", flush=True)
+            self.next_search += seconds
         raise RuntimeError(f"GitHub did not answer the search {q!r}: {problem}")
 
     def counts(self, searches: dict[str, tuple[str, str]], per_call: int = 10) -> dict[str, int]:
