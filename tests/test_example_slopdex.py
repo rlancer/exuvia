@@ -304,6 +304,15 @@ def test_a_throttled_query_waits_and_is_not_split(monkeypatch):
     client.http = httpx.Client(transport=httpx.MockTransport(lambda request: answers.pop(0)))
     assert client.query("{ x }") == {"x": 1}
     assert [s for s in slept if s] == [60, 120]
+    # An answer that does not parse is asked for again, and is too much if it never does.
+    broken = httpx.Response(200, headers={"content-type": "application/json"}, text='{"data": {"x": 1, ')
+    answers[:] = [broken, httpx.Response(200, json={"data": {"x": 1}})]
+    assert client.query("{ x }") == {"x": 1}
+    answers[:] = [broken, httpx.Response(200, json={"total_count": 3})]
+    assert client.search("commits", "x")["total_count"] == 3
+    client.http = httpx.Client(transport=httpx.MockTransport(lambda request: broken))
+    with pytest.raises(RuntimeError, match="does not parse"):
+        client.query("{ x }")
 
     client.http = httpx.Client(transport=httpx.MockTransport(lambda request: slow_down))
     with pytest.raises(github.Throttled):
@@ -335,6 +344,8 @@ def test_stars_a_day(monkeypatch):
     whole = [("2026-05-30", 5), ("2026-12-20", 1), ("2026-12-24", 2)]
     assert history(httpx.Response(200, json=first), httpx.Response(200, json=last)) == whole
     assert history(httpx.Response(404)) == []
+    assert history(httpx.Response(200, text='[{"week": 1, '), httpx.Response(200, json=last)) == whole[:1] and slept == [1]
+    slept.clear()
     assert history(httpx.Response(429, headers={"retry-after": "7"}), httpx.Response(200, json=last)) == whole[:1] and slept == [7.0]
     with pytest.raises(RuntimeError, match="not accessible"):  # asked once, and not for minutes
         history(httpx.Response(403, json={"message": "Resource not accessible by integration"}))

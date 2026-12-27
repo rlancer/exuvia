@@ -48,7 +48,11 @@ class GitHub:
                 print(f"Asking again: {problem}", flush=True)
                 time.sleep(2**tries)
                 continue
-            body = r.json() if "json" in r.headers.get("content-type", "") else {}
+            try:
+                body = r.json() if "json" in r.headers.get("content-type", "") else {}
+            except ValueError as e:
+                body = {"message": f"the answer does not parse: {e}"}
+                print(f"Asking again: {body['message']}", flush=True)
             data = body.get("data")
             if r.status_code == 200 and data:
                 rate = data.pop("rateLimit", None) or {}
@@ -101,7 +105,11 @@ class GitHub:
                 continue
             if r.status_code == 200:
                 self.calls += 1
-                return r.json()
+                try:
+                    return r.json()
+                except ValueError as e:
+                    problem = f"the answer does not parse: {e}"
+                    continue
             problem = f"{r.status_code}: {r.text[:200]}"
             if r.status_code in (401, 422):
                 break
