@@ -38,8 +38,17 @@ yourself, with `GITHUB_TOKEN` set:
 cd examples/slopdex
 uvx --from exuvia python tools/collect.py    # stops and carries on by month
 uvx --from exuvia python tools/stars.py
+uvx --from exuvia python tools/suspects.py
 uvx exuvia run . catalogue_summary awards
 ```
+
+**Suspected malware** is a label of its own, for bait that poses as a popular
+app. `lib/suspects.py` gives it for what a project's install page does: it
+hides an address that researchers reported for malware, or it is scrambled and
+20 or more accounts have a project with the same files. Many stars and no
+forks are not enough, because honest small tools and research code look like
+that too. Nothing of it is run, so the label is a suspicion and not proof. The
+project is named, with the reason in `suspected`, and not linked to.
 
 **To have a project left out**, open an issue that names it. It goes in
 `data/opt_out.txt`, and from the next release.

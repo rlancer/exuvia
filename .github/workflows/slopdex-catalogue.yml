@@ -76,6 +76,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: uvx --from exuvia python tools/stars.py --until "$STOP"
 
+      - name: Suspected malware
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SAMPLE: ${{ github.event_name == 'push' && '200' || '0' }}
+        run: uvx --from exuvia python tools/suspects.py --sample "$SAMPLE"
+
       - name: Keep the months
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

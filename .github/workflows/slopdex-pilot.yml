@@ -22,6 +22,8 @@ on:
       - "!examples/slopdex/nodes/rewrites_found.sql"
       - "!examples/slopdex/tools/collect.py"
       - "!examples/slopdex/tools/stars.py"
+      - "!examples/slopdex/tools/suspects.py"
+      - "!examples/slopdex/lib/suspects.py"
       - "!examples/slopdex/tools/release_notes.py"
       - .github/workflows/slopdex-pilot.yml
   workflow_dispatch:
