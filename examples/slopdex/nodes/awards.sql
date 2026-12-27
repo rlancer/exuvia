@@ -16,9 +16,9 @@ entries as (
   union all
   select 4, 'Fastest first release', repo, -days_to_release * 24, 'hours' from ours where days_to_release > 0 and stars >= 500 and commits_first_30_days >= 20
   union all
-  select 5, 'Most agents on one project', repo, len(agents) + stars / 1e7, 'agents' from ours
+  select 5, 'Most agents on one project', repo, len(agents) + stars / 1e7, 'agents' from ours where len(agents) > 1
   union all
-  select 6, 'Best back-and-forth', repo, handoffs + stars / 1e7, 'handoffs in 100 commits' from ours where people <= 1
+  select 6, 'Best back-and-forth', repo, handoffs + stars / 1e7, 'handoffs in 100 commits' from ours where people <= 1 and handoffs > 1
   union all
   select 7, 'Biggest one-person project', repo, stars, 'stars' from ours where people <= 1 and commits_read >= 50
   union all
