@@ -1,0 +1,8 @@
+{
+  "title": "This Year in Slop",
+  "description": "They called it slop. It shipped. A field report on the software AI agents built this year, and the Slopdex: a catalogue of the projects themselves.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "card": "card.png",
+  "reads": ["arrivals", "first_month", "specimens"]
+}

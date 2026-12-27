@@ -53,6 +53,23 @@ project is named, with the reason in `suspected`, and not linked to.
 **To have a project left out**, open an issue that names it. It goes in
 `data/opt_out.txt`, and from the next release.
 
+## The web app
+
+`views/this_year_in_slop` is a page in two parts: the yearly report, *This
+Year in Slop*, and the catalogue itself, to search and sort. `arrivals`,
+`first_month` and `specimens` are what it reads: the counts of the report, and
+a card for each AI-built and AI-heavy project. Suspected malware has no card,
+because a card is a link.
+
+```bash
+cd examples/slopdex
+uvx exuvia run . arrivals first_month specimens
+uvx exuvia serve .
+```
+
+`uv run --with fonttools --with brotli python tools/fonts.py` makes its
+typefaces, Bowlby One and Hanken Grotesk (SIL Open Font License 1.1).
+
 ## Run the pilot
 
 It needs a GitHub token, which can be one with no permissions at all, since
