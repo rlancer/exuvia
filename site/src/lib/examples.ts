@@ -2,6 +2,7 @@ import type { ImageMetadata } from "astro";
 import climateWarmingShot from "../assets/shots/climate-warming.png";
 import nycTaxiShot from "../assets/shots/nyc-taxi.jpg";
 import secResearchShot from "../assets/shots/sec-research.png";
+import slopdexShot from "../assets/shots/slopdex.png";
 import satellitesShot from "../assets/shots/satellites.jpg";
 import worldSoccerShot from "../assets/shots/world-soccer.jpg";
 import viewsShot from "../assets/shots/views.png";
@@ -150,6 +151,31 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       ["Publish to the edge", "Bundle the React view with exuvia publish-view and serve it as static files. The search of the newest reports runs in the browser.", "deploy-free"],
     ],
     prompt: "Open examples/sec_research in this checkout. Ask me for the email address to give the SEC and have me set SEC_CONTACT with exuvia env set. Run the nodes newest_reports, reports_read, theme_trends and new_topics, which need no model, and open the What could go wrong view. Then run exuvia publish-view examples/sec_research company_worries --chrome none --out dist to build a standalone static bundle.",
+  },
+  slopdex: {
+    summary: "They called it slop. It shipped. A field report on the software AI agents built this year, and the Slopdex: 13,000 of the projects themselves, to search, sort or meet at random.",
+    repoPath: "examples/slopdex",
+    liveUrl: "/demos/slopdex/",
+    glow: "255 172 205",
+    live: {
+      view: "this_year_in_slop",
+      facts: [
+        ["Data", "GitHub's public API"],
+        ["Size", "134,860 repositories with 50 stars or more, since 2025"],
+        ["Refresh", "When the catalogue is collected again"],
+        ["Download", "About 1.2 MiB"],
+        ["Hosting", "$0, no server"],
+      ],
+      needs: "This project also has a pilot that needs a GitHub token and that the page does not read. Before you push, change the workflow's run command to: uvx exuvia run . arrivals first_month star_race fast_starts recompiled language_shift fakes suspect_list specimens",
+    },
+    image: slopdexShot,
+    imageAlt: "A pink pig with half-closed eyes typing at an old computer terminal, beside the words: They called it slop. It shipped.",
+    steps: [
+      ["Collect the projects", "A free GitHub Action reads every public repository created since 2025 with 50 stars or more, and tells from the marks agents leave on commits which ones they built. A Python node loads the result.", "nodes"],
+      ["Work out the year", "Nine SQL nodes count each scene: how fast projects move, the race for stars, the languages, and which projects are suspected malware.", "nodes"],
+      ["Publish to the edge", "Bundle the React view with exuvia publish-view and serve it as static files. The search runs in the browser.", "deploy-free"],
+    ],
+    prompt: "Open examples/slopdex in this checkout. Run the nodes arrivals first_month star_race fast_starts recompiled language_shift fakes suspect_list specimens, which need no token, and open the This Year in Slop view. Then run exuvia publish-view examples/slopdex this_year_in_slop --chrome none --out dist to build a standalone static bundle.",
   },
   markets: {
     summary: "Rank sectors by volatility, inspect individual stocks and flag moves above a threshold.",

@@ -964,6 +964,7 @@ section.dark .note {
   .filters {
     grid-template-columns: 1fr 1fr;
   }
+  .site .own,
   .slop .site button {
     display: none;
   }
