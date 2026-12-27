@@ -122,6 +122,16 @@ def test_unsaved_edits_outlive_the_editor(page):
     assert not page.eval(asks)
 
 
+def test_catalog_tip_and_setup_notes_show_inline_code(page):
+    page.eval("location.hash = '#sources/huggingface'")
+    wait_for(page, "document.body.innerText.includes('Select a sample Hugging Face repo')")
+    code = "[...document.querySelectorAll('code')].map((c) => c.innerText)"
+    assert {"schema", "table"} <= set(page.eval(code))
+    page.eval("[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Configuration').click()")
+    wait_for(page, "document.body.innerText.includes('Zero credentials needed')")
+    assert {"hf.parquet(repo, path)", "select * from hf._tables"} <= set(page.eval(code))
+
+
 def test_back_returns_to_where_you_were(page):
     tab(page, "Data")
     at(page, "#data")
