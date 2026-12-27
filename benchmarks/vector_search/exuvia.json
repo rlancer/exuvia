@@ -1,0 +1,46 @@
+{
+  "name": "Vector search benchmarks",
+  "description": "Benchmarks Exuvia's brute-force, clustered IVF-Parquet, HTTP range-read, and optional peer vector DB performance on a repeatable corpus.",
+  "tags": ["benchmarks", "vector-search", "parquet", "duckdb"],
+  "params": {
+    "n_vectors": {
+      "type": "integer",
+      "default": 20000,
+      "label": "Passages in corpus"
+    },
+    "dim": {
+      "type": "integer",
+      "default": 512,
+      "label": "Embedding dimensions"
+    },
+    "n_queries": {
+      "type": "integer",
+      "default": 25,
+      "label": "Queries per benchmark"
+    },
+    "probes": {
+      "type": "integer",
+      "default": 12,
+      "label": "Default IVF clusters probed"
+    },
+    "n_topics": {
+      "type": "integer",
+      "default": 300,
+      "label": "Latent topics in synthetic corpus"
+    }
+  },
+  "stages": {
+    "Corpus": {
+      "nodes": ["corpus_f32", "corpus_f64", "corpus_i8", "queries"]
+    },
+    "IVF index": {
+      "nodes": ["centroids", "vector_index", "cluster_contents", "keyword_index"]
+    },
+    "Benchmarks": {
+      "nodes": ["bench_brute_force", "bench_ivf", "bench_httpfs", "bench_peers"]
+    },
+    "Summary": {
+      "nodes": ["summary"]
+    }
+  }
+}
