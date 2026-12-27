@@ -487,6 +487,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   ],
   views: [
     { video: "views", caption: "The agent writes a view, you change its code by hand, and one line in a node keeps its number current. Then it opens as an app." },
+    { video: "ask-why", caption: "Pick a region, ask why it grew, and the agent answers for what you picked: one line in the view's code tells it." },
   ],
   documents: [
     { video: "project-docs", caption: "A README and a plan that link into the graph, a page of your own, and an agent that writes your decisions down." },
@@ -503,6 +504,9 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   ],
   "execution-model": [
     { video: "history", caption: "Every save is kept, a tag names a version you can go back to, and one command brings it all into git." },
+  ],
+  agent: [
+    { video: "ask-why", caption: "Ask about the view you are looking at: the answer comes with a chart, its rows and its query, and the chat can show the view itself." },
   ],
   "deploy-free": [
     { video: "deploy-free", caption: "The earthquake app from Getting started, put online with one command and refreshed every morning." },

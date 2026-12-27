@@ -207,9 +207,9 @@ that exports `async function film(studio, { stage })`; `getting-started`
 shows the pieces.
 
 A video of a change that isn't released yet runs the checkout instead of
-`uvx exuvia`: `project-docs`, `timeline` and `fork` read the command from
+`uvx exuvia`: `project-docs`, `timeline`, `fork` and `ask-why` read the command from
 `EXUVIA` (`EXUVIA="uv run --project /path/to/exuvia exuvia"`, after `mise
-run ui-build` there). Those three start exuvia off camera and show no
+run ui-build` there). Those four start exuvia off camera and show no
 terminal, so they also record on Windows; the terminal is bash in a
 pseudo-terminal, which Windows doesn't have (see
 [Recording in a container](#recording-in-a-container)).
@@ -362,7 +362,7 @@ whoever turns it on. `sound.py music` asks for another take of it.
 
 | Videos | Need | Windows | Linux, macOS | The container |
 |---|---|---|---|---|
-| `project-docs`, `timeline`, `fork` | Chrome | yes | yes | yes, with `uvx exuvia` (the checkout isn't in it) |
+| `project-docs`, `timeline`, `fork`, `ask-why` | Chrome | yes | yes | yes, with `uvx exuvia` (the checkout isn't in it) |
 | `getting-started`, `exploring-data`, `history`, `schedules`, `views` | a terminal | no | yes | yes |
 | `own-agent` | a terminal, and `claude` signed in | no | yes | yes, after `claude /login` in it once |
 | `deploy-free` | a terminal, and `EXUVIA_QUAKES_URL` | no | yes | yes |

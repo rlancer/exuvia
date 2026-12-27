@@ -82,13 +82,12 @@ try {
   studio.endCard();
   studio.close();
 }
-await studio.drawCards({ fps: draft ? 12 : 30 });
-await new Promise((resolve) => setTimeout(resolve, 500)); // the last frames to reach the disk
-await browser.close();
 if (failed) {
   console.error(failed);
   console.error(`recording failed at ${end.toFixed(1)}s; the frames so far are in ${frames}`);
-}
+} else await studio.drawCards({ fps: draft ? 12 : 30 }); // minutes in 4K, so not for a take to be filmed again
+await new Promise((resolve) => setTimeout(resolve, 500)); // the last frames to reach the disk
+await browser.close();
 
 // The frames as the camera saw them, each held until the next: a concat list, made constant-rate by ffmpeg.
 // The video shows 30 frames a second. In a stretch played fast the camera takes hundreds, and ffmpeg would read every one:

@@ -86,6 +86,13 @@ export const VIDEOS = {
     summary: "A page of your own on top of your data: the agent writes it, you change one word of its code, one line keeps its number current, and it opens as an app at its own address.",
     docs: "views",
   },
+  "ask-why": {
+    id: "PGySGUM8OuY",
+    title: "Ask your dashboard why",
+    length: "1:40",
+    summary: "A number jumps out, so you ask why. The agent knows which view you are on and what you picked in it, and answers with a chart you can check, in the workbench or beside an app.",
+    docs: "agent",
+  },
   "project-docs": {
     id: "pz9sH3OY2Ms",
     title: "Project documents",
@@ -199,12 +206,13 @@ export function videoList(): [VideoName, Video][] {
 /** What a walkthrough's poster says, and the part of a screenshot in src/assets/shots/ it shows.
  * tutorial-app.png is the app the agent made in the take of getting-started that is on YouTube, and
  * deploy-free-app.png that app online (examples/quakes), with its address as deploy-free shows it.
- * view-app.png is likewise the view in the take of views that is on YouTube. */
+ * view-app.png is likewise the view in the take of views that is on YouTube, and ask-why.png a frame of ask-why. */
 export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
   "getting-started": { title: "Getting started", shot: "tutorial-app.png", crop: [40, 10, 700, 525] },
   "own-agent": { title: "Build with your own agent", shot: "own-agent-graph.png", crop: [84, 200, 600, 450] },
   "exploring-data": { title: "Exploring your data", shot: "rides-data.png", crop: [12, 96, 560, 420] },
   views: { title: "Building a view", shot: "view-app.png", crop: [96, 14, 560, 420] },
+  "ask-why": { title: "Ask your dashboard why", shot: "ask-why.png", crop: [848, 44, 432, 324] },
   "project-docs": { title: "Project documents", shot: "project-docs-readme.png", crop: [0, 0, 960, 720] },
   timeline: { title: "The timeline", shot: "timeline-posts.png", crop: [296, 85, 840, 630] },
   schedules: { title: "Schedules and backfills", shot: "schedules-replay.png", crop: [402, 184, 472, 354] },
