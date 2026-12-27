@@ -398,9 +398,8 @@ def test_a_picture_behind_a_sign_in_proxy_without_a_token(browser, tmp_path, mon
     (root / "nodes" / "report.py").write_text(SIGNED_IN.lstrip(), encoding="utf-8")
     (root / "views" / "board" / "App.tsx").write_text(
         "export default function App() { return <p style={{margin: 16}}>Level board</p>; }\n", encoding="utf-8")
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    sock = socket.create_server(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
     base = f"http://127.0.0.1:{port}"
     monkeypatch.setenv("EXUVIA_RENDER_SOURCE_URL", base)
     app = create_app(root)
@@ -408,7 +407,7 @@ def test_a_picture_behind_a_sign_in_proxy_without_a_token(browser, tmp_path, mon
     access = mail.render_access
     monkeypatch.setattr(mail, "render_access", lambda ws: passes.append(made := access(ws)) or made)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     try:
         deadline = time.monotonic() + 30
@@ -433,6 +432,7 @@ def test_a_picture_behind_a_sign_in_proxy_without_a_token(browser, tmp_path, mon
     finally:
         server.should_exit = True
         thread.join(10)
+        sock.close()
 
 
 @pytest.mark.skipif(not UI.exists(), reason="the UI is not built (python scripts/dev.py ui-build)")
@@ -466,9 +466,8 @@ def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_pat
         "  const v = Number(rows(t.data)[0].v) + Number(rows(q.data)[0].v);\n"
         "  return <div style={{height: v * 10, background: 'black'}} />;\n"
         "}\n", encoding="utf-8")
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    sock = socket.create_server(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
     base = f"http://127.0.0.1:{port}"
     monkeypatch.setenv("EXUVIA_RENDER_SOURCE_URL", base)
     app = create_app(root)
@@ -476,7 +475,7 @@ def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_pat
     access = mail.render_access
     monkeypatch.setattr(mail, "render_access", lambda ws: passes.append(made := access(ws)) or made)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     try:
         deadline = time.monotonic() + 30
@@ -510,6 +509,7 @@ def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_pat
     finally:
         server.should_exit = True
         thread.join(10)
+        sock.close()
 
 
 # Views of a project whose `level` is one row, v = 7. BOX: 280 px tall, drawn from what was read.
@@ -600,12 +600,11 @@ def reading(tmp_path_factory):
                     await asyncio.sleep(0.01)
             await app(scope, receive, send)
 
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
+        sock = socket.create_server(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
         base = f"http://127.0.0.1:{port}"
         server = uvicorn.Server(uvicorn.Config(served, host="127.0.0.1", port=port, log_level="warning"))
-        thread = threading.Thread(target=server.run, daemon=True)
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()
         try:
             deadline = time.monotonic() + 30
@@ -623,6 +622,7 @@ def reading(tmp_path_factory):
         finally:
             server.should_exit = True
             thread.join(10)
+            sock.close()
 
 
 @pytest.fixture
