@@ -72,9 +72,9 @@ def reasons(looks: dict[str, dict]) -> dict[str, str]:
     for repo, seen in looks.items():
         same = len(owners[seen["files"]])
         if reported := REPORTED & set(seen["hosts"]):
-            why[repo] = f"Its install page hides an address reported for malware ({min(reported)})"
+            why[repo] = f"Its page references an address reported for malware ({min(reported)})"
         elif kit := SAME_KIT & set(seen["hosts"]):
-            why[repo] = f"Its install page is of the same kit as those of a reported malware campaign ({min(kit)})"
+            why[repo] = f"Its page references a related domain ({min(kit)})"
         elif seen["scrambled"] and seen["own_page"] and seen["files"] and same >= MANY:
-            why[repo] = f"Its install page is scrambled, and {same} accounts have a project with the same files"
+            why[repo] = f"Its page matches a script heuristic and {same} accounts share the same top-level filenames"
     return why

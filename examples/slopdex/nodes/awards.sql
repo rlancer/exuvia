@@ -7,8 +7,8 @@ curves as (
   from star_history group by repo
 ),
 ours as (
-  select c.*, c.stars / greatest(date_diff('hour', created_at, read_at) / 24.0, 1) as stars_a_day,
-    case when day_1000 is not null then greatest(date_diff('day', created_at::date, day_1000::date), 0) end as days_to_1000,
+  select c.*, c.stars / greatest(epoch(read_at - created_at) / 86400.0, 1) as stars_a_day,
+    case when day_1000 is not null then date_diff('day', (created_at at time zone 'UTC')::date, day_1000::date) end as days_to_1000,
     best_day, best_day_pct
   from catalogue c cross join year left join curves using (repo)
   where label in ('AI-built', 'AI-heavy') and year(created_at) = y and not archived
@@ -18,19 +18,19 @@ entries as (
   union all
   select 2, 'Fastest rising', repo, stars_a_day, 'stars a day since it was created' from ours where stars >= 1000
   union all
-  select 2.5, 'Fastest to 1,000 stars', repo, -days_to_1000 + stars / 1e7, 'days' from ours where days_to_1000 is not null
+  select 2.5, 'Fastest to 1,000 stars', repo, -days_to_1000 + stars / 1e7, 'days' from ours where days_to_1000 >= 0
   union all
   select 2.7, 'Biggest single day', repo, best_day, 'stars in a day' from ours where best_day is not null
   union all
-  select 3, 'Busiest first month', repo, commits_first_30_days, 'commits in 30 days' from ours
+  select 3, 'Busiest first month', repo, commits_first_30_days, 'commits in 30 days' from ours where read_at >= created_at + interval 30 day
   union all
-  select 4, 'Fastest first release', repo, -days_to_release * 24, 'hours' from ours where days_to_release > 0 and stars >= 500 and commits_first_30_days >= 20
+  select 4, 'Fastest first release', repo, -epoch(first_release_at - created_at), 'seconds' from ours where first_release_at > created_at and stars >= 500 and commits_first_30_days >= 20
   union all
   select 5, 'Most agents on one project', repo, len(agents) + stars / 1e7, 'agents' from ours where len(agents) > 1
   union all
-  select 6, 'Best back-and-forth', repo, handoffs + stars / 1e7, 'handoffs in 100 commits' from ours where people <= 1 and handoffs > 1
+  select 6, 'Most changes in mark status', repo, handoffs + stars / 1e7, 'changes in recent eligible commits' from ours where people <= 1 and handoffs > 1
   union all
-  select 7, 'Biggest one-person project', repo, stars, 'stars' from ours where people <= 1 and commits_read >= 50
+  select 7, 'Most stars with one recent author', repo, stars, 'stars' from ours where people = 1 and commits_read >= 50
   union all
   select 8, 'Biggest rewrite', repo, o.stars, 'stars' from ours o semi join rewrites_found using (repo)
   union all

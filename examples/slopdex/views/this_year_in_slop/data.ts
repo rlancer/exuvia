@@ -13,7 +13,21 @@ export interface Pace {
   released_pct: number;
   over_1000_commits: number;
 }
+export interface Platform {
+  agent: string;
+  repositories: number;
+  pr_checked: number;
+  pr_without_mark: number | null;
+}
 export interface Specimen {
+  commits_read: number;
+  commits_marked: number;
+  early_read: number | null;
+  early_marked: number | null;
+  prs_read: number | null;
+  pr_agents: string | null;
+  branch_agents: string | null;
+  setup_files: string | null;
   repo: string;
   built: boolean;
   stars: number;

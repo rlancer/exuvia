@@ -1,4 +1,4 @@
-"""The full catalogue: every public repository created since 2025 with 50 stars or more, one row each.
+"""The catalogue: public non-fork repositories created since 2025 with 50 stars or more, one row each.
 
 It keeps what a project's commits add up to, and not the commits.
 """
@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from lib.marks import kind, marks
+from lib.evidence import PR_FIELDS, workflow
+from lib.marks import classify, models
 from lib.repos import AGENT_FILES
 
 STARS = ">=50"
@@ -35,13 +36,14 @@ FIELDS = (
     repositoryTopics(first: 10) { nodes { topic { name } } }
     releases(first: 1, orderBy: {field: CREATED_AT, direction: ASC}) { totalCount nodes { publishedAt } }
     """
+    + PR_FIELDS
     + " ".join(f'{key}: object(expression: "HEAD:{path}") {{ oid }}' for key, path in AGENT_FILES.items())
     + """
     started: defaultBranchRef { target { ... on Commit { history(first: 1, until: "2025-01-01T00:00:00Z") { totalCount } } } }
-    month1: defaultBranchRef { target { ... on Commit { history(first: 1, since: "%s", until: "%s") { totalCount } } } }
+    month1: defaultBranchRef { target { ... on Commit { history(first: 100, since: "%s", until: "%s") { totalCount nodes { parents { totalCount } message author { name email user { login } } } } } } }
     defaultBranchRef { target { ... on Commit { history(first: 100) {
       totalCount
-      nodes { committedDate message author { name email user { login } } }
+      nodes { parents { totalCount } committedDate message author { name email user { login } } }
     } } } }
   }"""
 )
@@ -58,9 +60,11 @@ def wants_out(repo: str, out: set[str]) -> bool:
 
 def find(github, start: datetime, end: datetime) -> list[dict]:
     """Every repository created from ``start`` up to ``end``, by halving the time until a search can list it all."""
-    q = f"created:{start:%Y-%m-%dT%H:%M:%SZ}..{end - timedelta(seconds=1):%Y-%m-%dT%H:%M:%SZ} stars:{STARS} fork:false"
+    q = f"created:{start:%Y-%m-%dT%H:%M:%SZ}..{end - timedelta(seconds=1):%Y-%m-%dT%H:%M:%SZ} stars:{STARS} fork:false is:public"
     page = github.query(FIND, q=q, after=None)["search"]
-    if page["repositoryCount"] > MOST and end - start > timedelta(minutes=2):
+    if page["repositoryCount"] > MOST:
+        if end - start <= timedelta(seconds=1):
+            raise RuntimeError("GitHub search limit exceeded even for a single second")
         middle = (start + (end - start) / 2).replace(microsecond=0)
         return find(github, start, middle) + find(github, middle, end)
     found = list(page["nodes"])
@@ -97,23 +101,28 @@ def summary(n: dict) -> dict:
     """One repository's row, from GitHub's answer. People are counted, never named."""
     log = _log(n["defaultBranchRef"])
     kinds, days, people, agents = [], set(), set(), Counter()
+    model_credits = set()
     for c in log["nodes"]:
-        author = c["author"] or {}
-        who = (c["message"], author.get("name"), author.get("email"), (author.get("user") or {}).get("login"))
-        what, found = kind(*who), marks(*who)
-        if what != "bot" and "author" not in found.values():
-            people.add(who[3] or who[2])
+        who, what, found = classify(c)
         if what in ("agent", "unmarked"):
+            if "author" not in found.values() and (who[3] or who[2]):
+                people.add(who[3] or who[2])
+            model_credits.update(models(c["message"]))
             kinds.append(what)
             days.add(c["committedDate"][:10])
             agents.update(list(found))
     read, marked = len(kinds), kinds.count("agent")
+    month = _log(n["month1"])
+    early = Counter(classify(c)[1] for c in month["nodes"])
     older = _log(n["started"])["totalCount"] > 0
     created = pd.Timestamp(n["createdAt"])
     first = n["releases"]["nodes"]
     released = pd.Timestamp(first[0]["publishedAt"]) if first and first[0]["publishedAt"] else pd.NaT
     return {
         "repo": n["nameWithOwner"],
+        "repo_id": n["id"],
+        **workflow(n),
+        "model_credits": sorted(model_credits),
         "url": f"https://github.com/{n['nameWithOwner']}",
         "description": n["description"],
         "label": label(read, marked, older),
@@ -126,10 +135,13 @@ def summary(n: dict) -> dict:
         "created_at": created,
         "pushed_at": pd.Timestamp(n["pushedAt"]) if n["pushedAt"] else pd.NaT,
         "archived": n["isArchived"],
-        "agents": [agent for agent, _ in agents.most_common()],
-        "agent_files": [path for key, path in AGENT_FILES.items() if n[key]],
+        "agents": sorted(agents, key=lambda a: (-agents[a], a)),
+        "agent_counts": sorted(agents.values(), reverse=True),
+        "agent_files": [path for key, path in AGENT_FILES.items() if n.get(key)],
         "commits": log["totalCount"],
-        "commits_first_30_days": _log(n["month1"])["totalCount"],
+        "commits_first_30_days": month["totalCount"],
+        "early_read": early["agent"] + early["unmarked"],
+        "early_marked": early["agent"],
         "commits_read": read,
         "commits_marked": marked,
         "marked_share": round(marked / read, 3) if read else None,
@@ -139,7 +151,7 @@ def summary(n: dict) -> dict:
         "people": len(people),
         "releases": n["releases"]["totalCount"],
         "first_release_at": released,
-        "days_to_release": round((released - created).total_seconds() / 86400, 2) if released is not pd.NaT and released >= created else None,
+        "days_to_release": (released - created).total_seconds() / 86400 if released is not pd.NaT and released >= created else None,
     }
 
 

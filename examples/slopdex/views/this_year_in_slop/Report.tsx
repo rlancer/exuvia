@@ -20,6 +20,11 @@ const inYear = (months: Month[], year: string) => months.filter((m) => m.month.s
 export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse: (language?: string) => void; onSuspects: () => void }) {
   const { months, pace, racers, starts } = facts;
   const [was, is] = pace;
+  const cohort = (year: string) => {
+    const total = months.filter((m) => m.month.startsWith(year)).reduce((n, m) => n + m.how_many, 0);
+    const marked = inYear(months, year);
+    return `${count(marked)} of ${count(total)} (${((100 * marked) / total).toFixed(2)}%)`;
+  };
   const span = `January to ${monthName(is.through_month)}`;
   return (
     <>
@@ -29,7 +34,10 @@ export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse
             They called it slop. <span>It shipped.</span>
           </h1>
           <p>
-            GitHub gained <b>{count(inYear(months, "2026"))}</b> projects in 2026 with 50 stars or more and an AI agent’s mark on at least half their commits. In 2025 it was {count(inYear(months, "2025"))}. We went to observe them where they live.
+            Among public non-fork repositories we found with at least 50 stars, <b>{cohort("2026")}</b> created in 2026 had agent credit on at least half their recent eligible commits. For 2025 it was {cohort("2025")}.
+          </p>
+          <p className="note">
+            Snapshot through {dateOf(months[0].read_on)}. We check up to 100 recent commits per project. Credits can change over time. <a href="#how">See platform coverage and limits</a>.
           </p>
           <p className="buttons">
             <a className="button dark" href="#arrivals">
@@ -69,18 +77,18 @@ export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse
           <Pair title="put out a release within 30 days" was={was.released_pct} is={is.released_pct} />
         </div>
         <p className="note">
-          All {count(was.how_many + is.how_many)} projects with 50 stars or more created {span} of each year, whoever or whatever wrote them. Not counted are older projects that moved to a new repository.
+          Across {count(was.how_many + is.how_many)} repositories created {span} in the two years, excluding pre-2025 histories and flagged pages. Activity includes merges and automation. These comparisons cannot establish an effect of AI.
         </p>
       </section>
       <section className="running">
         <div className="words">
           <h2>Observe the stampede</h2>
           <p>
-            Stars, week by week. Of the AI-built and AI-heavy projects created in 2025, {count(starts[0].within_a_week)} had 1,000 stars within a week. Of those created in 2026, {count(starts[1].within_a_week)}.
+            Stars, week by week. Of the AI-built and AI-heavy projects created in 2025, {count(starts[0].within_a_week)} reached 1,000 retained stars by calendar day 7. Of those created in 2026, {count(starts[1].within_a_week)}.
           </p>
         </div>
         <Race racers={racers} />
-        <p className="note">Stars each project still has. Stars can be bought, and we can’t tell which were. The labels go by each project’s newest commits, so an early leader may have been written by hand at the time.</p>
+        <p className="note">Creation is day 0. Daily buckets may differ from UTC and cannot resolve an exact 168 hours. Only projects still above the threshold at collection qualify. Stars can be bought, and we can’t tell which were. The labels go by each project’s newest commits, so an early leader may have been written by hand at the time.</p>
       </section>
       <Games months={facts.games} />
       <Languages shifts={facts.shifts} onLanguage={onBrowse} />
@@ -196,11 +204,11 @@ function Arrivals({ months }: { months: Month[] }) {
         ]}
         reading={(m) => `${count(m.ai_built)} AI-built, ${count(m.ai_heavy)} AI-heavy, of ${count(m.how_many)} new projects`}
       >
-        <span className="built">AI-built: 80% or more of commits marked</span>
-        <span className="heavy">AI-heavy: 50% to 79%</span>
+        <span className="built">AI-built: 80% or more of recent eligible commits marked</span>
+        <span className="heavy">AI-heavy: 50% to under 80%</span>
       </Months>
       <p className="note">
-        By the month each project was created, counted on {dateOf(months[0].read_on)}. A project is counted once it has 50 stars, so the newest months will still grow.
+        By the month each project was created, counted on {dateOf(months[0].read_on)}. Newer projects have had less time to reach 50 stars. Older projects may have adopted agents later.
       </p>
     </section>
   );
@@ -216,9 +224,9 @@ function Games({ months }: { months: Recompiled[] }) {
       <div className="words">
         <h2>It has found the games cupboard</h2>
         <p>
-          Taking a finished program apart, so that it runs on a machine it was never made for, used to be a hobby for the very patient. In 2025, {count(sum(inYear("2025"), "how_many"))} new projects said they were doing it. In 2026, {count(all)}, and {count(top.how_many)} of those in {monthOf(top.month).split(" ")[0]} alone. Nearly all of them are video games.
+          Taking a finished program apart, so that it runs on a machine it was never made for, used to be a hobby for the very patient. In 2025, {count(sum(inYear("2025"), "how_many"))} new projects said they were doing it. In 2026, {count(all)}, and {count(top.how_many)} of those in {monthOf(top.month).split(" ")[0]} alone. The search includes games and other software.
         </p>
-        <p>{Math.round((100 * sum(inYear("2026"), "marked")) / all)}% of this year’s have an agent’s mark somewhere.</p>
+        <p>{Math.round((100 * sum(inYear("2026"), "marked")) / all)}% of this year’s have a mark in the recent commits we read.</p>
       </div>
       <Months
         months={months}
@@ -245,9 +253,9 @@ function Languages({ shifts, onLanguage }: { shifts: Shift[]; onLanguage: (langu
   return (
     <section className="languages">
       <div className="words">
-        <h2>It is learning the difficult ones</h2>
+        <h2>The language mix is changing</h2>
         <p>
-          Python and TypeScript are still what it is mostly heard to speak.{" "}
+          Python and TypeScript lead among projects with frequent marks.{" "}
           {cpp && c && `But C++ went from ${Math.round(cpp.pct_2025)}% of its projects to ${Math.round(cpp.pct_2026)}%, and C from ${Math.round(c.pct_2025)}% to ${Math.round(c.pct_2026)}%.`} Pick a language to meet its speakers.
         </p>
       </div>
@@ -301,11 +309,11 @@ function Impostors({ fakes, onSuspects }: { fakes: Fakes; onSuspects: () => void
         <Impostor />
         <h2>Beware of imitations</h2>
         <p>
-          Not everything with a snout is a pig. Of the projects created in {month} that already have 50 stars, {count(fakes.suspects)} are suspected malware: bait that poses as a popular app, with stars to match. {count(fakes.without_forks)} of the {count(fakes.suspects_all)} we suspect in all have no forks.
+          Of the projects created in {month} with 50 stars or more, {count(fakes.suspects)} triggered a page screening rule. {count(fakes.without_forks)} of the {count(fakes.suspects_all)} we suspect in all have no forks.
         </p>
-        <p>None of them has an agent’s mark, so nothing here says an AI made them. It is a suspicion and not proof.</p>
+        <p>Only projects with at most two forks were screened. The percentages show flags among all collected repositories in each group. The true malware rate is unknown.</p>
         <button className="button" onClick={onSuspects}>
-          See the suspects
+          See reported-domain matches
         </button>
       </div>
       <div className="hundreds">

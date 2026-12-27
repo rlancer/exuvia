@@ -33,6 +33,7 @@ select
   'https://github.com/' || p.repo as url,
   p.year,
   p.stars_band,
+  p.window_id,
   p.stars,
   p.created_at,
   h.* exclude (repo_id),
@@ -52,7 +53,7 @@ select
   c.active_days,
   c.span_days,
   c.handoffs,
-  case when h.first_release_at >= p.created_at then date_diff('hour', p.created_at, h.first_release_at) / 24.0 end as days_to_release
+  case when h.first_release_at >= p.created_at then epoch(h.first_release_at - p.created_at) / 86400.0 end as days_to_release
 from pool.repos p
 join history.repos h using (repo_id)
 left join counted c using (repo_id)

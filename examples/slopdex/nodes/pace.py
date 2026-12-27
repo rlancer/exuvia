@@ -59,8 +59,6 @@ def pace():
         repos = [n for drawn in threads.map(sample, range(2022, settled.year + 1)) for n in drawn]
         found = threads.map(first_month, [repos[i : i + PER_CALL] for i in range(0, len(repos), PER_CALL)])
         first = pd.DataFrame(row for rows in found for row in rows)
-    # A project with no commit in its first month was moved in from elsewhere, or filled later.
-    first = first[first["commits"] > 0]
     by_year = first.groupby("year")
     return pd.DataFrame(
         {

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { rows, useQuery, useTable } from "exuvia";
-import type { Ask, Curve, Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen, Suspect } from "./data";
+import type { Platform, Ask, Curve, Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen, Suspect } from "./data";
 import { ALL, count } from "./data";
 import { Made, Site, SOURCE } from "./Exuvia";
 import { Snout } from "./Pig";
@@ -18,6 +18,7 @@ import "./styles.css";
 const OPT_OUT = "https://github.com/rlancer/exuvia/issues/new?title=Slopdex%3A%20leave%20out%20owner%2Fname";
 
 export default function App() {
+  const coverageQ = useQuery(`select agent, repositories, pr_checked, pr_without_mark from platform_coverage order by agent`);
   const monthsQ = useQuery(`select month, ai_built, ai_heavy, how_many, read_on from arrivals order by month`);
   const paceQ = useQuery(`select year, through_month, how_many, over_100_commits_pct, released_pct, over_1000_commits from first_month order by year`);
   const racersQ = useQuery(`select repo, built, totals, first_day, last_day from star_race`);
@@ -46,7 +47,7 @@ export default function App() {
   const all = useMemo(() => (specimensQ.data ? rows<Specimen>(specimensQ.data) : null), [specimensQ.data]);
   const suspects = useMemo(() => (suspectsQ.data ? rows<Suspect>(suspectsQ.data) : null), [suspectsQ.data]);
   const curves = useMemo(() => (curvesQ.data ? rows<Curve>(curvesQ.data) : null), [curvesQ.data]);
-  const failed = [monthsQ, paceQ, racersQ, startsQ, gamesQ, shiftsQ, fakesQ, specimensQ, suspectsQ, curvesQ].some((q) => q.error);
+  const failed = [coverageQ, monthsQ, paceQ, racersQ, startsQ, gamesQ, shiftsQ, fakesQ, specimensQ, suspectsQ, curvesQ].some((q) => q.error);
 
   const [page, setPage] = useState<Page>(() => pageOf(typeof location === "undefined" ? "" : location.hash));
   // Where each page was left, to go back to.
@@ -124,7 +125,7 @@ export default function App() {
       ) : page.at === "suspects" ? (
         <Suspects all={suspects} />
       ) : facts && page.at === "how" ? (
-        <How projects={projects} readOn={facts.months[0].read_on} />
+        <How coverage={coverageQ.data ? rows<Platform>(coverageQ.data) : []} projects={projects} readOn={facts.months[0].read_on} />
       ) : facts ? (
         <>
           <Report facts={facts} onBrowse={(language = "") => browse({ ...ALL, language })} onSuspects={() => turnTo({ at: "suspects" })} />
@@ -135,7 +136,7 @@ export default function App() {
       )}
       <footer>
         <p>
-          A mark is what an agent leaves on a commit: its own account, a line that names it, or a note in the message. We read the newest 100 commits of each project. A mark says an agent took part, not that no person did. Many agents never leave one, so no mark says nothing.
+          We count agent credits in up to 100 recent default-branch commits. Signing varies by tool. A credit alone cannot tell us who wrote the code or how a project began.
         </p>
         <p>The joke is on the word. Nobody’s project is scored here, and yours can be left out if you ask.</p>
         <p className="links">

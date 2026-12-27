@@ -12,7 +12,7 @@ shown as (
   qualify row_number() over (partition by repo_id order by md5(sha)) <= 3
 )
 select
-  p.label, p.repo, p.stars, p.commits_read, p.marked_share, p.agents, p.agent_files, p.description,
+  p.label, p.repo, p.stars, p.commits_read, p.marked_share, p.agents, p.pr_agents, p.branch_agents, p.agent_files, p.description,
   list(s.kind || coalesce(' (' || s.marked_in || ')', '') || ': ' || s.subject) as commits
 from picked p
 join shown s using (repo_id)

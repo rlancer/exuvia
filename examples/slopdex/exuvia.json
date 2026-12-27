@@ -1,6 +1,6 @@
 {
   "name": "Slopdex",
-  "instructions": "A pilot of the Slopdex: public GitHub repositories created since 2025, and which of them were built with AI agents, told from the marks agents leave on commits. pool.repos is a random sample per stratum (creation year and star band) and pool.strata says how many repositories each stratum has on GitHub, so weigh by it before saying anything about GitHub as a whole. catalogue is the whole Slopdex, every repository with 50 stars or more, one row each with its label; use it, and not the sample, for questions about projects. awards has candidates, not winners. projects has one row per sampled repository with its label. A mark proves an agent took part in a commit; a commit without one is 'unmarked', which is not proof that a person wrote it. Only the newest 100 commits are read. Never call a project slop.",
+  "instructions": "Slopdex is a snapshot of public non-fork GitHub repositories created since 2025 with at least 50 stars at collection. Use catalogue for counts. Labels describe explicit marks on eligible commits among the newest 100 on the default branch. AI-built means ≥80%, AI-heavy ≥50% and <80%, with at least ten usable commits. A mark cannot establish who wrote the project. An unmarked commit can involve AI. Platform counts overlap and reflect different signing practices. Use platform_coverage for counts, keeping PR signals, branch names and setup files separate from commit credit. Do not infer market share, productivity effects or malware prevalence. Awards are candidates. The pilot uses time windows and star strata, so raw shares do not represent GitHub. Never call a project slop.",
   "params": {
     "sample_size": {
       "type": "number",
@@ -24,7 +24,7 @@
     },
     "label": {
       "title": "Labels",
-      "description": "Which projects are AI-built, and how fast they moved",
+      "description": "Recent commit marks and project activity",
       "nodes": [
         "projects",
         "pilot_results",
@@ -46,13 +46,14 @@
     },
     "catalogue": {
       "title": "The Slopdex",
-      "description": "Every project since 2025 with 50 stars or more, and the candidates for the awards",
+      "description": "Collected projects with at least 50 stars, their signals and award candidates",
       "nodes": [
         "catalogue",
         "star_history",
         "catalogue_summary",
         "rewrites_found",
-        "awards"
+        "awards",
+        "platform_coverage"
       ]
     },
     "app": {

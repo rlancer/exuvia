@@ -1,17 +1,13 @@
 # Slopdex
 
-Which of the projects made since 2025 were built with AI agents, and how fast
-did they move? The Slopdex is a catalogue of them, and *This Year in Slop*
-its yearly report. The name is a joke about the word: nothing here
-scores anybody's project.
+Slopdex measures public agent credits in recent GitHub commits and describes
+how active repositories were in their first month. *This Year in Slop* is its
+yearly report. The name is a joke. Nobody’s work is scored.
 
-There are two parts. **The catalogue** has every public repository created
-since 2025 with 50 stars or more, and is published as the
-[`slopdex-data`](https://github.com/rlancer/exuvia/releases/tag/slopdex-data)
-release. **The pilot** came first. It reads about 500 random public repositories and answers
-two questions before anything bigger is built: how many qualify, and whether
-the labels hold up when a person checks them. It also collects what the
-report can say about the year on GitHub as a whole.
+The [catalogue](https://github.com/rlancer/exuvia/releases/tag/slopdex-data)
+covers public non-fork repositories created since January 2025 with at least
+50 stars at observation. A repository can be deleted, unavailable, omitted by
+search or opted out. The pilot is a separate stratified time-window sample.
 
 ## The catalogue
 
@@ -24,14 +20,14 @@ where label = 'AI-built' order by stars desc
 | Node | What it does |
 |---|---|
 | `catalogue` | One row per project: its label, stars, agents, pace and releases. From the files of `tools/collect.py` when they are there, else from the release. |
+| `platform_coverage` | Overlapping platform counts, split by evidence source. |
 | `catalogue_summary` | How many projects have each label, by year. |
 | `rewrites_found` | The ones that say they are a rewrite in another language. |
 | `star_history` | Stars a day of the AI-built and AI-heavy projects with 1,000 stars or more. |
-| `awards` | Ten candidates for each award. Not winners: stars can be bought and labels can be wrong, so a person looks first. |
+| `awards` | Up to ten candidates for each award. Review imports, automation and suspicious star patterns before naming winners. |
 
 [The workflow](../../.github/workflows/slopdex-catalogue.yml) collects it and
-publishes the release, when somebody starts it. That takes about four hours,
-most of them waiting for GitHub's hourly limit, and costs nothing. To do it
+publishes the release, when somebody starts it. Start fresh for a new snapshot. Turn off `fresh` only to resume an interrupted collection at the same source revision. To do it
 yourself, with `GITHUB_TOKEN` set:
 
 ```bash
@@ -39,16 +35,62 @@ cd examples/slopdex
 uvx --from exuvia python tools/collect.py    # stops and carries on by month
 uvx --from exuvia python tools/stars.py
 uvx --from exuvia python tools/suspects.py
-uvx exuvia run . catalogue_summary awards
+uvx exuvia run . catalogue_summary platform_coverage awards
+uvx --from exuvia python tools/release_notes.py
 ```
 
-**Suspected malware** is a label of its own, for bait that poses as a popular
-app. `lib/suspects.py` gives it for what a project's install page does: it
-hides an address that researchers reported for malware, or it is scrambled and
-20 or more accounts have a project with the same files. Many stars and no
-forks are not enough, because honest small tools and research code look like
-that too. Nothing of it is run, so the label is a suspicion and not proof. The
-project is named, with the reason in `suspected`, and not linked to.
+Use an empty `catalogue/` directory for a fresh local run. Resuming preserves
+the search cutoff and completed months. The release manifest records month
+counts, skips, revision and checksums. Star curves have a separate observation
+time. The static site reads the published release. After refreshing the data,
+run the site deploy to pick it up.
+
+### Reading the labels and platform table
+
+We take up to 100 recent default-branch commits **before** removing merges
+and recognized routine bots. `commits_read` is the remaining denominator.
+With at least ten eligible commits and no pre-2025 history, AI-built means
+at least 80% marked, AI-heavy means 50% to under 80%, Some AI means a
+positive share below 50%, and No marks means zero. These are shorthand for
+recent credits. They cannot tell who originally built the project, whether
+uncredited work used AI, or what fraction of the code was generated.
+
+- `lib/marks.py` checks author accounts, co-author and assistance trailers,
+  and dedicated credit lines. Model-only credits are stored separately.
+  `agent_counts` follows the order of `agents`. A multi-agent commit counts
+  once per credited platform but only once in `commits_marked`.
+- `early_marked` and `early_read` use the newest 100 commits **within**
+  the first 30 days. Require a complete observation window and at least
+  ten eligible early commits before comparing shares. The raw activity
+  count includes merges and automation and can include imported work.
+- `pr_agents` uses recognized bot authors and task/session links from up to
+  20 recently updated merged pull requests per repository. A link can refer
+  to a review. `branch_agents` records weaker prefix matches. PRs cover
+  a different time range and can target other branches. None changes the
+  commit label. PR text, branch names, task IDs and URLs are discarded.
+- `agent_files` records setup paths. Shared AGENTS.md has no platform of its
+  own. Files can come from templates and do not establish usage.
+- `platforms.csv` counts repositories per platform across the whole catalogue.
+  `high_mark` means the project qualifies across all agents together.
+  `pr_without_mark` and `config_without_mark` count matching evidence without
+  that platform’s recent commit credit. Columns overlap. Null means a check
+  was unavailable or unsupported. Older releases lack PR and early evidence
+  and may attribute model names to platforms. Refresh before comparing rules.
+
+Signing defaults, squash merges and edits under human identities affect
+platforms differently. Never interpret this table as market share. To check
+coverage, independently sample linked pull requests and app-authored changes
+per platform, including unmarked controls. Review the underlying commits
+and record ambiguous cases. A link alone cannot establish code authorship.
+
+### Page screening
+
+Only projects with at most two forks are screened. A page referencing a
+reported domain can be listed without links. Related-domain or script and
+shared-filename matches alone are withheld by name. A shared filename
+does not establish shared contents. `activity_label` preserves the original
+commit classification where available. Screening flags are suspicions,
+and their share of the catalogue cannot estimate malware prevalence.
 
 **To have a project left out**, open an issue that names it. It goes in
 `data/opt_out.txt`, and from the next release.
@@ -64,16 +106,16 @@ names are text and never links.
 |---|---|
 | `arrivals` | AI-built and AI-heavy projects by month. |
 | `first_month` | How fast new projects moved, 2025 against 2026. |
-| `star_race`, `fast_starts` | The most stars week by week, and who had 1,000 within a week. |
-| `recompiled` | Projects that say they recompile or decompile something, nearly all of them games. |
+| `star_race`, `fast_starts` | The most stars week by week, and who reached 1,000 retained stars by calendar day 7 (creation is day 0). |
+| `recompiled` | Projects that say they recompile or decompile something. |
 | `language_shift` | Which languages, 2025 against 2026. |
-| `fakes`, `suspect_list` | How much of the newest month is suspected malware, and which projects. |
+| `fakes`, `suspect_list` | Screening flags among collected repositories, and reported-domain matches. |
 | `specimens` | A card for each AI-built and AI-heavy project. |
 | `star_curves` | The stars, week by week, of those with 1,000 or more. |
 
 ```bash
 cd examples/slopdex
-uvx exuvia run . star_race fast_starts arrivals first_month recompiled language_shift fakes suspect_list specimens star_curves
+uvx exuvia run . star_race fast_starts arrivals first_month recompiled language_shift fakes suspect_list specimens star_curves platform_coverage
 uvx exuvia serve .
 ```
 
@@ -109,97 +151,39 @@ results in the run's summary.
 | Node | What it does |
 |---|---|
 | `pool` | A random sample of repositories with 10 stars or more, by creation year and star band, and how many of each GitHub has. |
-| `history` | What each one is, and its newest 100 commits: made by an agent, or by nobody who said so. |
+| `history` | What each one is, and its newest 100 commits: marked, unmarked or excluded. |
 | `projects` | Every sampled project with its label, its pace, and how often agents and unmarked commits took turns. |
 | `pilot_results` | How many qualify in each stratum, and about how many that makes on all of GitHub. |
 | `agents_seen` | Which agents left marks, and where. |
 | `hand_check` | Forty projects to check by hand. |
 | `by_month` | New public repositories and new accounts, by month since 2023. |
-| `commit_search` | One Tuesday a month: all public commits, and those Claude signed. What commits say. Who is new. |
+| `commit_search` | One Tuesday a month: indexed commits and Claude co-author text matches. What commits say. Who is new. |
 | `pace` | What projects did in their first 30 days, by the year they were created. |
-| `rewrites`, `rewrites_by_year` | Projects that say they are a rewrite in Rust, Go, Zig and others, and whether agents did it. |
+| `rewrites`, `rewrites_by_year` | Projects that say they are a rewrite in Rust, Go, Zig and others, and which have marks. |
 | `highlights` | The facts for the video, each with last year's number and what to say along with it. |
 
 `commit_search` takes about five minutes, because GitHub allows 30 of its
 searches a minute.
 
-## What the pilot found
+## Interpreting the pilot
 
-The run of 27 December 2026 read 498 repositories:
+Use the catalogue counts for the 50-star bands. The pilot draws from ten
+random time windows per stratum. `window_id` is local to year and band.
+The Wilson bounds are independent-binomial diagnostics. Clustering,
+changing stars and missing rows can add uncertainty. Repeat the draw across
+seeds before extrapolating and weight strata by their populations.
 
-| Created | Stars | On GitHub | AI-built | AI-heavy |
-|---|---|---|---|---|
-| 2025 | 10-49 | 165,147 | 1 of 83 | 0 of 83 |
-| 2025 | 50-499 | 44,309 | 1 of 83 | 1 of 83 |
-| 2025 | 500+ | 6,400 | 0 of 83 | 2 of 83 |
-| 2026 | 10-49 | 225,596 | 8 of 83 | 3 of 83 |
-| 2026 | 50-499 | 73,686 | 4 of 83 | 4 of 83 |
-| 2026 | 500+ | 10,437 | 8 of 83 | 10 of 83 |
+The pilot’s historical pace samples and the report’s matched-month catalogue
+use different populations. Prefer `first_month` for the report. It compares
+the same complete months in 2025 and 2026, excluding pre-2025 histories
+and flagged pages. More recent repositories have had less time to reach
+50 stars. Neither early commit counts nor publication timestamps establish
+a productivity effect. Release times use the first release by creation order.
+The fastest-release candidates use elapsed seconds, including sub-minute
+releases. Check imports and automated publication manually.
 
-- **About 5,000 projects with 50 stars or more would be AI-built**, and about
-  10,000 with the AI-heavy ones. The samples are small, so either could be off
-  by half or more.
-- **The marks hold up.** Everything a mark was signed with is an agent's
-  account, address or name.
-- **The labels miss some.** 41 of the 236 projects with no marks have a file
-  that sets an agent up.
-- **It is cheap.** The run took 116 of the 5,000 points an hour GitHub gives.
-  History comes ten projects to a point, so all 135,000 with 50 stars or more
-  would take about three hours.
-
-The same seed draws nearly the same sample, not exactly: stars change, and
-the current year gets longer.
-
-## The year, for the video
-
-From the same day, `highlights` and the tables behind it:
-
-| | 2025 | 2026 |
-|---|---|---|
-| Public commits on the second Tuesday of December | 5.1 million | 14.5 million |
-| Of those, signed by Claude (GitHub's count is rough) | 0.9% | 14% |
-| New public repositories a day | 158,000 | 267,000 |
-| New accounts a day | 109,000 | 202,000 |
-| Projects with 100 commits in their first month (sample) | 3% | 27% |
-| Projects with a release within 30 days (sample) | 24% | 49% |
-| New projects that say they are a rewrite in Rust | 134 | 465 |
-| Commits that say "slop", 1-14 December | 2,277 | 24,095 |
-
-- **39 of 40 people drawn from those Claude co-signed with in December had no
-  such commit before 2026.** One in five of them joined GitHub this year.
-- **15 of the 29 Rust rewrites with 10 commits or more have an agent's mark**,
-  among them Skyrim, Deux Ex and Warcraft III.
-
-An account is not a developer, a signed commit is not all of AI, and the
-samples are of about 100 projects a year. Say so where it matters.
-
-## The labels
-
-| Label | Commits marked by an agent |
-|---|---|
-| **AI-built** | 80% or more |
-| **AI-heavy** | 50% to 79% |
-| **Some AI** | fewer |
-| **No marks** | none |
-
-A project needs 10 commits to get one, and none from before 2025: an old
-project that moved to a new repository is an **Older project**. Merges and routine bots such as
-Dependabot don't count. `lib/marks.py` has what counts as a mark: an agent's
-own account as the author, a trailer that names it, or a line it adds to the
-message.
-
-## What the numbers can't say
-
-- **A mark says an agent took part**, not that no person did.
-- **No mark says nothing.** Some agents never sign, and signing can be turned
-  off. `no_marks_but_agent_files` counts the projects that have a file such as
-  `CLAUDE.md` but no marked commit.
-- **They are about projects people noticed.** Most public repositories have
-  fewer than 10 stars, and the sample has none of those.
-- **The newest 100 commits** are read, so a long project is judged on its
-  recent work.
-- **Agents can't be ranked by them.** One that signs every commit by default
-  shows up far more than one that doesn't.
-
-No name or address of a person is kept, only how many different ones a
-project's commits have.
+Public commit search uses one Tuesday per month and matches text. Incomplete
+day counts are retried in smaller windows and unresolved comparisons are
+omitted. The account sample favors active users. A missing prior public
+match cannot establish first use. The rewrite check filters top-star search
+results and does not estimate attribution across all rewrites.

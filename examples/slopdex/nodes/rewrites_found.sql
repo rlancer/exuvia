@@ -3,6 +3,6 @@
 select repo, url, regexp_extract(description, '(?i)\brewr(?:ite|itten|iting)\b.*?\bin (?:pure |safe |idiomatic |modern )?(rust|golang|go|zig|typescript|python|c\+\+|swift|kotlin|java|c#)(?:\W|$)', 1).lower() as into_language,
   label, stars, marked_share, commits, agents, created_at, description
 from catalogue
-where into_language <> ''
+where suspected is null and into_language <> ''
   and not regexp_matches(description, '(?i)\brewrite (your|any|it in)\b')
 order by stars desc

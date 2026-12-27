@@ -216,7 +216,7 @@ jobs:
           # nor the pilot, which needs a token. Never from the cache, so that a
           # project left out (data/opt_out.txt) is gone with the next deploy.
           rm -rf "$DEMO_STATE/slopdex"
-          nodes=(arrivals first_month star_race fast_starts recompiled language_shift fakes suspect_list specimens star_curves)
+          nodes=(arrivals first_month star_race fast_starts recompiled language_shift fakes suspect_list specimens star_curves platform_coverage)
           publish_demo slopdex this_year_in_slop 30 90
           # The pages and pictures for links to single projects, and the README badges.
           uv run --locked --no-dev --with pillow==13.0.0 python examples/slopdex/tools/pages.py \

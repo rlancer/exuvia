@@ -2,5 +2,5 @@
 -- key: repo
 select repo, stars, strftime(created_at at time zone 'UTC', '%Y-%m-%d') as created, suspected as reason
 from catalogue
-where suspected is not null
+where suspected is not null and contains(suspected, 'file-installer.cc')
 order by created desc, stars desc, repo

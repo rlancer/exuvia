@@ -16,6 +16,7 @@ on:
     paths:
       - examples/slopdex/lib/**
       - examples/slopdex/tools/**
+      - examples/slopdex/nodes/platform_coverage.py
       - examples/slopdex/nodes/catalogue*
       - examples/slopdex/nodes/awards.sql
       - examples/slopdex/nodes/star_history.py
@@ -26,7 +27,7 @@ on:
       fresh:
         description: Read every month again
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -62,8 +63,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: examples/slopdex/catalogue
-          key: slopdex-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: slopdex-catalogue-
+          key: slopdex-catalogue-v2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: slopdex-catalogue-v2-${{ github.sha }}-
 
       - name: Collect
         if: github.event_name == 'workflow_dispatch'
@@ -87,11 +88,11 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: examples/slopdex/catalogue
-          key: slopdex-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
+          key: slopdex-catalogue-v2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Build the tables
         run: |
-          uvx exuvia run . catalogue_summary rewrites_found awards
+          uvx exuvia run . catalogue_summary platform_coverage rewrites_found awards
           uvx --from exuvia python tools/release_notes.py
           {
             cat release/notes.md
@@ -124,9 +125,9 @@ jobs:
         run: |
           title="Slopdex data (not a version of exuvia)"
           if gh release view slopdex-data > /dev/null 2>&1; then
-            gh release upload slopdex-data release/slopdex.parquet release/star_history.parquet release/awards.csv --clobber
+            gh release upload slopdex-data release/slopdex.parquet release/star_history.parquet release/awards.csv release/platforms.csv release/manifest.json --clobber
             gh release edit slopdex-data --title "$title" --notes-file release/notes.md --prerelease
           else
-            gh release create slopdex-data release/slopdex.parquet release/star_history.parquet release/awards.csv \
+            gh release create slopdex-data release/slopdex.parquet release/star_history.parquet release/awards.csv release/platforms.csv release/manifest.json \
               --target "$SHA" --title "$title" --notes-file release/notes.md --prerelease
           fi

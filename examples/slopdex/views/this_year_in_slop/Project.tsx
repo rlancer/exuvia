@@ -21,7 +21,7 @@ function Tracks({ p }: { p: Specimen }) {
   return (
     <div className="tracks">
       <p>
-        <b>{labelOf(p)}</b> Tracks of {agentsOf(p)} on {p.marked_pct}% of recent commits
+        <b>{labelOf(p)}</b> {p.commits_marked} of {p.commits_read} recent eligible commits marked ({p.marked_pct}%). Credits include {agentsOf(p)}.
       </p>
       <span className="meter" aria-hidden="true">
         <i className={p.built ? "built" : "heavy"} style={{ width: `${p.marked_pct}%` }} />
@@ -126,9 +126,14 @@ export function Project({ all, curves, repo }: { all: Specimen[] | null; curves:
           <Fact name="Commits in all">{count(p.commits)}</Fact>
           <Fact name="First release">{p.days_to_release === null ? "None seen" : firstRelease(p.days_to_release)}</Fact>
           <Fact name="Releases">{count(p.releases)}</Fact>
-          <Fact name="Travels">{p.people <= 1 ? "Alone" : `In a group of ${count(p.people)}`}</Fact>
-          <Fact name="Took turns">{some(p.handoffs, "time")}</Fact>
+          <Fact name="Recent authors">{count(p.people)}</Fact>
+          <Fact name="Mark changes">{some(p.handoffs, "time")}</Fact>
         </dl>
+        {p.early_read != null && <p>First 30 days, up to 100 commits sampled. {p.early_marked} of {p.early_read} eligible commits carried a mark.</p>}
+        {p.pr_agents && <p>Task links or bot authors in {p.prs_read} sampled merged pull requests include {p.pr_agents}.</p>}
+        {p.branch_agents && <p>Branch prefixes matched {p.branch_agents}.</p>}
+        {p.setup_files && <p>Configuration files or folders include {p.setup_files}.</p>}
+        {(p.pr_agents || p.branch_agents || p.setup_files) && <p className="note">These additional clues do not affect the commit label.</p>}
         {p.archived && <p>Its owner has archived it.</p>}
         <p className="buttons">
           <a className="button dark" href={`https://github.com/${p.repo}`} target="_blank" rel="noopener noreferrer">
@@ -136,7 +141,7 @@ export function Project({ all, curves, repo }: { all: Specimen[] | null; curves:
           </a>
           <Share label="Share this specimen" text={`${p.repo} is in the Slopdex`} url={projectUrl(p)} />
         </p>
-        <p className="note">The group is how many different authors its recent commits have, agents left out. “Took turns” counts how often a commit with an agent’s mark followed one without, or the other way round, in the newest 100.</p>
+        <p className="note">Authors are distinct recent identities after agent accounts are excluded. “Mark changes” counts how often a commit with an agent’s mark followed one without, or the other way round, in the newest 100.</p>
       </div>
       {curve && <Stars curve={curve} />}
       <Badge p={p} />

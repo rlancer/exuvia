@@ -84,6 +84,9 @@ def main() -> int:
                 print(f"Out of time with {len(todo) - i} projects to go: run it again to carry on.", flush=True)
                 return 3
             new = [row for rows in threads.map(lambda repo: history(http, repo), todo[i : i + 50]) for row in rows]
+            observed = pd.Timestamp.now(tz="UTC").floor("s")
+            for row in new:
+                row["stars_read_at"] = observed
             known = pd.concat([known, pd.DataFrame(new)], ignore_index=True) if new else known
             known["day"] = pd.to_datetime(known["day"])
             part = path.with_suffix(".part")

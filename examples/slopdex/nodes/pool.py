@@ -40,7 +40,7 @@ def pool():
     with ThreadPoolExecutor(3) as pool:
         done = list(pool.map(stratum, keys))
     repos = pd.DataFrame(
-        {"repo_id": n["id"], "repo": n["nameWithOwner"], "year": s["year"], "stars_band": s["stars_band"], "stars": n["stargazerCount"], "created_at": pd.Timestamp(n["createdAt"])}
+        {"window_id": n["window_id"], "repo_id": n["id"], "repo": n["nameWithOwner"], "year": s["year"], "stars_band": s["stars_band"], "stars": n["stargazerCount"], "created_at": pd.Timestamp(n["createdAt"])}
         for s, drawn in done
         for n in drawn
     )

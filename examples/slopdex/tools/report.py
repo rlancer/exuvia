@@ -49,13 +49,14 @@ TABLES = {
 }
 
 CATALOGUE = {
+    "Platform signals (overlapping repositories)": "select * from platform_coverage order by agent",
     "The catalogue": "select * from catalogue_summary order by year, how_many desc",
     "Candidates for the awards": "select award, rank, repo, score, unit, stars, forks, best_day_pct, label, agents, language, created, description from awards where rank <= 6 order by place, rank",
     "Agents, in projects made this year": """select agent, count(*) as projects from (select unnest(agents) as agent from catalogue where year(created_at) = (select max(year(created_at)) from catalogue))
         group by agent order by projects desc, agent""",
     "By month of creation": """select strftime(created_at, '%Y-%m') as month, count(*) as projects, round(100 * avg((label in ('AI-built', 'AI-heavy'))::int), 1) as built_or_heavy_pct,
         round(100 * avg((commits_marked > 0)::int), 1) as any_mark_pct, round(100 * avg((commits_first_30_days >= 100)::int), 1) as over_100_in_30_days_pct
-        from catalogue where label <> 'Older project' group by month order by month""",
+        from catalogue where label <> 'Older project' and suspected is null and read_at >= created_at + interval 30 day group by month order by month""",
     "Languages of the AI-built": "select language, count(*) as projects from catalogue where label = 'AI-built' group by language order by projects desc, language limit 15",
     "Rewrites": """select into_language, count(*) as projects, count(*) filter (label in ('AI-built', 'AI-heavy')) as built_or_heavy, count(*) filter (marked_share > 0) as any_mark
         from rewrites_found group by into_language order by projects desc, into_language""",
