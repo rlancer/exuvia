@@ -67,7 +67,8 @@
         "language_shift",
         "fakes",
         "suspect_list",
-        "specimens"
+        "specimens",
+        "star_curves"
       ]
     }
   }

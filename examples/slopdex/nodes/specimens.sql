@@ -12,6 +12,7 @@ select
   commits_first_30_days as first_month,
   round(100 * marked_share)::int as marked_pct,
   people,
+  handoffs,
   releases,
   round(days_to_release, 1) as days_to_release,
   archived,

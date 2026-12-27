@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
 import type { Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift } from "./data";
-import { count, dateOf, monthName, monthOf } from "./data";
+import { count, dateOf, monthName, monthOf, siteUrl } from "./data";
 import { Impostor, PigAtTerminal } from "./Pig";
 import { Race } from "./Race";
+import { Share } from "./Share";
 
 export interface Facts {
   months: Month[];
@@ -93,31 +94,14 @@ export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse
             <button className="button dark" onClick={() => onBrowse()}>
               Browse the Slopdex
             </button>
-            <Share />
+            <a className="button" href="#year">
+              See your own year
+            </a>
+            <Share label="Share the report" text="They called it slop. It shipped." url={siteUrl()} />
           </p>
         </div>
       </section>
     </>
-  );
-}
-
-/** The phone's own sheet where there is one, else the address on the clipboard. */
-function Share() {
-  const [said, setSaid] = useState("");
-  const share = async () => {
-    const url = location.href.split("#")[0];
-    try {
-      if (navigator.share) return await navigator.share({ title: "This Year in Slop", text: "They called it slop. It shipped.", url });
-      await navigator.clipboard.writeText(url);
-      setSaid("Link copied");
-    } catch (e) {
-      if ((e as Error).name !== "AbortError") setSaid("Copy the address above");
-    }
-  };
-  return (
-    <button className="button" onClick={share} aria-live="polite">
-      {said || "Share the report"}
-    </button>
   );
 }
 

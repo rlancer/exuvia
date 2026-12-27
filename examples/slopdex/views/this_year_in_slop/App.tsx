@@ -1,20 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { rows, useQuery, useTable } from "exuvia";
-import type { Ask, Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen, Suspect } from "./data";
-import { ALL, count, fromHash, toHash } from "./data";
+import type { Ask, Curve, Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen, Suspect } from "./data";
+import { ALL, count } from "./data";
 import { Made, Site, SOURCE } from "./Exuvia";
 import { Snout } from "./Pig";
+import { How } from "./How";
+import type { Page } from "./pages";
+import { hashOf, pageOf } from "./pages";
+import { Project } from "./Project";
 import type { Facts } from "./Report";
 import { Report } from "./Report";
 import { Slopdex } from "./Slopdex";
 import { Suspects } from "./Suspects";
+import { Year } from "./Year";
 import "./styles.css";
 
 const OPT_OUT = "https://github.com/rlancer/exuvia/issues/new?title=Slopdex%3A%20leave%20out%20owner%2Fname";
-
-/** The report, the suspects, or the catalogue as it is asked for. */
-type Page = "report" | "suspects" | Ask;
-const pageOf = (hash: string): Page => (hash === "#suspects" ? "suspects" : (fromHash(hash) ?? "report"));
 
 export default function App() {
   const monthsQ = useQuery(`select month, ai_built, ai_heavy, how_many, read_on from arrivals order by month`);
@@ -26,6 +27,7 @@ export default function App() {
   const fakesQ = useQuery(`select month, how_many, suspects, how_many_100, suspects_100, suspects_all, without_forks from fakes`);
   const specimensQ = useTable("specimens");
   const suspectsQ = useTable("suspect_list");
+  const curvesQ = useTable("star_curves");
   const facts = useMemo<Facts | null>(
     () =>
       monthsQ.data && paceQ.data && racersQ.data && startsQ.data && gamesQ.data && shiftsQ.data && fakesQ.data
@@ -43,63 +45,90 @@ export default function App() {
   );
   const all = useMemo(() => (specimensQ.data ? rows<Specimen>(specimensQ.data) : null), [specimensQ.data]);
   const suspects = useMemo(() => (suspectsQ.data ? rows<Suspect>(suspectsQ.data) : null), [suspectsQ.data]);
-  const failed = [monthsQ, paceQ, racersQ, startsQ, gamesQ, shiftsQ, fakesQ, specimensQ, suspectsQ].some((q) => q.error);
+  const curves = useMemo(() => (curvesQ.data ? rows<Curve>(curvesQ.data) : null), [curvesQ.data]);
+  const failed = [monthsQ, paceQ, racersQ, startsQ, gamesQ, shiftsQ, fakesQ, specimensQ, suspectsQ, curvesQ].some((q) => q.error);
 
   const [page, setPage] = useState<Page>(() => pageOf(typeof location === "undefined" ? "" : location.hash));
+  // Where each page was left, to go back to.
+  const places = useRef(new Map<string, number>());
+  const back = useRef<number | null>(null);
   useEffect(() => {
-    const moved = () => setPage(pageOf(location.hash));
-    addEventListener("hashchange", moved);
-    addEventListener("popstate", moved);
-    return () => {
-      removeEventListener("hashchange", moved);
-      removeEventListener("popstate", moved);
+    history.scrollRestoration = "manual";
+    const moved = () => {
+      back.current = places.current.get(location.hash) ?? 0;
+      setPage(pageOf(location.hash));
     };
+    addEventListener("popstate", moved);
+    return () => removeEventListener("popstate", moved);
   }, []);
+  useLayoutEffect(() => {
+    if (back.current !== null) scrollTo({ top: back.current, behavior: "instant" });
+    back.current = null;
+  }, [page]);
   const go = (next: Page, step: "pushState" | "replaceState") => {
     setPage(next);
     try {
-      history[step](null, "", next === "report" ? location.pathname + location.search : next === "suspects" ? "#suspects" : toHash(next));
+      history[step](null, "", hashOf(next) || location.pathname + location.search);
     } catch {
       /* no address in the workbench's sandbox */
     }
   };
   const turnTo = (next: Page) => {
+    places.current.set(hashOf(page), scrollY);
     go(next, "pushState");
     scrollTo({ top: 0, behavior: "instant" });
   };
+  const browse = (ask: Ask = ALL) => turnTo({ at: "slopdex", ask });
   // It is at the end of the report, which may have to be turned to first.
   const toMade = () => {
-    if (page !== "report") turnTo("report");
+    if (page.at !== "report") turnTo({ at: "report" });
     requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("made")?.scrollIntoView()));
   };
-  const browsing = typeof page === "object";
+  /** A link to another page of ours is turned to here: the workbench's sandbox has no addresses. */
+  const onLink = (e: MouseEvent) => {
+    const href = (e.target as Element).closest("a")?.getAttribute("href");
+    if (!href?.startsWith("#") || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const next = pageOf(href);
+    if (next.at === "report") return;
+    e.preventDefault();
+    turnTo(next);
+  };
+  const tab = (at: Page["at"], label: string, next: Page) => (
+    <button aria-current={page.at === at ? "page" : undefined} onClick={() => turnTo(next)}>
+      {label}
+    </button>
+  );
+  const projects = facts?.months.reduce((n, m) => n + m.how_many, 0) ?? 0;
 
   return (
-    <main className="slop">
+    <main className="slop" onClick={onLink}>
       <Site onMade={toMade} />
       <nav>
-        <button className="name" onClick={() => turnTo("report")}>
-          <Snout /> Slopdex
+        <button className="name" onClick={() => turnTo({ at: "report" })} aria-label="Slopdex">
+          <Snout /> <span>Slopdex</span>
         </button>
         <span>
-          <button aria-current={page === "report" ? "page" : undefined} onClick={() => turnTo("report")}>
-            This Year in Slop
-          </button>
-          <button aria-current={browsing ? "page" : undefined} onClick={() => turnTo(ALL)}>
-            Browse
-          </button>
+          {tab("report", "This Year in Slop", { at: "report" })}
+          {tab("slopdex", "Browse", { at: "slopdex", ask: ALL })}
+          {tab("year", "Your year", { at: "year", owner: "" })}
         </span>
       </nav>
       {failed ? (
         <p className="failed">The data did not load. Reload the page to try again.</p>
-      ) : browsing ? (
-        <Slopdex all={all} ask={page} onAsk={(next) => go(next, "replaceState")} />
-      ) : page === "suspects" ? (
+      ) : page.at === "slopdex" ? (
+        <Slopdex all={all} ask={page.ask} onAsk={(ask) => go({ at: "slopdex", ask }, "replaceState")} />
+      ) : page.at === "project" ? (
+        <Project all={all} curves={curves} repo={page.repo} />
+      ) : page.at === "year" ? (
+        <Year all={all} owner={page.owner} onOwner={(owner) => turnTo({ at: "year", owner })} />
+      ) : page.at === "suspects" ? (
         <Suspects all={suspects} />
+      ) : facts && page.at === "how" ? (
+        <How projects={projects} readOn={facts.months[0].read_on} />
       ) : facts ? (
         <>
-          <Report facts={facts} onBrowse={(language = "") => turnTo({ ...ALL, language })} onSuspects={() => turnTo("suspects")} />
-          <Made projects={count(facts.months.reduce((n, m) => n + m.how_many, 0))} />
+          <Report facts={facts} onBrowse={(language = "") => browse({ ...ALL, language })} onSuspects={() => turnTo({ at: "suspects" })} />
+          <Made projects={count(projects)} />
         </>
       ) : (
         <p className="failed">Quiet, please…</p>
@@ -110,6 +139,7 @@ export default function App() {
         </p>
         <p>The joke is on the word. Nobody’s project is scored here, and yours can be left out if you ask.</p>
         <p className="links">
+          <a href="#how">How we know</a>
           <a href="#suspects">Suspected malware</a>
           <a href={OPT_OUT}>Leave my project out</a>
           <a href={SOURCE}>Read the source</a>

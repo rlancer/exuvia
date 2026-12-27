@@ -58,7 +58,7 @@ export function Made({ projects }: { projects: string }) {
         <li><b>recompiled.sql</b> the games cupboard</li>
         <li><b>language_shift.sql</b> what it speaks</li>
         <li><b>fakes.sql, suspect_list.sql</b> the imitations</li>
-        <li><b>specimens.sql</b> the cards of the Slopdex</li>
+        <li><b>specimens.sql, star_curves.sql</b> the cards of the Slopdex, and the stars on their pages</li>
       </ol>
       <p className="buttons">
         {!IN_WORKBENCH && (

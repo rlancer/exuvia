@@ -25,6 +25,8 @@ export interface Specimen {
   first_month: number;
   marked_pct: number;
   people: number;
+  /** How often agents and unmarked commits took turns, in the commits that were read. */
+  handoffs: number;
   releases: number;
   days_to_release: number | null;
   archived: boolean;
@@ -62,6 +64,11 @@ export interface Fakes {
   suspects_all: number;
   without_forks: number;
 }
+export interface Curve {
+  repo: string;
+  totals: string;
+  last_day: string;
+}
 export interface Suspect {
   repo: string;
   stars: number;
@@ -77,7 +84,6 @@ export const count = (n: number) => n.toLocaleString("en-US");
 export const some = (n: number, one: string, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
 
 export function firstRelease(days: number): string {
-  if (days < 0) return "Before it was public";
   if (days < 1) return "Within a day";
   return `After ${some(Math.round(days), "day")}`;
 }
@@ -122,6 +128,19 @@ export function tally(all: Specimen[], of: (p: Specimen) => string[]): [string, 
   for (const p of all) for (const v of of(p)) if (v) n.set(v, (n.get(v) ?? 0) + 1);
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
+
+export const agentsOf = (p: Specimen) => p.agents.replace(/, ([^,]*)$/, " and $1");
+export const labelOf = (p: Specimen) => (p.built ? "AI-built" : "AI-heavy");
+export const ownerOf = (repo: string) => repo.split("/")[0];
+
+/** A project with this many stars has a page of its own on the site, with a picture for the links to it (tools/pages.py). */
+export const OWN_PAGE = 1000;
+/** Where the Slopdex is served, also when it is looked at somewhere else. */
+export const siteUrl = () => {
+  const path = /^\/demos\/slopdex\//.exec(location.pathname);
+  return path ? `${location.origin}${path[0]}` : "https://exuvia.run/demos/slopdex/";
+};
+export const projectUrl = (p: Specimen) => `${siteUrl()}${p.stars >= OWN_PAGE ? `p/${p.repo}/` : `#project=${p.repo}`}`;
 
 /** The address of the catalogue as it is shown: `#slopdex?language=Rust`. */
 export function toHash(ask: Ask): string {
