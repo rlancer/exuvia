@@ -1,8 +1,11 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { Ask, Sort, Specimen } from "./data";
-import { ALL, SORTS, count, dateOf, firstRelease, monthOf, search, some, tally } from "./data";
+import { ALL, SORTS, count, monthOf, search, some, tally, toHash } from "./data";
+import { Card } from "./Project";
 
 const PAGE = 48;
+/** How many cards each list showed, so that going back to one finds the place it was left at. */
+const left = new Map<string, number>();
 
 export function Slopdex({ all, ask, onAsk }: { all: Specimen[] | null; ask: Ask; onAsk: (ask: Ask) => void }) {
   const late = useDeferredValue(ask);
@@ -16,10 +19,15 @@ export function Slopdex({ all, ask, onAsk }: { all: Specimen[] | null; ask: Ask;
       },
     [all],
   );
-  const [shown, setShown] = useState(PAGE);
+  const [shown, setShown] = useState(() => (all ? left.get(toHash(ask)) : 0) ?? PAGE);
   const [picked, setPicked] = useState<Specimen | null>(null);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => setShown(PAGE), [late]);
+  const was = useRef(late);
+  useEffect(() => {
+    if (was.current !== late) setShown(PAGE);
+    was.current = late;
+  }, [late]);
+  useEffect(() => void left.set(toHash(ask), shown), [ask, shown]);
   useEffect(() => {
     if (!end.current) return;
     const seen = new IntersectionObserver((e) => e[0].isIntersecting && setShown((n) => n + PAGE), { rootMargin: "900px" });
@@ -99,55 +107,6 @@ export function Slopdex({ all, ask, onAsk }: { all: Specimen[] | null; ask: Ask;
       {shown < found.length && <div ref={end} className="end" />}
       {picked && <Encounter p={picked} onNext={surprise} onClose={() => setPicked(null)} />}
     </section>
-  );
-}
-
-/** One project. Its name and description are a stranger's words, and only ever text. */
-function Card({ p }: { p: Specimen }) {
-  const [owner, name] = p.repo.split("/");
-  return (
-    <article className="card">
-      <header>
-        <h3>
-          <a href={`https://github.com/${p.repo}`} target="_blank" rel="noopener noreferrer">
-            <small>{owner}/</small>
-            {name}
-          </a>
-        </h3>
-        <p className="stars">
-          <b>{count(p.stars)}</b> {p.stars === 1 ? "star" : "stars"}
-        </p>
-      </header>
-      <p className="about" dir="auto">
-        {p.about || <em>No description. It keeps to itself.</em>}
-      </p>
-      <div className="tracks">
-        <p>
-          <b>{p.built ? "AI-built" : "AI-heavy"}</b> Tracks of {p.agents.replace(/, ([^,]*)$/, " and $1")} on {p.marked_pct}% of recent commits
-        </p>
-        <span className="meter" aria-hidden="true">
-          <i className={p.built ? "built" : "heavy"} style={{ width: `${p.marked_pct}%` }} />
-        </span>
-      </div>
-      <dl>
-        <div>
-          <dt>Born</dt>
-          <dd>{dateOf(p.created)}</dd>
-        </div>
-        <div>
-          <dt>First month</dt>
-          <dd>{some(p.first_month, "commit")}</dd>
-        </div>
-        <div>
-          <dt>First release</dt>
-          <dd>{p.days_to_release === null ? "None seen" : firstRelease(p.days_to_release)}</dd>
-        </div>
-        <div>
-          <dt>Written in</dt>
-          <dd>{p.language || "No code language"}</dd>
-        </div>
-      </dl>
-    </article>
   );
 }
 

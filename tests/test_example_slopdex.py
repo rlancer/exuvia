@@ -23,7 +23,7 @@ from exuvia.workspace import Workspace
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "slopdex"
 
 CATALOGUE = {"catalogue", "star_history", "catalogue_summary", "rewrites_found", "awards"} | {
-    "arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens",
+    "arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens", "star_curves",
 }
 
 # GitHub in place of the network: two repositories in every window of time,
@@ -152,7 +152,7 @@ def test_project_structure():
         "pool", "history", "projects", "pilot_results", "agents_seen", "hand_check",
         "highlights", "by_month", "commit_search", "pace", "rewrites", "rewrites_by_year",
         "catalogue", "star_history", "catalogue_summary", "rewrites_found", "awards",
-        "arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens",
+        "arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens", "star_curves",
     }
     # The catalogue is built without the pilot: a column named after one of its nodes would run it.
     assert all(set(nodes[name]["deps"]) <= CATALOGUE for name in CATALOGUE)
@@ -256,11 +256,12 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
                 [c if isinstance(c, str) else c["name"] for c in ws.query("select * from suspect_list")["columns"]],
                 ws.query("select totals.split(' ')[-1], last_day from star_race")["rows"],
                 ws.query("select sum(reached_1000), sum(within_a_week) from fast_starts")["rows"],
+                ws.query("select totals, last_day from star_curves")["rows"],
             )
         finally:
             ws.store.close()
 
-    rows, bait, agents, languages, summary, awards, fastest, packed, unsafe, cards, fakes, listed, race, starts = asyncio.run(run())
+    rows, bait, agents, languages, summary, awards, fastest, packed, unsafe, cards, fakes, listed, race, starts, curves = asyncio.run(run())
     # The owner who opted out has no row.
     assert rows == [["built", "AI-built", 10, 9, 1, 12], ["few", "Suspected malware", 3, 3, 1, 5], ["none", "No marks", 10, 0, 1, 12], ["old", "Older project", 10, 9, 1, 12]]
     # The web app links to every card, so no bait is among them.
@@ -268,6 +269,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
     # The suspects are listed with the reason and without an address.
     assert fakes == [[True, True, True]] and listed == ["repo", "stars", "created", "reason"]
     assert race == [["1500", "2026-12-23"]] and starts == [[1, 1]]
+    assert curves == [["1500", "2026-12-23"]]
     # Bait is named with the reason, and not linked to.
     assert bait == [[True, True, 0]]
     assert agents == [[["Claude", "Cursor"]]]
@@ -402,3 +404,18 @@ def test_who_is_suspected_of_malware():
     assert "file-installer.cc" in why["reported/app"] and "same files" in why["Bait0/app"]
     # A few accounts with the same files are no campaign.
     assert set(suspects.reasons(dict(list(crowd.items())[:19]))) == set()
+
+
+def test_a_projects_page_shows_a_strangers_words_as_text():
+    spec = importlib.util.spec_from_file_location("slopdex_pages", EXAMPLE / "tools" / "pages.py")
+    pages = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pages)
+    p = {"repo": "a-b/c.d", "built": True, "stars": 1234, "about": '"><script>alert(1)</script> {repo}'}
+    text = pages.page(p, "https://exuvia.run/demos/slopdex/")
+    assert "<script" not in text and "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt; {repo}" in text
+    assert 'content="https://exuvia.run/demos/slopdex/p/a-b/c.d/card.png"' in text and 'url=../../../#project=a-b/c.d"' in text
+    # Without an address there is no picture to name.
+    assert "og:image" not in pages.page(p | {"about": ""}, None) and "AI-built, with 1,234 stars." in pages.page(p | {"about": ""}, None)
+    assert not pages.NAME.fullmatch('a/b"c') and not pages.NAME.fullmatch("a/../b")
+    # The view leads to these pages for the same projects.
+    assert f"OWN_PAGE = {pages.STARS};" in (EXAMPLE / "views" / "this_year_in_slop" / "data.ts").read_text(encoding="utf-8")

@@ -69,11 +69,22 @@ names are text and never links.
 | `language_shift` | Which languages, 2025 against 2026. |
 | `fakes`, `suspect_list` | How much of the newest month is suspected malware, and which projects. |
 | `specimens` | A card for each AI-built and AI-heavy project. |
+| `star_curves` | The stars, week by week, of those with 1,000 or more. |
 
 ```bash
 cd examples/slopdex
-uvx exuvia run . star_race fast_starts arrivals first_month recompiled language_shift fakes suspect_list specimens
+uvx exuvia run . star_race fast_starts arrivals first_month recompiled language_shift fakes suspect_list specimens star_curves
 uvx exuvia serve .
+```
+
+Every project has a page (`#project=owner/name`), and every owner a *Year in
+Slop* (`#year=owner`) with a picture to save. A link to one of them shows the
+report's picture where it is shared. `tools/pages.py` gives the projects with
+1,000 stars or more a page with a picture of their own, and makes the README
+badges. It runs after `exuvia publish-view`, on the folder that made:
+
+```bash
+uv run --with pillow python examples/slopdex/tools/pages.py examples/slopdex dist https://example.com/slopdex/
 ```
 
 `uv run --with fonttools --with brotli python tools/fonts.py` makes its

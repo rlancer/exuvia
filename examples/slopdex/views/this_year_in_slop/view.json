@@ -4,5 +4,5 @@
   "runtime": "react",
   "entry": "App.tsx",
   "card": "card.png",
-  "reads": ["arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens"]
+  "reads": ["arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens", "star_curves"]
 }
