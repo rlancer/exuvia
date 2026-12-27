@@ -38,7 +38,12 @@ def ask(http: httpx.Client, path: str, **params) -> list[dict] | None:
             if left < LEFT_FOR_OTHERS and reset > 0:
                 print(f"Waiting {reset:.0f} s: {left} calls left this hour", flush=True)
                 time.sleep(reset)
-            return r.json()
+            try:
+                return r.json()
+            except ValueError as e:
+                problem = f"the answer does not parse: {e}"
+                time.sleep(2**attempt)
+                continue
         if r.status_code in (404, 451):  # gone since
             return None
         problem = f"{r.status_code}: {r.text[:200]}"
