@@ -11,6 +11,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -269,3 +270,32 @@ def test_a_month_with_too_many_projects_is_halved():
 
     assert len(find(GitHub(), start, end)) == 2600
     assert months(datetime(2026, 12, 27, tzinfo=timezone.utc))[-1] == (datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 27, tzinfo=timezone.utc))
+
+
+def test_a_throttled_query_waits_and_is_not_split(monkeypatch):
+    spec = importlib.util.spec_from_file_location("slopdex_github", EXAMPLE / "lib" / "github.py")
+    github = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(github)
+    monkeypatch.setenv("GITHUB_TOKEN", "x")
+    now, slept = [1000.0], []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(github.time, "time", lambda: now[0])
+    monkeypatch.setattr(github.time, "sleep", sleep)
+    slow_down = httpx.Response(403, json={"message": "You have exceeded a secondary rate limit"})
+    answers = [slow_down, slow_down, httpx.Response(200, json={"data": {"rateLimit": {"cost": 1, "remaining": 5}, "x": 1}})]
+    client = github.GitHub()
+    client.http = httpx.Client(transport=httpx.MockTransport(lambda request: answers.pop(0)))
+    assert client.query("{ x }") == {"x": 1}
+    assert [s for s in slept if s] == [60, 120]
+
+    client.http = httpx.Client(transport=httpx.MockTransport(lambda request: slow_down))
+    with pytest.raises(github.Throttled):
+        client.query("{ x }")
+    # A query that is too much for GitHub is the caller's to split.
+    client.http = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(502, text="too slow")))
+    with pytest.raises(RuntimeError):
+        client.query("{ x }")

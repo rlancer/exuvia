@@ -3,6 +3,10 @@ name: Slopdex pilot
 # examples/slopdex: reads a random sample of public repositories through
 # GitHub's API with the job's own token, and puts what it found in the run's
 # summary. The outputs are kept as an artifact, and nothing is deployed.
+#
+# A push tries it on 60 repositories, without `commit_search` and what reads
+# it: GitHub turns the token away for a while after a few of those in an hour,
+# and the repository's other workflows have the same token.
 
 on:
   push:
@@ -50,15 +54,17 @@ jobs:
       - name: Read the sample
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          SAMPLE_SIZE: ${{ inputs.sample_size || '500' }}
+          SAMPLE_SIZE: ${{ inputs.sample_size || '60' }}
           SEED: ${{ inputs.seed || '2026' }}
-        run: uvx exuvia run . pilot_results agents_seen hand_check highlights rewrites_by_year --param "sample_size=$SAMPLE_SIZE" --param "seed=$SEED"
+          YEAR: ${{ github.event_name == 'workflow_dispatch' && 'highlights' || '' }}
+        # YEAR is a node's name or nothing.
+        run: uvx exuvia run . pilot_results agents_seen hand_check rewrites_by_year ${YEAR:+"$YEAR"} --param "sample_size=$SAMPLE_SIZE" --param "seed=$SEED"
 
       # What did run is worth having when a node failed.
       - name: Report
         if: ${{ !cancelled() }}
         env:
-          SAMPLE_SIZE: ${{ inputs.sample_size || '500' }}
+          SAMPLE_SIZE: ${{ inputs.sample_size || '60' }}
           SEED: ${{ inputs.seed || '2026' }}
         run: uvx --from exuvia python tools/report.py "$SAMPLE_SIZE" "$SEED" | tee -a "$GITHUB_STEP_SUMMARY"
 
