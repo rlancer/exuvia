@@ -35,7 +35,7 @@ from .http_util import (
 from .npm import NpmError
 from .outputs import json_limit, output_parts, say_truncated
 from .routes_base import Ctx, FileWrite
-from .routes_data import QueryExport, QueryReq, _export_format, _export_output, _table_export
+from .routes_data import QueryExport, QueryReq, SearchReq, _export_format, _export_output, _table_export
 
 
 class ViewRestore(BaseModel):
@@ -712,6 +712,68 @@ def view_routes(
         """``POST /views/{name}/query`` as a GET, so browsers and caches can
         revalidate with ``If-None-Match`` (304 without running DuckDB)."""
         return _run_view_query(name, sql, limit, query_params(params), geometry, v, request, ctx)
+
+    @r.post("/views/{name}/search/{node}", response_model=None)
+    def view_search(
+        name: str,
+        node: str,
+        body: SearchReq,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
+        """``POST /nodes/{node}/search`` for a view: 403 unless the view reads ``node``,
+        with full server-enforced per-reader data policy pre-filtering."""
+        from .app_policy import PolicyDeniedError, policy_search_scope
+        from .retention import OutputExpiredError
+        from .search_index import SearchConfigError
+
+        resolved = resolve_params(ctx.ws, body.params)
+        entry, rp = _resolve_view_policy(request, name, ctx, resolved)
+        try:
+            ctx.ws.view_node(name, node)
+        except KeyError as e:
+            raise HTTPException(404, f"no view {name}") from e
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        if entry is not None and node not in entry["approved_reads"]:
+            raise HTTPException(
+                403,
+                f"output {node} of view {name} is not approved for app-scoped readers; "
+                "the project owner must approve new inputs before exposing them",
+            )
+
+        allowed_doc_ids: set[int] | None = None
+        allowed_columns: set[str] | None = None
+        if rp is not None:
+            if body.run_id is not None:
+                raise HTTPException(403, "historical run_id search is disabled under an active app data policy")
+            try:
+                allowed_doc_ids, allowed_columns = policy_search_scope(ctx.ws, rp, node, resolved)
+            except PolicyDeniedError as e:
+                raise HTTPException(403, str(e)) from e
+
+        try:
+            out = ctx.ws.search(
+                node,
+                body.q,
+                filters=body.filters,
+                phrase=body.phrase,
+                limit=body.limit,
+                params=resolved,
+                run_id=body.run_id if rp is None else None,
+                snippets=body.snippets,
+                allowed_doc_ids=allowed_doc_ids,
+                allowed_columns=allowed_columns,
+            )
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except SearchConfigError as e:
+            raise HTTPException(400, str(e)) from e
+        return FastJSON(out)
 
     @r.post("/views/{name}/refresh")
     async def view_refresh(name: str, body: ViewRefresh, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

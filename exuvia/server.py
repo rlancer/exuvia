@@ -643,7 +643,10 @@ _PROJECT_API_REST = re.compile(r"^/p/[^/]+/api(/.*)?$")
 _PROJECT_API = re.compile(r"^(?:/p/[^/]+)?/api(/.*)?$")
 # POSTs that read and change nothing: SQL over outputs (DuckDB, read-only),
 # and the same result as a download.
-_READ_POSTS = re.compile(r"^/(query(/export)?|views/[^/]+/(query(/export)?|external-link)|agent/[^/]+/shown/[^/]+/query|timeline/[^/]+/query(/export)?)$|^/presence$")
+_READ_POSTS = re.compile(
+    r"^/(query(/export)?|nodes/[^/]+/search|views/[^/]+/(query(/export)?|search/[^/]+|external-link)"
+    r"|agent/[^/]+/shown/[^/]+/query|timeline/[^/]+/query(/export)?)$|^/presence$"
+)
 # Opening a view re-runs its live nodes (see Workspace.refresh_view): their
 # author made them live so whoever looks at the view sees current data.
 _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")
@@ -654,7 +657,7 @@ _APP_READER_GETS = re.compile(
     r"^(/project|/view-runtime/runtime\.js"
     r"|/views/[^/]+/(bundle|data/[^/]+(/export)?|query|docs/.+|source-files/[^/]+(/(preview|download|attachments/[^/]+(/(preview|download))?))?))$"
 )
-_APP_READER_POSTS = re.compile(r"^/views/[^/]+/(query(/export)?|refresh|external-link)$")
+_APP_READER_POSTS = re.compile(r"^/views/[^/]+/(query(/export)?|search/[^/]+|refresh|external-link)$")
 
 
 def _is_push_request(request: Request) -> bool:

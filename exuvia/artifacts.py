@@ -781,6 +781,91 @@ class S3Store:
             came = f"more than {want}" if got > want else str(got)
             raise ArtifactStoreError(f"GET {key}: bytes {first}-{last} came back as {came} bytes")
 
+    def get_range(self, key: str, first: int, last: int, *, max_bytes: int = PART_BYTES) -> bytes:
+        """Fetch an exact inclusive byte range ``first..last`` of ``key`` into memory.
+
+        Reuses SigV4 / proxy signing, credential refresh, and transient 5xx
+        retries without downloading the whole object to disk.
+        """
+        if first < 0 or last < first:
+            raise ValueError(f"invalid byte range {first}-{last}")
+        want = last - first + 1
+        if want > max_bytes:
+            raise ArtifactStoreError(f"GET {key} bytes {first}-{last}: exceeds max_bytes ({max_bytes})")
+        url = self._url(key)
+        for retry in range(PART_RETRIES + 1):
+            try:
+                for attempt in range(2):
+                    headers, used = self._signed("GET", url, headers={"Range": f"bytes={first}-{last}"})
+                    with self.http.stream("GET", url, headers=headers) as res:
+                        if res.status_code >= 300:
+                            res.read()
+                            if not attempt and self._refused(res, used):
+                                continue
+                            err = _Transient if res.status_code >= 500 else ArtifactStoreError
+                            raise err(f"GET {key} bytes {first}-{last} -> {res.status_code} {res.text[:200]}")
+                        if res.status_code == 206:
+                            cr = res.headers.get("content-range") or ""
+                            if not cr.startswith(f"bytes {first}-{last}/"):
+                                raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}, got {cr!r}")
+                        elif res.status_code != 200 or first != 0:
+                            raise ArtifactStoreError(
+                                f"GET {key}: asked for bytes {first}-{last}, got status {res.status_code}"
+                            )
+                        buf = bytearray()
+                        for chunk in res.iter_bytes():
+                            buf.extend(chunk)
+                            if len(buf) > want:
+                                raise ArtifactStoreError(
+                                    f"GET {key}: bytes {first}-{last} came back as more than {want} bytes"
+                                )
+                        if len(buf) != want:
+                            raise ArtifactStoreError(
+                                f"GET {key}: bytes {first}-{last} came back as {len(buf)} bytes, expected {want}"
+                            )
+                        return bytes(buf)
+            except (httpx.TransportError, _Transient) as e:
+                if retry == PART_RETRIES:
+                    raise ArtifactStoreError(
+                        f"GET {key} bytes {first}-{last}: {type(e).__name__}: {e} (asked {retry + 1} times)"
+                    ) from e
+                time.sleep(PART_RETRY_DELAY * 2**retry)
+        raise ArtifactStoreError(f"GET {key} bytes {first}-{last}: failed")
+
+    def get_suffix(self, key: str, n_bytes: int, *, max_bytes: int = PART_BYTES) -> bytes:
+        """Fetch up to the last ``n_bytes`` of ``key`` in a single ranged GET (for footers)."""
+        if n_bytes <= 0 or n_bytes > max_bytes:
+            raise ValueError(f"invalid suffix length {n_bytes}")
+        url = self._url(key)
+        for retry in range(PART_RETRIES + 1):
+            try:
+                for attempt in range(2):
+                    headers, used = self._signed("GET", url, headers={"Range": f"bytes=-{n_bytes}"})
+                    with self.http.stream("GET", url, headers=headers) as res:
+                        if res.status_code >= 300:
+                            res.read()
+                            if not attempt and self._refused(res, used):
+                                continue
+                            err = _Transient if res.status_code >= 500 else ArtifactStoreError
+                            raise err(f"GET {key} bytes -{n_bytes} -> {res.status_code} {res.text[:200]}")
+                        if res.status_code not in (200, 206):
+                            raise ArtifactStoreError(f"GET {key} bytes -{n_bytes} -> {res.status_code}")
+                        buf = bytearray()
+                        for chunk in res.iter_bytes():
+                            buf.extend(chunk)
+                            if len(buf) > n_bytes:
+                                raise ArtifactStoreError(
+                                    f"GET {key}: suffix -{n_bytes} came back as more than {n_bytes} bytes"
+                                )
+                        return bytes(buf)
+            except (httpx.TransportError, _Transient) as e:
+                if retry == PART_RETRIES:
+                    raise ArtifactStoreError(
+                        f"GET {key} bytes -{n_bytes}: {type(e).__name__}: {e} (asked {retry + 1} times)"
+                    ) from e
+                time.sleep(PART_RETRY_DELAY * 2**retry)
+        raise ArtifactStoreError(f"GET {key} bytes -{n_bytes}: failed")
+
     def delete(self, key: str) -> None:
         res = self._request("DELETE", self._url(key))
         if res.status_code >= 300 and res.status_code != 404:

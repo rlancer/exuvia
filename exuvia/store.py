@@ -73,6 +73,7 @@ TABLES = {
     expired_at double precision, -- when superseded output payload was expired (#742); null while retained
     expired_by text,        -- who expired this run's output payload (#742)
     boundary text,          -- where its last attempt ran: server | executor | pool:<name> | runner:<label> | database | none (Workspace._place)
+    search_index text,      -- json search index sidecar descriptor (search_index.py)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -355,7 +356,7 @@ RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,"
     "authorized_by,authorized_by_user,restricted_to_user,version,partition_by,unique_key,emails,cascade_from,"
-    "receipt,expired_at,expired_by,boundary"
+    "receipt,expired_at,expired_by,boundary,search_index"
 )
 
 # Every runs column except ``project`` and ``log``: for status, output views and
@@ -365,7 +366,7 @@ RUN_NO_LOG_COLS = (
     "code_hash,inputs,artifact_id,artifact_path,kind,rows,schema,error,"
     "params,params_key,started_by,started_by_user,authorized_by,authorized_by_user,"
     "restricted_to_user,version,partition_by,unique_key,logic_hash,emails,cascade_from,"
-    "receipt,expired_at,expired_by,boundary"
+    "receipt,expired_at,expired_by,boundary,search_index"
 )
 
 _LAST_RUN_COLS = (
@@ -623,10 +624,17 @@ def _runs_add_boundary(db: Database) -> None:
         db.query("alter table runs add column boundary text")
 
 
+def _runs_add_search_index(db: Database) -> None:
+    """Step 14: declarative document search index sidecar metadata on runs."""
+    cols = db.columns("runs")
+    if cols and "search_index" not in cols:
+        db.query("alter table runs add column search_index text")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
     _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
-    _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary,
+    _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary, _runs_add_search_index,
 )
 
 
@@ -743,7 +751,7 @@ class Store:
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:
             return
-        for k in ("inputs", "schema", "receipt"):
+        for k in ("inputs", "schema", "receipt", "search_index"):
             if k in fields and not isinstance(fields[k], str) and fields[k] is not None:
                 fields[k] = json.dumps(fields[k])
         cols = ", ".join(f"{k}=?" for k in fields)
@@ -2167,7 +2175,7 @@ def _dump(obj: Any) -> Any:
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     d = dict(r)
     d.pop("project", None)
-    for k in ("inputs", "schema", "params", "emails", "cascade_from", "receipt"):
+    for k in ("inputs", "schema", "params", "emails", "cascade_from", "receipt", "search_index"):
         if d.get(k):
             d[k] = json.loads(d[k])
     return d

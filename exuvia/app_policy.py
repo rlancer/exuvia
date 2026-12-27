@@ -1444,3 +1444,66 @@ def policy_output_contains_value(
         return False
     finally:
         cur.close()
+
+
+def policy_search_scope(
+    ws: Any,
+    resolved_policy: ResolvedPolicy,
+    node: str,
+    params: dict[str, Any] | None = None,
+) -> tuple[set[int] | None, set[str] | None]:
+    """Compute ``(allowed_doc_ids, allowed_columns)`` for searching ``node`` under ``resolved_policy``.
+
+    Fail-closed invariants:
+    - Private entitlement/role nodes and outputs with ``mode`` ``"deny"`` or
+      ``"aggregate"`` raise :class:`PolicyDeniedError` (HTTP 403).
+    - ``"row_filter"`` evaluates the exact same predicates as
+      ``_build_one_relation`` against the node's raw Parquet rows (numbered
+      0..N-1) so search filters rows *before* top-k ranking.
+    - Column projections return the exact visible column set so search neither
+      filters on, matches hidden text in, nor returns restricted columns.
+    """
+    if node in resolved_policy.private_nodes:
+        raise PolicyDeniedError(f"output {node!r} is private to this app's data policy")
+    rule = resolved_policy.rule_for(node)
+    if rule is None or rule.mode in ("deny", "aggregate"):
+        raise PolicyDeniedError(f"search on output {node!r} is not permitted under this app's data policy")
+    if rule.is_unrestricted_all:
+        return None, None
+
+    resolved = ws.resolve_params(params)
+    cfg = outputs.s3_query_config()
+    allow_s3 = cfg is not None
+    paths, is_part, _ = _table_sources_for(ws, node, None, resolved, allow_direct_s3=allow_s3)
+    if not paths:
+        return set(), set()
+
+    con = outputs.outputs_connection(s3_cfg=cfg)
+    try:
+        src_expr = _read_parquet_expr(paths, is_part)
+        schema_list = _schema_of_parquet(con, src_expr)
+        src_schema = dict(schema_list)
+        cols = _select_columns_for_rules(schema_list, rule.rules, node)
+        if not cols:
+            raise PolicyDeniedError(f"no visible columns remain for output {node!r}")
+        if rule.mode == "all":
+            return None, set(cols)
+        if rule.mode == "row_filter":
+            iv_map = dict(rule.identity_values)
+            preds = [
+                _predicate_for_rule(
+                    ws, con, src_schema, r, iv_map[idx], resolved, allow_direct_s3=allow_s3, target=node
+                )
+                for idx, r in enumerate(rule.rules)
+            ]
+            where_clause = " or ".join(f"({p})" for p in preds)
+            rows = con.execute(
+                f"select _src._doc_id from ("
+                f"select (row_number() over () - 1)::integer as _doc_id, * from {src_expr}"
+                f") as _src where {where_clause}"
+            ).fetchall()
+            return {int(r[0]) for r in rows}, set(cols)
+        raise PolicyEvaluationError(f"unsupported policy mode {rule.mode!r}")
+    finally:
+        con.close()
+

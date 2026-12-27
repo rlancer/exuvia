@@ -881,6 +881,84 @@ export function useQuery(sql: string): Loaded<Table> {
   return useLoad(`${s.paramKey}|${sql}|${v}`, () => query(sql));
 }
 
+export interface SearchOptions {
+  q: string;
+  filters?: Record<string, unknown>;
+  phrase?: boolean;
+  limit?: number;
+  snippets?: boolean;
+}
+
+export interface SearchHit<T = Record<string, unknown>> {
+  score: number;
+  snippet?: string;
+  row: T;
+}
+
+export interface SearchResult<T = Record<string, unknown>> {
+  node: string;
+  run_id: string;
+  backend: "scan" | "parquet" | "split";
+  query: string;
+  total_hits: number;
+  hits: SearchHit<T>[];
+}
+
+export async function search<T = Record<string, unknown>>(node: string, opts: SearchOptions): Promise<SearchResult<T>> {
+  const q = (opts.q || "").trim();
+  const limit = Math.max(1, Math.min(200, opts.limit ?? 20));
+  if (!q) return { node, run_id: "", backend: "scan", query: opts.q, total_hits: 0, hits: [] };
+  const tbl = await table(node);
+  const all = rows<Record<string, unknown>>(tbl);
+  const terms = opts.phrase ? [q.toLowerCase()] : q.toLowerCase().split(/\s+/).filter(Boolean);
+  const scored: SearchHit<T>[] = [];
+  for (const r of all) {
+    if (opts.filters) {
+      let ok = true;
+      for (const [col, spec] of Object.entries(opts.filters)) {
+        const v = r[col];
+        if (Array.isArray(spec)) {
+          if (!spec.includes(v)) ok = false;
+        } else if (spec && typeof spec === "object") {
+          const ops = spec as Record<string, unknown>;
+          if ("eq" in ops && v !== ops.eq) ok = false;
+          if ("ne" in ops && v === ops.ne) ok = false;
+          if ("gte" in ops && (v == null || Number(v) < Number(ops.gte))) ok = false;
+          if ("gt" in ops && (v == null || Number(v) <= Number(ops.gt))) ok = false;
+          if ("lte" in ops && (v == null || Number(v) > Number(ops.lte))) ok = false;
+          if ("lt" in ops && (v == null || Number(v) >= Number(ops.lt))) ok = false;
+          if ("in" in ops && Array.isArray(ops.in) && !ops.in.includes(v)) ok = false;
+        } else if (v !== spec) {
+          ok = false;
+        }
+        if (!ok) break;
+      }
+      if (!ok) continue;
+    }
+    const hay = Object.values(r)
+      .filter((v) => typeof v === "string")
+      .join(" · ");
+    const low = hay.toLowerCase();
+    let score = 0;
+    for (const t of terms) if (low.includes(t)) score += 1;
+    if (score > 0) {
+      scored.push({
+        score,
+        snippet: opts.snippets === false ? undefined : hay.slice(0, 240),
+        row: r as T,
+      });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return { node, run_id: "", backend: "scan", query: opts.q, total_hits: scored.length, hits: scored.slice(0, limit) };
+}
+
+export function useSearch<T = Record<string, unknown>>(node: string, opts: SearchOptions): Loaded<SearchResult<T>> {
+  const s = useStore();
+  const key = JSON.stringify([s.paramKey, node, opts.q, opts.filters ?? null, Boolean(opts.phrase), opts.limit ?? 20, opts.snippets ?? true]);
+  return useLoad(`${key}|${s.versions[nodeOf(node)] ?? 0}`, () => search<T>(node, opts));
+}
+
 export function useDoc(name: string): Loaded<DocText> {
   return useLoad(`doc|${name}`, () => doc(name));
 }

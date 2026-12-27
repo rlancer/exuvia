@@ -68,6 +68,7 @@ def node(
     runs_on: str | None = None,
     publish: str | None = None,
     schema: dict[str, str] | list[str] | None = None,
+    search: str | list[str] | dict[str, Any] | None = None,
 ) -> Any:
     """Mark a function as a exuvia node.
 
@@ -149,6 +150,11 @@ def node(
             The credentials stay on the server: node code never sees them.
         schema: optional declared table schema (``{column: type}`` or
             ``[column, ...]``) validated on push uploads before committing.
+        search: declarative document search index configuration (column name,
+            list of text columns, or ``{"text": ..., "filters": [...],
+            "phrases": False, "mode": "auto"|"scan"|"parquet"|"split"}``).
+            Exuvia builds and versions the search sidecar automatically after
+            each run and picks the index tier by corpus scale under ``"auto"``.
 
     The decorator is a no-op at runtime; exuvia reads these keyword arguments
     from the source with ``ast`` so they must be literals.
@@ -173,6 +179,7 @@ def node(
             "runs_on": runs_on,
             "publish": publish,
             "schema": schema,
+            "search": search,
         }
         return f
 
