@@ -55,15 +55,23 @@ project is named, with the reason in `suspected`, and not linked to.
 
 ## The web app
 
-`views/this_year_in_slop` is a page in two parts: the yearly report, *This
-Year in Slop*, and the catalogue itself, to search and sort. `arrivals`,
-`first_month` and `specimens` are what it reads: the counts of the report, and
-a card for each AI-built and AI-heavy project. Suspected malware has no card,
-because a card is a link.
+`views/this_year_in_slop` is the yearly report, *This Year in Slop*, the
+catalogue itself, to search and sort, and the list of suspected malware, whose
+names are text and never links.
+
+| Node | What it is for |
+|---|---|
+| `arrivals` | AI-built and AI-heavy projects by month. |
+| `first_month` | How fast new projects moved, 2025 against 2026. |
+| `star_race`, `fast_starts` | The most stars week by week, and who had 1,000 within a week. |
+| `recompiled` | Projects that say they recompile or decompile something, nearly all of them games. |
+| `language_shift` | Which languages, 2025 against 2026. |
+| `fakes`, `suspect_list` | How much of the newest month is suspected malware, and which projects. |
+| `specimens` | A card for each AI-built and AI-heavy project. |
 
 ```bash
 cd examples/slopdex
-uvx exuvia run . arrivals first_month specimens
+uvx exuvia run . star_race fast_starts arrivals first_month recompiled language_shift fakes suspect_list specimens
 uvx exuvia serve .
 ```
 

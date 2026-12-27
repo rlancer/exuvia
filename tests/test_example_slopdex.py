@@ -22,7 +22,9 @@ from exuvia.workspace import Workspace
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "slopdex"
 
-CATALOGUE = {"catalogue", "star_history", "catalogue_summary", "rewrites_found", "awards", "arrivals", "first_month", "specimens"}
+CATALOGUE = {"catalogue", "star_history", "catalogue_summary", "rewrites_found", "awards"} | {
+    "arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens",
+}
 
 # GitHub in place of the network: two repositories in every window of time,
 # with commits the way the repository's id says.
@@ -150,7 +152,7 @@ def test_project_structure():
         "pool", "history", "projects", "pilot_results", "agents_seen", "hand_check",
         "highlights", "by_month", "commit_search", "pace", "rewrites", "rewrites_by_year",
         "catalogue", "star_history", "catalogue_summary", "rewrites_found", "awards",
-        "arrivals", "first_month", "specimens",
+        "arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens",
     }
     # The catalogue is built without the pilot: a column named after one of its nodes would run it.
     assert all(set(nodes[name]["deps"]) <= CATALOGUE for name in CATALOGUE)
@@ -250,15 +252,22 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
                 ws.query("select (select count(*) from specimens) = count(*), sum(ai_built) from (select repo from catalogue where label in ('AI-built', 'AI-heavy')), (select sum(ai_built + ai_heavy) as ai_built from arrivals) group by all")["rows"],
                 ws.query("select count(*) from specimens join catalogue using (repo) where suspected is not null or catalogue.url is null or label not in ('AI-built', 'AI-heavy')")["rows"],
                 ws.query("select distinct agents, marked_pct from specimens")["rows"],
+                ws.query("select suspects_all = (select count(*) from suspect_list), suspects_all > 0, suspects <= how_many from fakes")["rows"],
+                [c if isinstance(c, str) else c["name"] for c in ws.query("select * from suspect_list")["columns"]],
+                ws.query("select totals.split(' ')[-1], last_day from star_race")["rows"],
+                ws.query("select sum(reached_1000), sum(within_a_week) from fast_starts")["rows"],
             )
         finally:
             ws.store.close()
 
-    rows, bait, agents, languages, summary, awards, fastest, packed, unsafe, cards = asyncio.run(run())
+    rows, bait, agents, languages, summary, awards, fastest, packed, unsafe, cards, fakes, listed, race, starts = asyncio.run(run())
     # The owner who opted out has no row.
     assert rows == [["built", "AI-built", 10, 9, 1, 12], ["few", "Suspected malware", 3, 3, 1, 5], ["none", "No marks", 10, 0, 1, 12], ["old", "Older project", 10, 9, 1, 12]]
     # The web app links to every card, so no bait is among them.
     assert packed[0][0] is True and unsafe == [[0]] and cards == [["Claude, Cursor", 90]]
+    # The suspects are listed with the reason and without an address.
+    assert fakes == [[True, True, True]] and listed == ["repo", "stars", "created", "reason"]
+    assert race == [["1500", "2026-12-23"]] and starts == [[1, 1]]
     # Bait is named with the reason, and not linked to.
     assert bait == [[True, True, 0]]
     assert agents == [[["Claude", "Cursor"]]]
