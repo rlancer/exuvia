@@ -83,8 +83,8 @@ def card(p: dict, to: Path) -> None:
     label = "AI-built" if p["built"] else "AI-heavy"
     d.rounded_rectangle((60, 316, 1140, 432), 22, fill=INK)
     d.text((92, 374), label, font=fonts("bowlby", 44), fill=SCREEN, anchor="lm")
-    agents = " and ".join(p["agents"].rsplit(", ", 1))
-    tracks = f"{p['marked_pct']}% of recent eligible commits marked · {agents}"
+    agents = " and ".join(p["agents"].rsplit(", ", 1)) if p["agents"] else ""
+    tracks = f"{p['marked_pct']}% of recent commits marked" + (f" · {agents}" if agents else "")
     small = next(f for size in range(32, 0, -1) if (f := fonts("hanken", size, 600)).getlength(tracks) <= 730)
     d.text((1108, 374), tracks, font=small, fill=WHITE, anchor="rm")
     facts = [(f"{p['stars']:,}", "stars"), (f"{p['first_month']:,}", "commits in its first month"), (p["created"][:4], "born")]

@@ -55,8 +55,11 @@ positive share below 50%, and No marks means zero. These are shorthand for
 recent credits. They cannot tell who originally built the project, whether
 uncredited work used AI, or what fraction of the code was generated.
 
-- `lib/marks.py` checks author accounts, co-author and assistance trailers,
-  and dedicated credit lines. Model-only credits are stored separately.
+- `lib/marks.py` checks author accounts, co-author and assistance trailers
+  (including parenthetical notes and `<model> via <tool>` forms), and
+  dedicated credit lines. Model-only trailers (such as `Assisted-by:
+  claude-opus-5.6` or `Co-authored-by: GPT-5`) count toward `commits_marked`
+  and are stored in `model_credits`, without guessing a platform in `agents`.
   `agent_counts` follows the order of `agents`. A multi-agent commit counts
   once per credited platform but only once in `commits_marked`.
 - `early_marked` and `early_read` use the newest 100 commits **within**

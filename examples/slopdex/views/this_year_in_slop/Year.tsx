@@ -26,7 +26,7 @@ function kindOf(list: Specimen[], stars: number): Summary["kind"] {
   if (list.length >= 5) return { name: "The Whole Herd", why: `${count(list.length)} projects, all of them out at once.` };
   if (busiest.first_month >= 1000) return { name: "The Night Shift", why: `${count(busiest.first_month)} commits in one project’s first month.` };
   if (quickest < 1) return { name: "The Early Bird", why: "A first release within a day." };
-  if (turns >= 30) return { name: "The Good Listener", why: `Mark status changed ${count(turns)} times across recent eligible commits.` };
+  if (turns >= 30) return { name: "The Good Listener", why: `Took turns with an agent ${count(turns)} times across recent commits.` };
   return { name: "The Steady Grazer", why: "Unhurried, content, and still shipping." };
 }
 
@@ -136,7 +136,7 @@ function Result({ year }: { year: Summary }) {
         <div>
           <h2>{kind.name}</h2>
           <p>{kind.why}</p>
-          <p>Seen in the company of {year.agents.join(", ").replace(/, ([^,]*)$/, " and $1")}.</p>
+          {year.agents.length > 0 && <p>Seen in the company of {year.agents.join(", ").replace(/, ([^,]*)$/, " and $1")}.</p>}
           <p className="buttons">
             <button className="button dark" onClick={save} aria-live="polite">
               {said || "Save the picture"}

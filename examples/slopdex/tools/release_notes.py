@@ -29,7 +29,7 @@ NOTES = """The Slopdex covers public non-fork repositories created since January
 {bait}- `slopdex.parquet` has one row per project. Open it with DuckDB, pandas or anything that reads Parquet:
   `select * from 'https://github.com/rlancer/exuvia/releases/download/slopdex-data/slopdex.parquet' where label = 'AI-built' order by stars desc`
 - `star_history.parquet` has the stars a day of the AI-built and AI-heavy projects with 1,000 stars or more, of the stars they still have.
-- `platforms.csv` counts overlapping repository and commit signals. PR links and bot authors, branch names, configuration files and model-only credits do not affect commit labels. Blank fields mean unavailable.
+- `platforms.csv` counts overlapping repository and commit signals. PR links and bot authors, branch names and configuration files do not affect commit labels; model-only trailers count toward a project's marked share without guessing a platform. Blank fields mean unavailable.
 - `manifest.json` records the source revision, coverage and file checksums.
 - `awards.csv` has candidates for the awards of *This Year in Slop*. They are not winners: nobody has looked at them yet.
 

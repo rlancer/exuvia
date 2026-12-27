@@ -75,7 +75,10 @@ BOTS = re.compile(
     r"|allcontributors|imgbot|codecov|mergify|web-flow"
 )
 MERGE = re.compile(r"^merge (pull request|branch|branches|remote-tracking|tag|commit)\b|^merge \S+ into \S+$", re.I)
-TRAILER = re.compile(r"^[ \t]*(?:co-authored-by|assisted-by|generated-by|co-developed-by):[ \t]*([^<\n]*?)[ \t]*(?:<([^>\n]*)>)?\s*$", re.I | re.M)
+TRAILER = re.compile(
+    r"^[ \t]*(co-authored-by|assisted-by|generated-by|co-developed-by):[ \t]*([^<\n]*?)[ \t]*(?:<([^>\n]*)>)?\s*$",
+    re.I | re.M,
+)
 
 _ADDRESSES = {agent: re.compile(p, re.I) for agent, p in ADDRESSES.items()}
 _NAMES = {agent: re.compile(p, re.I) for agent, p in NAMES.items()}
@@ -95,8 +98,31 @@ def _matching(patterns: dict[str, re.Pattern[str]], text: str | None) -> set[str
     return {agent for agent, p in patterns.items() if p.search(text)} if text else set()
 
 
+def _strip_trailer_note(text: str) -> str:
+    """Drop trailing parenthetical/bracket metadata or sentence notes (preserving domains like bolt.new)."""
+    return re.split(r"\s*[\(\[]|\.\s+", text.strip(), maxsplit=1)[0].rstrip(".").strip()
+
+
+def _trailer_agents(key: str, who: str, address: str) -> set[str]:
+    if credited := _account(address.strip()):
+        return credited
+    who = who.strip()
+    head = _strip_trailer_note(who)
+    credited = _matching(_NAMES, head)
+    if via := re.search(r"\bvia\s+(.+)$", who, re.I):
+        credited |= _matching(_NAMES, _strip_trailer_note(via.group(1)))
+    # Tool:model is an explicit tool credit, unlike the model name alone.
+    if who.lower().startswith("claude:claude"):
+        credited.add("Claude")
+    # Bare "Devin" in an explicit assistance trailer with no personal email
+    # (e.g. "Assisted-by: Devin (model: unknown, autonomous)"), never Co-authored-by.
+    if key.lower() != "co-authored-by" and not address.strip() and re.fullmatch(r"devin", head, re.I):
+        credited.add("Devin")
+    return credited
+
+
 def models(message: str) -> list[str]:
-    return sorted({model for who, _ in TRAILER.findall(message) for model in _matching(_MODELS, who.strip())})
+    return sorted({model for _, who, _ in TRAILER.findall(message) for model in _matching(_MODELS, who.strip())})
 
 
 def marks(message: str, name: str | None, email: str | None, login: str | None) -> dict[str, str]:
@@ -105,12 +131,8 @@ def marks(message: str, name: str | None, email: str | None, login: str | None) 
     if re.search(r"generated |claude-session:|replit-commit-author:|amp-thread-id:|made[- ]with", message, re.I):
         for agent in _matching(_LINES, message):
             found[agent] = "message"
-    for who, address in TRAILER.findall(message):
-        credited = _account(address.strip()) or _matching(_NAMES, who.strip())
-        # Tool:model is an explicit tool credit, unlike the model name alone.
-        if who.strip().lower().startswith("claude:claude"):
-            credited.add("Claude")
-        for agent in credited:
+    for key, who, address in TRAILER.findall(message):
+        for agent in _trailer_agents(key, who, address):
             found[agent] = "trailer"
     signed = _account(email) | _account(login)
     if name and name.lower().endswith("(aider)"):
@@ -126,11 +148,11 @@ def signatures(message: str, name: str | None, email: str | None, login: str | N
     """What the marks on a commit are signed with, to check them by: never a person's own name or address."""
     found = marks(message, name, email, login)
     signed = [f"{agent}: a line in the message" for agent, where in found.items() if where == "message"]
-    for who, address in TRAILER.findall(message):
+    for key, who, address in TRAILER.findall(message):
         if _account(address.strip()):
             signed.append(address.strip())
-        elif _matching(_NAMES, who.strip()) or who.strip().lower().startswith("claude:claude"):
-            signed.append(who.strip())
+        elif _trailer_agents(key, who, address) or _matching(_MODELS, who.strip()):
+            signed.append(re.split(r"\.\s+", who.strip(), maxsplit=1)[0].rstrip("."))
     signed += [s for s in (email, login) if _account(s)][:1]
     if "author" in found.values() and not (_account(email) or _account(login)):
         signed.append("(aider)" if (name or "").lower().endswith("(aider)") else str(name))
@@ -147,7 +169,7 @@ def excluded(message: str, name: str | None, email: str | None, login: str | Non
     }
     # Coding agents run inside GitHub Actions can resolve to github-actions[bot]
     # via the noreply numeric ID even when the commit explicitly credits an agent.
-    if bots and not (bots <= {"github-actions", "web-flow"} and marks(message, name, email, login)):
+    if bots and not (bots <= {"github-actions", "web-flow"} and (marks(message, name, email, login) or models(message))):
         return "bot"
     merge = parents > 1 if parents is not None else MERGE.search(message.partition("\n")[0].strip())
     if merge:
@@ -156,7 +178,9 @@ def excluded(message: str, name: str | None, email: str | None, login: str | Non
 
 
 def kind(message: str, name: str | None, email: str | None, login: str | None, parents: int | None = None) -> str:
-    return excluded(message, name, email, login, parents) or ("agent" if marks(message, name, email, login) else "unmarked")
+    return excluded(message, name, email, login, parents) or (
+        "agent" if marks(message, name, email, login) or models(message) else "unmarked"
+    )
 
 
 def classify(c: dict):
@@ -164,4 +188,5 @@ def classify(c: dict):
     who = (c["message"], author.get("name"), author.get("email"), (author.get("user") or {}).get("login"))
     skip = excluded(*who, (c.get("parents") or {}).get("totalCount"))
     found = {} if skip else marks(*who)
-    return who, skip or ("agent" if found else "unmarked"), found
+    credited = bool(found or (not skip and models(c["message"])))
+    return who, skip or ("agent" if credited else "unmarked"), found

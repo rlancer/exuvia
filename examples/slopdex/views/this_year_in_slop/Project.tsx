@@ -21,7 +21,7 @@ function Tracks({ p }: { p: Specimen }) {
   return (
     <div className="tracks">
       <p>
-        <b>{labelOf(p)}</b> {p.commits_marked} of {p.commits_read} recent eligible commits marked ({p.marked_pct}%). Credits include {agentsOf(p)}.
+        <b>{labelOf(p)}</b> {p.commits_marked} of {p.commits_read} recent commits marked ({p.marked_pct}%).{p.agents ? ` Credits include ${agentsOf(p)}.` : " Credits name models only."}
       </p>
       <span className="meter" aria-hidden="true">
         <i className={p.built ? "built" : "heavy"} style={{ width: `${p.marked_pct}%` }} />
