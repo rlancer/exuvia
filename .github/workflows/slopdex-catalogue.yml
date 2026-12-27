@@ -28,6 +28,10 @@ on:
         description: Read every month again
         type: boolean
         default: true
+      cache_prefix:
+        description: Optional cache key prefix to resume from (defaults to current collector hash)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -58,13 +62,24 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: uvx --from exuvia python tools/collect.py --sample 200
 
+      - name: Cache key
+        if: github.event_name == 'workflow_dispatch'
+        id: cache-key
+        env:
+          COLLECTOR_HASH: ${{ hashFiles('examples/slopdex/lib/**', 'examples/slopdex/tools/collect.py', 'examples/slopdex/tools/stars.py') }}
+        run: |
+          {
+            echo "key=slopdex-catalogue-v2-${COLLECTOR_HASH}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            echo "prefix=slopdex-catalogue-v2-${COLLECTOR_HASH}-"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Months already read
         if: github.event_name == 'workflow_dispatch' && !inputs.fresh
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: examples/slopdex/catalogue
-          key: slopdex-catalogue-v2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: slopdex-catalogue-v2-${{ github.sha }}-
+          key: ${{ steps.cache-key.outputs.key }}
+          restore-keys: ${{ inputs.cache_prefix || steps.cache-key.outputs.prefix }}
 
       - name: Collect
         if: github.event_name == 'workflow_dispatch'
@@ -88,7 +103,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: examples/slopdex/catalogue
-          key: slopdex-catalogue-v2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ steps.cache-key.outputs.key }}
 
       - name: Build the tables
         run: |

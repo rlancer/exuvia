@@ -27,7 +27,7 @@ where label = 'AI-built' order by stars desc
 | `awards` | Up to ten candidates for each award. Review imports, automation and suspicious star patterns before naming winners. |
 
 [The workflow](../../.github/workflows/slopdex-catalogue.yml) collects it and
-publishes the release, when somebody starts it. Start fresh for a new snapshot. Turn off `fresh` only to resume an interrupted collection at the same source revision. To do it
+publishes the release, when somebody starts it. Start fresh for a new snapshot. Turn off `fresh` only to resume an interrupted collection with the same collector code. To do it
 yourself, with `GITHUB_TOKEN` set:
 
 ```bash
