@@ -53,6 +53,8 @@ def page_of(n: dict) -> dict:
     return {
         "page_chars": len(html),
         "page_hosts": hosts[:15],
+        "page_links": sorted({re.sub(r"https?://", "hxxp//", a or b)[:160] for a, b in re.findall(r"""(https?://[^"'\s<>]*github[^"'\s<>]*)|(https?://[^"'\s<>]*file-hosting[^"'\s<>]*)""", html)})[:6],
+        "page_head": re.sub(r"https?://", "hxxp//", html)[:2900] if len(html) < 4000 else "",
         "page_copies": "clipboard" in html.lower() or "execCommand" in html,
         "page_command": bool(at),
         "page_says_run": bool(RUN.search(html)),
