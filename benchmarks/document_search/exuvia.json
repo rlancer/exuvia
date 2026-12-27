@@ -1,0 +1,46 @@
+{
+  "name": "Document search benchmarks",
+  "description": "Benchmarks general document search on object storage: brute-force Parquet scan, monolithic and segmented Parquet BM25/phrase indexes, compact HTTP-range binary splits, and embedded peer engines (SQLite FTS5, DuckDB FTS, Tantivy, bm25s).",
+  "tags": ["benchmarks", "document-search", "bm25", "parquet", "object-store", "duckdb"],
+  "params": {
+    "n_docs": {
+      "type": "integer",
+      "default": 20000,
+      "label": "Documents in corpus"
+    },
+    "words_per_doc": {
+      "type": "integer",
+      "default": 100,
+      "label": "Approximate words per document"
+    },
+    "n_queries": {
+      "type": "integer",
+      "default": 15,
+      "label": "Queries per workload"
+    },
+    "n_segments": {
+      "type": "integer",
+      "default": 8,
+      "label": "Immutable segments for incremental index"
+    },
+    "rg_rows": {
+      "type": "integer",
+      "default": 4096,
+      "label": "Row-group size for tuned Parquet postings"
+    }
+  },
+  "stages": {
+    "Corpus": {
+      "nodes": ["corpus", "queries"]
+    },
+    "Parquet indexes": {
+      "nodes": ["postings_single", "postings_pos", "postings_segmented", "term_stats"]
+    },
+    "Benchmarks": {
+      "nodes": ["bench_brute_force", "bench_parquet_local", "bench_httpfs", "bench_peers"]
+    },
+    "Summary": {
+      "nodes": ["summary"]
+    }
+  }
+}
