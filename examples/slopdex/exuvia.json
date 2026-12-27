@@ -1,0 +1,48 @@
+{
+  "name": "Slopdex",
+  "instructions": "A pilot of the Slopdex: public GitHub repositories created since 2025, and which of them were built with AI agents, told from the marks agents leave on commits. pool.repos is a random sample per stratum (creation year and star band) and pool.strata says how many repositories each stratum has on GitHub, so weigh by it before saying anything about GitHub as a whole. projects has one row per sampled repository with its label. A mark proves an agent took part in a commit; a commit without one is 'unmarked', which is not proof that a person wrote it. Only the newest 100 commits are read. Never call a project slop.",
+  "params": {
+    "sample_size": {
+      "type": "number",
+      "default": 500,
+      "description": "Repositories to read, split evenly over the strata"
+    },
+    "seed": {
+      "type": "number",
+      "default": 2026,
+      "description": "Which random sample to draw"
+    }
+  },
+  "stages": {
+    "collect": {
+      "title": "GitHub",
+      "description": "A random sample of repositories, and their newest 100 commits",
+      "nodes": [
+        "pool",
+        "history"
+      ]
+    },
+    "label": {
+      "title": "Labels",
+      "description": "Which projects are AI-built, and how fast they moved",
+      "nodes": [
+        "projects",
+        "pilot_results",
+        "agents_seen",
+        "hand_check"
+      ]
+    },
+    "year": {
+      "title": "This Year in Slop",
+      "description": "What changed on GitHub as a whole, for the video",
+      "nodes": [
+        "highlights",
+        "by_month",
+        "commit_search",
+        "pace",
+        "rewrites",
+        "rewrites_by_year"
+      ]
+    }
+  }
+}
