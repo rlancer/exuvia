@@ -182,6 +182,8 @@ def _state(
 def _kind(name: str) -> str:
     if name.endswith(".manifest.json"):
         return "multi"
+    if name.endswith((".search.parquet", ".search.xvs")):
+        return "other"
     ext = name.rpartition(".")[2]
     return {"parquet": "parquet", "json": "json", "zip": "multi"}.get(ext, "other")
 
@@ -239,6 +241,22 @@ def report(
     recorded: dict[str, dict[str, Any]] = {}  # rel path -> {node, kind, partitions, rows, finished_at, artifact_id}
     current: set[str] = set()
     latest: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _search_rel(raw_si: Any) -> tuple[str | None, str | None]:
+        if not raw_si:
+            return None, None
+        si = raw_si
+        if isinstance(si, str):
+            try:
+                si = json.loads(si)
+            except ValueError:
+                return None, None
+        if not isinstance(si, dict):
+            return None, None
+        rel = si.get("rel_path")
+        aid = si.get("artifact_id")
+        return (rel if isinstance(rel, str) and rel else None), (str(aid) if aid else None)
+
     for r in store.output_records():
         if r["artifact_path"]:
             recorded[r["artifact_path"]] = {
@@ -248,6 +266,16 @@ def report(
                 "rows": r.get("rows"),
                 "finished_at": r.get("finished_at"),
                 "artifact_id": r.get("artifact_id"),
+            }
+        si_rel, si_aid = _search_rel(r.get("search_index"))
+        if si_rel:
+            recorded[si_rel] = {
+                "node": r["node"],
+                "kind": _kind(si_rel),
+                "partitions": None,
+                "rows": None,
+                "finished_at": r.get("finished_at"),
+                "artifact_id": si_aid or Path(si_rel).stem,
             }
         latest[(r["node"], r["params_key"] or "")] = r
     chunks = store.chunk_records()
@@ -293,6 +321,9 @@ def report(
     # -- partitioned outputs & live chunks -----------------------------------
     outputs_partitioned: list[dict[str, Any]] = []
     for (node, key), r in latest.items():
+        si_rel, _ = _search_rel(r.get("search_index"))
+        if si_rel:
+            current.add(si_rel)
         if r["version"] is None:
             if r["artifact_path"]:
                 current.add(r["artifact_path"])

@@ -133,14 +133,14 @@ TOPICS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "nodes": (
         "Python nodes, outputs, charts, schedules, shared code in lib/, packages",
         ("files", "python", "descriptions", "outputs", "decorator", "helpers", "llm", "example", "inspect", "runs", "charts", "careful"),
-        ("list_nodes", "read_node", "write_node", "edit_node", "delete_node", "run_node", "query_data", "read_data_file", "list_runs",
+        ("list_nodes", "read_node", "write_node", "edit_node", "delete_node", "run_node", "query_data", "search_data", "read_data_file", "list_runs",
          "read_run", "cancel_run", "list_files", "read_file", "write_file", "edit_file", "delete_file",
          "list_packages", "request_packages", "rename_project", "describe_project"),
     ),
     "sql": (
         "SQL nodes: their settings, other databases, large tables",
         ("files", "sql", "connections"),
-        ("write_node", "edit_node", "run_node", "query_data"),
+        ("write_node", "edit_node", "run_node", "query_data", "search_data"),
     ),
     "views": (
         "React views (dashboards, apps): view.json, the hooks, checking them",

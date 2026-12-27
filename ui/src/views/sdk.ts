@@ -38,6 +38,9 @@ import {
   type RunRequestOptions,
   type RunRequestStatus,
   type RunResult,
+  type SearchHit,
+  type SearchOptions,
+  type SearchResult,
   type SourceFileAttachmentMeta,
   type SourceFileMeta,
   type SourceFilePreview,
@@ -58,6 +61,9 @@ export type {
   ConnectOutcome,
   ConnectResult,
   DocText,
+  SearchHit,
+  SearchOptions,
+  SearchResult,
   DocumentLocation,
   DocumentRenderer,
   ExternalLinkRef,
@@ -221,6 +227,11 @@ export async function json<T = unknown>(node: string): Promise<T> {
  * with several outputs is a schema: `<node>.<part>` and `<node>.<part>__runs`). */
 export async function query(sql: string): Promise<Table> {
   return tableFromIPC(new Uint8Array(await call("query", { sql })));
+}
+
+/** Search a read node that declares `search=...` (BM25, quoted phrases, pre-ranking filters). */
+export async function search<T = Record<string, unknown>>(node: string, opts: SearchOptions): Promise<SearchResult<T>> {
+  return (await call("search", { node, ...opts })) as SearchResult<T>;
 }
 
 /** Save data as a file: a read node's whole output (`download("prices", "xlsx")`,
@@ -483,6 +494,13 @@ export function useQuery(sql: string): Loaded<Table> {
   const s = useStore();
   const v = s.view.reads.map((n) => s.versions[n] ?? 0).join(",");
   return useLoad(`${sql}|${v}`, () => query(sql));
+}
+
+/** Full-text search over a read node declaring `search=...`; reloads when query, options, or the node's output change. */
+export function useSearch<T = Record<string, unknown>>(node: string, opts: SearchOptions): Loaded<SearchResult<T>> {
+  const s = useStore();
+  const key = JSON.stringify([node, opts.q, opts.filters ?? null, Boolean(opts.phrase), opts.limit ?? 20, opts.snippets ?? true]);
+  return useLoad(`${key}|${s.versions[nodeOf(node)] ?? 0}`, () => search<T>(node, opts));
 }
 
 /** A project document's Markdown, `{name, title, text}`, for one listed in `docs` in the view.json; read when the view opens. */

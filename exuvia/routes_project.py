@@ -182,6 +182,15 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         that fails, or an input it rejects, is still a 200 with ``ok: false``
         and ``text`` saying why, for the calling model to read. Changes and
         runs are recorded as ``X-Exuvia-Origin``'s (default ``api``)."""
+        from .routes_data import _deny_link_if_policy_protected
+
+        if name in ("query_data", "search_data", "read_run", "read_timeline"):
+            node_arg = (
+                args.get("node").strip()
+                if name == "search_data" and isinstance(args, dict) and isinstance(args.get("node"), str) and args.get("node").strip()
+                else None
+            )
+            _deny_link_if_policy_protected(request, ctx, node_arg)
         if not any(t["name"] == name for t in TOOLS):
             raise HTTPException(404, f"no tool {name}")
         origin = clean_origin(request.headers.get("x-exuvia-origin"), "api")

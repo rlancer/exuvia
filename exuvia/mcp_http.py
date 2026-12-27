@@ -101,9 +101,40 @@ def _tool_defs() -> list[dict[str, Any]]:
     ]
 
 
+def _link_policy_denial(app_access: Any, pid: str | None, name: str, args: dict[str, Any]) -> str | None:
+    """Refuse anonymous share links calling raw data-reading MCP tools on policy-protected projects."""
+    if app_access is None or not pid or name not in ("query_data", "search_data", "read_run", "read_timeline"):
+        return None
+    from . import auth
+
+    ident = auth.current()
+    if ident is None or ident.method != "link":
+        return None
+    protected = app_access.protected_nodes(pid)
+    if not protected:
+        return None
+    if name == "search_data":
+        raw_node = args.get("node") if isinstance(args, dict) else None
+        node = raw_node.strip() if isinstance(raw_node, str) and raw_node.strip() else None
+        if node is not None and node not in protected:
+            return None
+        if node is not None:
+            return (
+                f"PERMISSION: anonymous share links cannot access policy-protected output {node}; "
+                "sign in with an authorized account"
+            )
+    return (
+        "PERMISSION: anonymous share links cannot query projects with data-policy-protected outputs; "
+        "sign in with an authorized account"
+    )
+
+
 class ProjectBackend(Backend):
     """One loaded project: ``exuvia serve``'s own, or the hub project the
     request's path names."""
+
+    def __init__(self, app_access: Any = None):
+        self.app_access = app_access
 
     def instructions_now(self) -> str:
         return _ctx.get().agent.brief()
@@ -126,8 +157,13 @@ class ProjectBackend(Backend):
             return False, f"unknown tool: {name}"
         if not _may(_role.get(), name):
             return False, _view_only(None)
+        ctx = _ctx.get()
+        pid = ctx.ws.project_id or ctx.ws.project.root.name
+        denied = _link_policy_denial(self.app_access, pid, name, args)
+        if denied:
+            return False, denied
 
-        ok, text, extra = await _ctx.get().agent.call_tool(name, args, ORIGIN)
+        ok, text, extra = await ctx.agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
         if ok:
@@ -307,6 +343,9 @@ class HubLocalBackend(Backend):
             return False, problem
         if not _may(self.role_of(project), name):
             return False, _view_only(project)
+        denied = _link_policy_denial(getattr(self.hub, "app_access", None), project, name, args)
+        if denied:
+            return False, denied
         if needs_confirm(name):
             refused = self._unconfirmed(name, project)
             if refused:
@@ -421,11 +460,14 @@ def add_routes(app: Any, prefix: str, endpoint: McpEndpoint) -> None:
 
 
 def project_endpoint(
-    get_ctx: Callable[[dict[str, Any]], Awaitable[Any]], role: Callable[[dict[str, Any]], str | None] | None = None,
+    get_ctx: Callable[[dict[str, Any]], Awaitable[Any]],
+    role: Callable[[dict[str, Any]], str | None] | None = None,
+    *,
+    app_access: Any = None,
 ) -> McpEndpoint:
     """``role`` says what the request may do in the project (sharing.py);
     unset: everything (``exuvia serve``)."""
-    return McpEndpoint(ProjectBackend(), get_ctx, role)
+    return McpEndpoint(ProjectBackend(app_access=app_access), get_ctx, role)
 
 
 def hub_endpoint(hub: Any, role_of: Callable[[str], str | None] | None = None) -> McpEndpoint:

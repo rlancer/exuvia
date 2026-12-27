@@ -157,6 +157,13 @@ def _run_artifact_paths(
         if sf.get("rel_path"):
             non_part.add(sf["rel_path"])
 
+    si = run.get("search_index")
+    if isinstance(si, str) and si:
+        with suppress(ValueError):
+            si = json.loads(si)
+    if isinstance(si, dict) and si.get("rel_path"):
+        non_part.add(si["rel_path"])
+
     return non_part, part_chunks
 
 
@@ -201,7 +208,7 @@ def _analyze(
     now = time.time() if now is None else now
     all_runs = ws.store._q(
         "select id, node, params_key, status, finished_at, artifact_id, artifact_path, "
-        "kind, rows, version, partition_by, expired_at, expired_by "
+        "kind, rows, version, partition_by, expired_at, expired_by, search_index "
         "from runs where project=? order by finished_at desc, id desc",
         (ws.store.scope,),
     )
@@ -538,7 +545,8 @@ def apply_retention(
                 except ArtifactStoreError as e:
                     errors.append(f"remote delete {k}: {e}")
 
-    # 3. Invalidate all caches (DuckDB pools, shared preview readers, memory cache, footer cache, view cache).
+    # 3. Invalidate all caches (DuckDB pools, shared preview readers, memory cache, footer cache, search cache, view cache).
+    from . import search_index as search_mod
     from . import storage as storage_mod
 
     pid = ws.project_id or ws.project.root.name
@@ -546,6 +554,7 @@ def apply_retention(
     outputs.reset_readers()
     memory_cache().drop_project(pid)
     storage_mod.drop_footer_cache(deleted_abs)
+    search_mod.evict_search_cache([*reclaimable, *deleted_abs])
     if view_cache is not None and hasattr(view_cache, "clear"):
         view_cache.clear()
     ws.bus.publish({"type": "graph"})

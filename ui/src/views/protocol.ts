@@ -89,6 +89,7 @@ export type Method =
   | "table"
   | "json"
   | "query"
+  | "search"
   | "params"
   | "setParams"
   | "download"
@@ -101,6 +102,29 @@ export type Method =
   | "integrations"
   | "action"
   | ActionKind;
+
+export interface SearchOptions {
+  q: string;
+  filters?: Record<string, unknown>;
+  phrase?: boolean;
+  limit?: number;
+  snippets?: boolean;
+}
+
+export interface SearchHit<T = Record<string, unknown>> {
+  score: number;
+  snippet?: string;
+  row: T;
+}
+
+export interface SearchResult<T = Record<string, unknown>> {
+  node: string;
+  run_id: string;
+  backend: "scan" | "parquet" | "split";
+  query: string;
+  total_hits: number;
+  hits: SearchHit<T>[];
+}
 
 /**
  * What a view may ask the page to do, when its view.json lists it in
@@ -369,6 +393,7 @@ export interface RequestArgs {
   table: { node: string };
   json: { node: string };
   query: { sql: string };
+  search: { node: string } & SearchOptions;
   params: Record<string, never>;
   setParams: { params: Params };
   /** Save a read node's output (`node`) or a query's whole result (`sql`) as a file. */
@@ -413,6 +438,8 @@ export interface ResultOf {
   json: unknown;
   /** Arrow IPC stream bytes of the query result. */
   query: ArrayBuffer;
+  /** Ranked hits from a searchable node (`search=...`). */
+  search: SearchResult;
   params: ParamsState;
   setParams: ParamsState;
   download: null;
@@ -526,6 +553,7 @@ const METHODS: ReadonlySet<string> = new Set<Method>([
   "table",
   "json",
   "query",
+  "search",
   "params",
   "setParams",
   "download",
@@ -576,6 +604,15 @@ export function isToHost(data: unknown): data is ToHost {
       if (typeof a !== "object" || a === null) return false;
       if (d.method === "table" || d.method === "json") return typeof a.node === "string";
       if (d.method === "query") return typeof a.sql === "string";
+      if (d.method === "search")
+        return (
+          typeof a.node === "string" &&
+          typeof a.q === "string" &&
+          (a.phrase === undefined || typeof a.phrase === "boolean") &&
+          (a.limit === undefined || (typeof a.limit === "number" && Number.isInteger(a.limit) && a.limit >= 1 && a.limit <= 200)) &&
+          (a.snippets === undefined || typeof a.snippets === "boolean") &&
+          (a.filters === undefined || a.filters === null || (typeof a.filters === "object" && !Array.isArray(a.filters)))
+        );
       if (d.method === "doc") return typeof a.name === "string";
       if (d.method === "open") return (OPEN_KINDS as readonly unknown[]).includes(a.kind) && typeof a.target === "string";
       if (d.method === "openExternal")

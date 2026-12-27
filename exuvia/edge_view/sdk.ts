@@ -881,6 +881,154 @@ export function useQuery(sql: string): Loaded<Table> {
   return useLoad(`${s.paramKey}|${sql}|${v}`, () => query(sql));
 }
 
+export interface SearchOptions {
+  q: string;
+  filters?: Record<string, unknown>;
+  phrase?: boolean;
+  limit?: number;
+  snippets?: boolean;
+}
+
+export interface SearchHit<T = Record<string, unknown>> {
+  score: number;
+  snippet?: string;
+  row: T;
+}
+
+export interface SearchResult<T = Record<string, unknown>> {
+  node: string;
+  run_id: string;
+  backend: "scan" | "parquet" | "split";
+  query: string;
+  total_hits: number;
+  hits: SearchHit<T>[];
+}
+
+function _cmpFilterVal(v: unknown, target: unknown): number | null {
+  if (v == null || target == null) return null;
+  if (typeof v === "boolean" || typeof target === "boolean") {
+    return typeof v === "boolean" && typeof target === "boolean" ? (v === target ? 0 : v ? 1 : -1) : null;
+  }
+  if (typeof v === "number" && typeof target === "number") {
+    return v < target ? -1 : v > target ? 1 : 0;
+  }
+  const sv = v instanceof Date ? v.toISOString() : String(v);
+  const st = target instanceof Date ? target.toISOString() : String(target);
+  return sv < st ? -1 : sv > st ? 1 : 0;
+}
+
+export async function search<T = Record<string, unknown>>(node: string, opts: SearchOptions): Promise<SearchResult<T>> {
+  const q = (opts.q || "").trim();
+  const limit = Math.max(1, Math.min(200, opts.limit ?? 20));
+  if (!q) return { node, run_id: "", backend: "scan", query: opts.q, total_hits: 0, hits: [] };
+  const tbl = await table(node);
+  const all = rows<Record<string, unknown>>(tbl);
+
+  const phrases: string[] = [];
+  const terms: string[] = [];
+  if (opts.phrase) {
+    const p = q.toLowerCase();
+    phrases.push(p);
+    terms.push(...p.split(/\s+/).filter(Boolean));
+  } else {
+    const rest = q.replace(/"([^"]+)"/g, (_, inner: string) => {
+      const cleaned = inner.trim().toLowerCase();
+      if (cleaned) {
+        const parts = cleaned.split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) phrases.push(parts.join(" "));
+        for (const t of parts) if (!terms.includes(t)) terms.push(t);
+      }
+      return " ";
+    });
+    for (const t of rest.toLowerCase().split(/\s+/).filter(Boolean)) {
+      if (!terms.includes(t)) terms.push(t);
+    }
+  }
+  if (!terms.length) return { node, run_id: "", backend: "scan", query: opts.q, total_hits: 0, hits: [] };
+
+  const scored: SearchHit<T>[] = [];
+  for (const r of all) {
+    if (opts.filters) {
+      let ok = true;
+      for (const [col, spec] of Object.entries(opts.filters)) {
+        const v = r[col];
+        if (v == null) {
+          ok = false;
+        } else if (Array.isArray(spec)) {
+          if (!spec.some((x) => _cmpFilterVal(v, x) === 0)) ok = false;
+        } else if (spec && typeof spec === "object") {
+          const ops = spec as Record<string, unknown>;
+          if ("eq" in ops && _cmpFilterVal(v, ops.eq) !== 0) ok = false;
+          if ("ne" in ops) {
+            const c = _cmpFilterVal(v, ops.ne);
+            if (c === null || c === 0) ok = false;
+          }
+          if ("gte" in ops) {
+            const c = _cmpFilterVal(v, ops.gte);
+            if (c === null || c < 0) ok = false;
+          }
+          if ("gt" in ops) {
+            const c = _cmpFilterVal(v, ops.gt);
+            if (c === null || c <= 0) ok = false;
+          }
+          if ("lte" in ops) {
+            const c = _cmpFilterVal(v, ops.lte);
+            if (c === null || c > 0) ok = false;
+          }
+          if ("lt" in ops) {
+            const c = _cmpFilterVal(v, ops.lt);
+            if (c === null || c >= 0) ok = false;
+          }
+          if ("in" in ops && Array.isArray(ops.in) && !ops.in.some((x) => _cmpFilterVal(v, x) === 0)) ok = false;
+        } else if (_cmpFilterVal(v, spec) !== 0) {
+          ok = false;
+        }
+        if (!ok) break;
+      }
+      if (!ok) continue;
+    }
+    const hay = Object.values(r)
+      .filter((v) => typeof v === "string")
+      .join(" · ");
+    const low = hay.toLowerCase();
+    if (phrases.length && !phrases.every((p) => low.includes(p))) continue;
+    let score = 0;
+    let bestPos = -1;
+    for (const t of terms) {
+      const pos = low.indexOf(t);
+      if (pos >= 0) {
+        score += 1;
+        if (bestPos < 0 || pos < bestPos) bestPos = pos;
+      }
+    }
+    if (score > 0) {
+      let snippet: string | undefined;
+      if (opts.snippets !== false) {
+        if (bestPos < 0 || hay.length <= 240) {
+          snippet = hay.length > 240 ? `${hay.slice(0, 240)}…` : hay;
+        } else {
+          const start = Math.max(0, bestPos - 80);
+          const end = Math.min(hay.length, start + 240);
+          snippet = `${start > 0 ? "…" : ""}${hay.slice(start, end).trim()}${end < hay.length ? "…" : ""}`;
+        }
+      }
+      scored.push({
+        score,
+        snippet,
+        row: r as T,
+      });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return { node, run_id: "", backend: "scan", query: opts.q, total_hits: scored.length, hits: scored.slice(0, limit) };
+}
+
+export function useSearch<T = Record<string, unknown>>(node: string, opts: SearchOptions): Loaded<SearchResult<T>> {
+  const s = useStore();
+  const key = JSON.stringify([s.paramKey, node, opts.q, opts.filters ?? null, Boolean(opts.phrase), opts.limit ?? 20, opts.snippets ?? true]);
+  return useLoad(`${key}|${s.versions[nodeOf(node)] ?? 0}`, () => search<T>(node, opts));
+}
+
 export function useDoc(name: string): Loaded<DocText> {
   return useLoad(`doc|${name}`, () => doc(name));
 }

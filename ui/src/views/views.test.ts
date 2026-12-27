@@ -1195,5 +1195,20 @@ describe("view integrations & connect", () => {
   });
 });
 
+describe("view search protocol", () => {
+  it("validates search requests including nullable filters and limit bounds", () => {
+    const req = (args: unknown) => isToHost({ channel: CHANNEL, type: "request", id: 1, method: "search", args });
+    expect(req({ node: "docs", q: "wafer" })).toBe(true);
+    expect(req({ node: "docs", q: "wafer", filters: null, limit: 20, snippets: true })).toBe(true);
+    expect(req({ node: "docs", q: "wafer", filters: { tenant: "alice" }, limit: 200 })).toBe(true);
+    expect(req({ node: "docs", q: "wafer", limit: 0 })).toBe(false);
+    expect(req({ node: "docs", q: "wafer", limit: 201 })).toBe(false);
+    expect(req({ node: "docs", q: "wafer", limit: 1.5 })).toBe(false);
+    expect(req({ node: "docs", q: "wafer", filters: ["bad"] })).toBe(false);
+    expect(req({ q: "wafer" })).toBe(false);
+  });
+});
+
+
 
 

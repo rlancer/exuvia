@@ -661,6 +661,29 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "search_data",
+        "read_only": True,
+        "handler": "_tool_search_data",
+        "description": (
+            "Full-text BM25 / exact-phrase search over a table node that declares `search=...`. "
+            "Supports quoted phrases in `q` (or `phrase=true`), structured pre-ranking `filters` on declared filter columns, "
+            "and returns ranked hits with scores and snippets."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "node": {"type": "string", "description": "Name of the searchable node"},
+                "q": {"type": "string", "description": "Search query (supports quoted phrases like '\"supply chain\"')"},
+                "filters": {"type": "object", "description": "Optional pre-ranking filters on declared search.filters columns"},
+                "phrase": {"type": "boolean", "description": "Treat the entire query as an exact ordered phrase"},
+                "limit": {"type": "integer", "description": "Max hits to return (1-50, default 10)"},
+                "params": {"type": "object", "description": "Optional run parameters"},
+            },
+            "required": ["node", "q"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "read_data_file",
         "read_only": True,
         "editor_only": True,
@@ -1926,6 +1949,50 @@ class Agent:
                 f"\n(the first {len(res['rows'])} rows: more follow. Aggregate, count or filter in SQL rather "
                 "than reading them all)"
             )
+        return True, text, {}
+
+    async def _tool_search_data(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        node = str(args.get("node") or "").strip()
+        q = str(args.get("q") or "")
+        try:
+            raw_limit = args.get("limit")
+            if raw_limit is None:
+                limit = 10
+            elif isinstance(raw_limit, bool):
+                raise ValueError("limit must be an integer between 1 and 50")
+            else:
+                try:
+                    parsed = int(raw_limit)
+                except (TypeError, ValueError) as e:
+                    raise ValueError("limit must be an integer between 1 and 50") from e
+                if parsed < 1:
+                    raise ValueError("limit must be an integer between 1 and 50")
+                limit = min(50, parsed)
+            res = await asyncio.to_thread(
+                ws.search,
+                node,
+                q,
+                filters=args.get("filters"),
+                phrase=bool(args.get("phrase", False)),
+                limit=limit,
+                params=args.get("params"),
+                snippets=True,
+            )
+        except Exception as e:  # noqa: BLE001
+            return False, f"{type(e).__name__}: {e}", {}
+        hits = res.get("hits") or []
+        shown = _leading_rows(hits, ANSWER_MAX - 250)
+        payload = {
+            "node": res["node"],
+            "run_id": res["run_id"],
+            "backend": res["backend"],
+            "total_hits": res["total_hits"],
+            "hits": shown,
+        }
+        text = json.dumps(payload, default=str, separators=(",", ":"))
+        if len(shown) < len(hits):
+            text += f"\n(the first {len(shown)} of {len(hits)} returned hits; narrow `filters` or reduce `limit`)"
         return True, text, {}
 
     async def _tool_read_data_file(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:

@@ -1429,6 +1429,120 @@ class NodeOutputsMixin:
         """``query`` as an Arrow stream: every row unless ``limit`` is given."""
         return self._run_pooled_arrow(sql, limit, offset, self._no_table(params), params)
 
+    def search(
+        self,
+        name: str,
+        q: str,
+        *,
+        filters: dict[str, Any] | None = None,
+        phrase: bool = False,
+        limit: int = 20,
+        params: dict[str, Any] | None = None,
+        run_id: str | None = None,
+        snippets: bool = True,
+        allowed_doc_ids: set[int] | None = None,
+        allowed_columns: set[str] | None = None,
+    ) -> dict[str, Any]:
+        """Search a node's table output using its declared ``search=...`` index.
+
+        Dispatches transparently to whichever backend the run recorded (``scan``,
+        ``parquet``, or ``split`` over local disk or S3/R2/GCS byte ranges).
+        """
+        from .search_index import (
+            ArtifactStoreRangeSource,
+            LocalRangeSource,
+            SearchConfigError,
+            execute_search,
+            normalize_search_config,
+        )
+
+        ls = self._output_run(name, params, run_id)
+        if ls is None:
+            raise KeyError(f"{name} has no output yet for these parameters")
+        if ls.get("kind") != "table":
+            raise SearchConfigError(f"{name}'s output is {ls.get('kind') or 'empty'}, not a searchable table")
+
+        node_obj = self.graph.nodes.get(name)
+        search_meta = ls.get("search_index")
+        if not isinstance(search_meta, dict):
+            if node_obj is not None and node_obj.search:
+                search_meta = {
+                    "backend": "scan",
+                    "rows": int(ls.get("rows") or 0),
+                    "rel_path": None,
+                    "config": normalize_search_config(node_obj.search),
+                }
+            else:
+                raise SearchConfigError(f"{name} does not declare a search index (add search=... to the node)")
+
+        data_sources, data_remote = self.table_sources(ls)
+        if not data_sources:
+            return {
+                "node": name,
+                "run_id": ls["id"],
+                "backend": str(search_meta.get("backend") or "scan"),
+                "query": q,
+                "total_hits": 0,
+                "hits": [],
+            }
+
+        backend = str(search_meta.get("backend") or "scan")
+        rel_path = search_meta.get("rel_path")
+        index_parquet_src: str | None = None
+        index_parquet_remote = False
+        split_source = None
+
+        if rel_path is not None:
+            if not isinstance(rel_path, str):
+                raise SearchConfigError("invalid search index path")
+            from pathlib import PurePosixPath
+
+            rp = PurePosixPath(rel_path)
+            art_root = (self.project.state_dir / "artifacts").resolve()
+            resolved_sidecar = (self.project.root / rel_path).resolve()
+            if (
+                not rel_path.startswith(".exuvia/artifacts/")
+                or rp.is_absolute()
+                or ".." in rp.parts
+                or not resolved_sidecar.is_relative_to(art_root)
+            ):
+                raise PermissionError(f"invalid search index path outside project artifacts: {rel_path!r}")
+
+        if backend == "parquet" and rel_path:
+            index_parquet_src, index_parquet_remote = self.parquet_source(rel_path)
+        elif backend == "split" and rel_path:
+            local = self.project.root / rel_path
+            if local.is_file():
+                if artifact_store() is not None:
+                    with suppress(OSError):
+                        os.utime(local)
+                split_source = LocalRangeSource(local)
+            else:
+                store = artifact_store()
+                rkey = artifact_key(self.project.root.name, rel_path) if store is not None else None
+                if store is not None and rkey is not None and rel_path in self.store.stored_paths():
+                    split_source = ArtifactStoreRangeSource(store, rkey)
+                else:
+                    split_source = LocalRangeSource(Path(self._local_file(rel_path)))
+
+        return execute_search(
+            node=name,
+            run_id=ls["id"],
+            search_meta=search_meta,
+            data_sources=data_sources,
+            data_remote=data_remote,
+            q=q,
+            filters=filters,
+            phrase=phrase,
+            limit=limit,
+            snippets=snippets,
+            index_parquet_src=index_parquet_src,
+            index_parquet_remote=index_parquet_remote,
+            split_source=split_source,
+            allowed_doc_ids=allowed_doc_ids,
+            allowed_columns=allowed_columns,
+        )
+
     def _no_table(self, params: dict[str, Any] | None) -> outputs.Explain:
         """``outputs.no_table`` for a query over this project's outputs."""
         return lambda name: outputs.no_table(self, name, params)

@@ -1060,6 +1060,22 @@ async function viewQuery(view: string, sql: string, params?: Record<string, unkn
   return (await send("POST", `/api/views/${view}/query`, { sql, params: params ?? null }, ARROW_STREAM)).arrayBuffer();
 }
 
+async function viewSearch(
+  view: string,
+  node: string,
+  opts: { q: string; filters?: Record<string, unknown>; phrase?: boolean; limit?: number; snippets?: boolean },
+  params?: Record<string, unknown>,
+): Promise<unknown> {
+  return req("POST", `/api/views/${encodeURIComponent(view)}/search/${encodeURIComponent(node)}`, {
+    q: opts.q,
+    filters: opts.filters ?? null,
+    phrase: Boolean(opts.phrase),
+    limit: opts.limit ?? 20,
+    snippets: opts.snippets ?? true,
+    params: params && Object.keys(params).length ? params : null,
+  });
+}
+
 /** The path of what was shown in a conversation. */
 const shownPath = (chat: string, id: string) => `/api/agent/${encodeURIComponent(chat)}/shown/${encodeURIComponent(id)}`;
 
@@ -1255,6 +1271,8 @@ export const api = {
     req<ViewRefresh>("POST", `/api/views/${name}/refresh`, { params: Object.keys(params).length ? params : null }),
   /** DuckDB SQL that sees only the view's `reads`; the whole result as Arrow bytes. */
   viewQuery,
+  /** Full-text document search over one of the view's `reads` that declares `search=...`. */
+  viewSearch,
   /** The timeline: posts newest first, filtered by node or stage; `by_hand` adds posts from runs someone asked for. */
   timeline: (f: { nodes?: string[]; stage?: string | null; run?: string; byHand?: boolean; before?: number; limit?: number } = {}) => {
     const q = new URLSearchParams();

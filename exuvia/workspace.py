@@ -1667,6 +1667,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             try:
                 if res is not None and res["kind"] == "table":
                     self.store.append_log(run_id, f"exuvia: {res['rows']} rows, {len(res['schema'])} columns\n")
+                manifest: Any = None
                 if node.partition_by:
                     staged_path = res.get("artifact_path") if res is not None else None
                     fields, manifest, stats = await asyncio.to_thread(
@@ -1680,12 +1681,6 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                         retract=retract,
                         drop_partitions=drop_partitions,
                     )
-                    if manifest is not None:
-                        fields["version"] = await asyncio.to_thread(
-                            self.store.record_manifest,
-                            name, key, manifest, run_id,
-                            **{k: v for k, v in fields.items() if k != "version"}, finished_at=time.time(),
-                        )
                 else:
                     assert res is not None
                     keyed = await asyncio.to_thread(self._enforce_key, run_id, name, res["kind"], res.get("artifact_path"))
@@ -1698,6 +1693,33 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                         "kind": res["kind"], "rows": res["rows"], "schema": res["schema"],
                     }
                     stats["changed"] = prev is None or prev["artifact_id"] != fields["artifact_id"]
+                if node.search and fields.get("kind") == "table":
+                    try:
+                        search_meta = await asyncio.to_thread(
+                            self._build_search_index,
+                            name,
+                            node.search,
+                            kind=fields.get("kind"),
+                            artifact_path=fields.get("artifact_path"),
+                            run_stub=(
+                                {"node": name, "params_key": key, "version": fields.get("version"), "partition_by": node.partition_by}
+                                if node.partition_by and manifest is None
+                                else None
+                            ),
+                            manifest_files_override=manifest[1] if manifest is not None else None,
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        self.store.append_log(run_id, f"exuvia: search index build failed: {e}\n")
+                        self._finish(run_id, name, key, status="failed", error=f"{type(e).__name__}: {e}")
+                        return self.store.run(run_id) or {}
+                    if search_meta is not None:
+                        fields["search_index"] = search_meta
+                if node.partition_by and manifest is not None:
+                    fields["version"] = await asyncio.to_thread(
+                        self.store.record_manifest,
+                        name, key, manifest, run_id,
+                        **{k: v for k, v in fields.items() if k != "version"}, finished_at=time.time(),
+                    )
             except (PartitionError, KeyViolation, SchemaViolation) as e:
                 self.store.append_log(run_id, f"exuvia: {e}\n")
                 self._finish(run_id, name, key, status="failed", error=f"{type(e).__name__}: {e}")
@@ -2093,6 +2115,22 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     did_change = bool(pstats.get("changed", False))
                     if did_change:
                         changed_nodes.append(name)
+                    if node.search and fields.get("kind") == "table":
+                        search_meta = await asyncio.to_thread(
+                            self._build_search_index,
+                            name,
+                            node.search,
+                            kind=fields.get("kind"),
+                            artifact_path=fields.get("artifact_path"),
+                            run_stub=(
+                                {"node": name, "params_key": key, "version": fields.get("version"), "partition_by": node.partition_by}
+                                if node.partition_by and manifest is None
+                                else None
+                            ),
+                            manifest_files_override=manifest[1] if manifest is not None else None,
+                        )
+                        if search_meta is not None:
+                            fields["search_index"] = search_meta
                     receipt = {
                         "run_id": run_id,
                         "batch_id": batch_id,
@@ -2640,8 +2678,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     return self._finish(run_id, name, key, status="failed", error=post_block)
                 staged = res.artifact_path if res.kind == "table" else None
                 try:
-                    fields = await asyncio.to_thread(
-                        self._commit_partitions,
+                    fields, manifest, _ = await asyncio.to_thread(
+                        self._prepare_partitions,
                         run_id,
                         name,
                         key,
@@ -2654,6 +2692,33 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     error = redact(f"{type(e).__name__}: {e}") or ""
                     on_log(f"exuvia: the output was not stored: {error}\n")
                     return self._finish(run_id, name, key, status="failed", error=error)
+                if node.search:
+                    try:
+                        search_meta = await asyncio.to_thread(
+                            self._build_search_index,
+                            name,
+                            node.search,
+                            kind=fields.get("kind"),
+                            artifact_path=fields.get("artifact_path"),
+                            run_stub=(
+                                {"node": name, "params_key": key, "version": fields.get("version"), "partition_by": node.partition_by}
+                                if manifest is None
+                                else None
+                            ),
+                            manifest_files_override=manifest[1] if manifest is not None else None,
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        error = redact(f"{type(e).__name__}: {e}") or ""
+                        on_log(f"exuvia: search index build failed: {error}\n")
+                        return self._finish(run_id, name, key, status="failed", error=error)
+                    if search_meta is not None:
+                        fields["search_index"] = search_meta
+                if manifest is not None:
+                    fields["version"] = await asyncio.to_thread(
+                        self.store.record_manifest,
+                        name, key, manifest, run_id,
+                        **{k: v for k, v in fields.items() if k != "version"}, finished_at=time.time(),
+                    )
                 if res.source_files:
                     await asyncio.to_thread(
                         self._commit_source_files, run_id, name, key, res.source_files, source_dir=self._staging(run_id)
@@ -2690,6 +2755,21 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             if keyed:
                 res.artifact_path, res.artifact_id, res.rows = keyed
         rel = self._rel(res.artifact_path)
+        search_meta: dict[str, Any] | None = None
+        if node.search:
+            try:
+                search_meta = await asyncio.to_thread(
+                    self._build_search_index,
+                    name,
+                    node.search,
+                    kind=res.kind,
+                    artifact_path=rel,
+                )
+            except Exception as e:  # noqa: BLE001
+                _drop_unpublished(res.artifact_path, res.artifact_id)
+                error = redact(f"{type(e).__name__}: {e}") or ""
+                on_log(f"exuvia: search index build failed: {error}\n")
+                return self._finish(run_id, name, key, status="failed", error=error)
         await asyncio.to_thread(self._upload, rel)
         if res.source_files:
             await asyncio.to_thread(
@@ -2710,11 +2790,53 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             kind=res.kind,
             rows=res.rows,
             schema=res.schema,
+            search_index=search_meta,
         )
         self._save_state(run_id, name, res, full_refresh)
         await self._publish_after(run_id, name, key)
         await self._published(run_id, res, params)
         return status
+
+    def _build_search_index(
+        self,
+        name: str,
+        raw_cfg: Any,
+        *,
+        kind: str | None,
+        artifact_path: str | None,
+        run_stub: dict[str, Any] | None = None,
+        manifest_files_override: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any] | None:
+        """Build and upload a node's declarative search sidecar (if ``search=...`` is declared)."""
+        from .search_index import SearchConfigError, build_search_index
+
+        if not raw_cfg:
+            return None
+        if kind != "table":
+            raise SearchConfigError(f"{name} declares search=..., so it must return a table (got {kind or 'none'})")
+        parquet_paths: list[Path] = []
+        if manifest_files_override is not None:
+            # Match store.manifest_files()'s deterministic ORDER BY file so doc_id ordering agrees.
+            ordered = sorted(manifest_files_override, key=lambda f: str(f["file"]))
+            parquet_paths = [Path(p) for f in ordered if (p := self._local_file(f["file"]))]
+        elif run_stub is not None and run_stub.get("partition_by"):
+            files = self.manifest_files(run_stub)
+            parquet_paths = [Path(p) for f in files if (p := self._local_file(f["file"]))]
+        elif artifact_path:
+            local_p = self._local_file(artifact_path)
+            if local_p:
+                parquet_paths = [Path(local_p)]
+        out_dir = self.project.state_dir / "artifacts" / name
+        meta = build_search_index(
+            parquet_paths,
+            raw_cfg,
+            out_dir,
+            project_root=self.project.root,
+            remote_store=artifact_store() is not None,
+        )
+        if meta and meta.get("rel_path"):
+            self._upload(meta["rel_path"])
+        return meta
 
     def _commit_source_files(
         self,
@@ -3448,6 +3570,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         (local and remote), derived ``node_state``, and timeline posts so the
         project can safely be shared under ``EXUVIA_DELEGATED_OUTPUT_POLICY=private`` (#588)."""
         from . import outputs as _outputs
+        from . import search_index as _search_index
         from .artifacts import artifact_key, artifact_store, memory_cache
 
         cleared = self.store.clear_restricted_data()
@@ -3455,8 +3578,10 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         store = artifact_store()
         pid = self.project_id or self.project.root.name
         files_deleted = 0
+        deleted_abs: list[str] = []
         for rel in unreferenced:
             local = self.project.root / rel
+            deleted_abs.append(str(local.resolve()))
             if local.is_file():
                 with suppress(OSError):
                     local.unlink(missing_ok=True)
@@ -3468,6 +3593,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                         store.delete(key)
         _outputs.invalidate_project(self.project.root.name)
         memory_cache().drop_project(pid)
+        _search_index.evict_search_cache([*unreferenced, *deleted_abs])
         self.bus.publish({"type": "graph"})
         return {"ok": True, **cleared, "files_deleted": files_deleted}
 

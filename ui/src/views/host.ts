@@ -568,6 +568,13 @@ export class ViewBridge {
       case "query":
         if (source) return source.query((args as RequestArgs["query"]).sql);
         return api.viewQuery(name, (args as RequestArgs["query"]).sql, this.params.params);
+      case "search": {
+        if (source) throw new Error(source.fixed);
+        const a = args as RequestArgs["search"];
+        const refused = refusal(this.view, a.node);
+        if (refused) throw new Error(refused);
+        return (await api.viewSearch(name, a.node, a, this.params.params)) as ResultOf["search"];
+      }
       case "download": {
         if (source) throw new Error(source.fixed);
         const a = args as RequestArgs["download"];

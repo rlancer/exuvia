@@ -73,6 +73,7 @@ TABLES = {
     expired_at double precision, -- when superseded output payload was expired (#742); null while retained
     expired_by text,        -- who expired this run's output payload (#742)
     boundary text,          -- where its last attempt ran: server | executor | pool:<name> | runner:<label> | database | none (Workspace._place)
+    search_index text,      -- json search index sidecar descriptor (search_index.py)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -355,7 +356,7 @@ RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,"
     "authorized_by,authorized_by_user,restricted_to_user,version,partition_by,unique_key,emails,cascade_from,"
-    "receipt,expired_at,expired_by,boundary"
+    "receipt,expired_at,expired_by,boundary,search_index"
 )
 
 # Every runs column except ``project`` and ``log``: for status, output views and
@@ -365,7 +366,7 @@ RUN_NO_LOG_COLS = (
     "code_hash,inputs,artifact_id,artifact_path,kind,rows,schema,error,"
     "params,params_key,started_by,started_by_user,authorized_by,authorized_by_user,"
     "restricted_to_user,version,partition_by,unique_key,logic_hash,emails,cascade_from,"
-    "receipt,expired_at,expired_by,boundary"
+    "receipt,expired_at,expired_by,boundary,search_index"
 )
 
 _LAST_RUN_COLS = (
@@ -623,10 +624,17 @@ def _runs_add_boundary(db: Database) -> None:
         db.query("alter table runs add column boundary text")
 
 
+def _runs_add_search_index(db: Database) -> None:
+    """Step 14: declarative document search index sidecar metadata on runs."""
+    cols = db.columns("runs")
+    if cols and "search_index" not in cols:
+        db.query("alter table runs add column search_index text")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
     _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
-    _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary,
+    _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary, _runs_add_search_index,
 )
 
 
@@ -743,7 +751,7 @@ class Store:
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:
             return
-        for k in ("inputs", "schema", "receipt"):
+        for k in ("inputs", "schema", "receipt", "search_index"):
             if k in fields and not isinstance(fields[k], str) and fields[k] is not None:
                 fields[k] = json.dumps(fields[k])
         cols = ", ".join(f"{k}=?" for k in fields)
@@ -1118,7 +1126,7 @@ class Store:
         return data if isinstance(data, dict) else None
 
     def unstored_outputs(self) -> list[str]:
-        """Outputs recorded by successful runs that are not in the remote store yet."""
+        """Outputs recorded by successful runs (including search sidecars) not in the remote store yet."""
         rows = self._q(
             "select distinct artifact_path from runs where project=? and status='success' "
             "and artifact_path is not null "
@@ -1127,16 +1135,33 @@ class Store:
             "and file not in (select path from stored_artifacts where project=?)",
             (self.scope, self.scope, self.scope, self.scope),
         )
-        return [r["artifact_path"] for r in rows]
+        paths = [r["artifact_path"] for r in rows]
+        seen = set(paths)
+        stored = self.stored_paths()
+        for r in self._q(
+            "select search_index from runs where project=? and status='success' "
+            "and expired_at is null and search_index is not null",
+            (self.scope,),
+        ):
+            raw_si = r.get("search_index")
+            try:
+                si = json.loads(raw_si) if isinstance(raw_si, str) else raw_si
+            except ValueError:
+                continue
+            rel = si.get("rel_path") if isinstance(si, dict) else None
+            if isinstance(rel, str) and rel and rel not in stored and rel not in seen:
+                seen.add(rel)
+                paths.append(rel)
+        return paths
 
     # -- storage (storage.py) ---------------------------------------------------
     def output_records(self) -> list[dict[str, Any]]:
         """Every successful run's output, oldest first: id, node, params_key,
         artifact_id, artifact_path (null for a partitioned one), version,
-        kind, rows and finished_at."""
+        kind, rows, finished_at and search_index."""
         return self._q(
-            "select id, node, params_key, artifact_id, artifact_path, version, kind, rows, finished_at from runs "
-            "where project=? and status='success' order by queued_at",
+            "select id, node, params_key, artifact_id, artifact_path, version, kind, rows, finished_at, search_index "
+            "from runs where project=? and status='success' order by queued_at",
             (self.scope,),
         )
 
@@ -1579,7 +1604,7 @@ class Store:
 
         with self.db.transaction():
             rows = self._q(
-                "select id, node, params_key, status, artifact_path, version "
+                "select id, node, params_key, status, artifact_path, version, search_index "
                 "from runs where project=? and restricted_to_user is not null",
                 (self.scope,),
             )
@@ -1592,9 +1617,24 @@ class Store:
             rids = {r["id"] for r in rows}
             candidate_paths: set[str] = set()
             part_keys: set[tuple[str, str]] = set()
+
+            def _si_rel(raw_si: Any) -> str | None:
+                if not raw_si:
+                    return None
+                si = raw_si
+                if isinstance(si, str):
+                    try:
+                        si = json.loads(si)
+                    except ValueError:
+                        return None
+                rel = si.get("rel_path") if isinstance(si, dict) else None
+                return rel if isinstance(rel, str) and rel else None
+
             for r in rows:
                 if r.get("artifact_path"):
                     candidate_paths.add(r["artifact_path"])
+                if si_rel := _si_rel(r.get("search_index")):
+                    candidate_paths.add(si_rel)
                 if r.get("version") is not None:
                     part_keys.add((r["node"], r.get("params_key") or ""))
 
@@ -1655,6 +1695,12 @@ class Store:
                     (self.scope,),
                 )
             }
+            for r in self._q(
+                "select search_index from runs where project=? and search_index is not null",
+                (self.scope,),
+            ):
+                if si_rel := _si_rel(r.get("search_index")):
+                    still_used.add(si_rel)
             still_used.update(
                 r["file"]
                 for r in self._q("select distinct file from output_files where project=?", (self.scope,))
@@ -2167,7 +2213,7 @@ def _dump(obj: Any) -> Any:
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     d = dict(r)
     d.pop("project", None)
-    for k in ("inputs", "schema", "params", "emails", "cascade_from", "receipt"):
+    for k in ("inputs", "schema", "params", "emails", "cascade_from", "receipt", "search_index"):
         if d.get(k):
             d[k] = json.loads(d[k])
     return d

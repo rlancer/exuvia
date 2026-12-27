@@ -85,13 +85,13 @@ _RENDER_GETS = re.compile(
     r"|^/api/(project|events|view-runtime/runtime\.js"
     r"|views/[^/]+(/bundle|/packages|/data/[^/]+|/query|/docs/.+|/source-files/[^/]+(/(preview|download|attachments/[^/]+(/(preview|download))?))?)?|docs/.+)$"
 )
-_RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|refresh)$")
+_RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|search/[^/]+|refresh)$")
 _RENDER_VIEW_PATH = re.compile(r"^/api/views/([^/]+)(?:/|$)")
 _HUB_RENDER_VIEW_GET = re.compile(
     r"^/views/([^/]+)/(?:bundle|packages|data/[^/]+|query|docs/.+"
     r"|source-files/[^/]+(?:/(?:preview|download|attachments/[^/]+(?:/(?:preview|download))?))?)$"
 )
-_HUB_RENDER_VIEW_POST = re.compile(r"^/views/([^/]+)/(?:query|refresh)$")
+_HUB_RENDER_VIEW_POST = re.compile(r"^/views/([^/]+)/(?:query|search/[^/]+|refresh)$")
 # What a scoped publisher token (exp_..., publishers.py) may reach on its one
 # project: push, retract, atomic push batches, and cascade from its approved nodes.
 _PUBLISHER_POSTS = re.compile(

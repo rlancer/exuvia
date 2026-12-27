@@ -1444,3 +1444,91 @@ def policy_output_contains_value(
         return False
     finally:
         cur.close()
+
+
+def policy_search_scope(
+    ws: Any,
+    resolved_policy: ResolvedPolicy,
+    node: str,
+    params: dict[str, Any] | None = None,
+    *,
+    return_run_id: bool = False,
+) -> tuple[set[int] | None, set[str] | None] | tuple[str | None, set[int] | None, set[str] | None]:
+    """Compute ``(allowed_doc_ids, allowed_columns)`` (or ``(run_id, allowed_doc_ids, allowed_columns)``
+    when ``return_run_id=True``) for searching ``node`` under ``resolved_policy``.
+
+    Fail-closed invariants:
+    - Private entitlement/role nodes and outputs with ``mode`` ``"deny"`` or
+      ``"aggregate"`` raise :class:`PolicyDeniedError` (HTTP 403).
+    - ``"row_filter"`` evaluates the exact same predicates as
+      ``_build_one_relation`` against the node's raw Parquet rows (numbered
+      0..N-1) with a collision-free internal row-index alias so search filters
+      rows *before* top-k ranking and pins the exact evaluated ``run_id``.
+    - Column projections return the exact visible column set so search neither
+      filters on, matches hidden text in, nor returns restricted columns.
+    """
+    if node in resolved_policy.private_nodes:
+        raise PolicyDeniedError(f"output {node!r} is private to this app's data policy")
+    rule = resolved_policy.rule_for(node)
+    if rule is None or rule.mode in ("deny", "aggregate"):
+        raise PolicyDeniedError(f"search on output {node!r} is not permitted under this app's data policy")
+
+    resolved = ws.resolve_params(params)
+    cfg = outputs.s3_query_config()
+    allow_s3 = cfg is not None
+    paths, is_part, stamp = _table_sources_for(ws, node, None, resolved, allow_direct_s3=allow_s3)
+    run_id = stamp[2] if len(stamp) > 2 else None
+
+    if rule.is_unrestricted_all:
+        return (run_id, None, None) if return_run_id else (None, None)
+    if not paths:
+        return (run_id, set(), set()) if return_run_id else (set(), set())
+
+    src_expr = _read_parquet_expr(paths, is_part)
+    for attempt in range(2):
+        con = outputs.outputs_connection(s3_cfg=cfg)
+        try:
+            schema_list = _schema_of_parquet(con, src_expr)
+            src_schema = dict(schema_list)
+            cols = _select_columns_for_rules(schema_list, rule.rules, node)
+            if not cols:
+                raise PolicyDeniedError(f"no visible columns remain for output {node!r}")
+            if rule.mode == "all":
+                return (run_id, None, set(cols)) if return_run_id else (None, set(cols))
+            if rule.mode == "row_filter":
+                iv_map = dict(rule.identity_values)
+                preds = [
+                    _predicate_for_rule(
+                        ws, con, src_schema, r, iv_map[idx], resolved, allow_direct_s3=allow_s3, target=node
+                    )
+                    for idx, r in enumerate(rule.rules)
+                ]
+                where_clause = " or ".join(f"({p})" for p in preds)
+                # Pick a collision-free alias so a user column named `_doc_id` is never shadowed.
+                doc_id_col = "__exuvia_doc_id"
+                suffix = 1
+                while doc_id_col in src_schema:
+                    doc_id_col = f"__exuvia_doc_id_{suffix}"
+                    suffix += 1
+                did = _ident(doc_id_col)
+                rows = con.execute(
+                    f"select _src.{did} from ("
+                    f"select (row_number() over () - 1)::integer as {did}, * from {src_expr}"
+                    f") as _src where {where_clause}"
+                ).fetchall()
+                allowed_ids = {int(r[0]) for r in rows}
+                return (run_id, allowed_ids, set(cols)) if return_run_id else (allowed_ids, set(cols))
+            raise PolicyEvaluationError(f"unsupported policy mode {rule.mode!r}")
+        except PolicyDeniedError:
+            raise
+        except Exception as e:
+            if not attempt and outputs.refresh_s3_credentials(e, cfg):
+                outputs.reset_readers()
+                cfg = outputs.s3_query_config()
+                allow_s3 = cfg is not None
+                continue
+            raise PolicyEvaluationError(f"failed to evaluate search policy for {node!r}: {e}") from e
+        finally:
+            con.close()
+    raise PolicyEvaluationError(f"failed to evaluate search policy for {node!r}")
+
