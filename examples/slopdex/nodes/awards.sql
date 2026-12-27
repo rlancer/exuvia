@@ -1,15 +1,16 @@
 -- Candidates for the awards of This Year in Slop: the first ten of each, among projects created in the report's year that are AI-built or AI-heavy.
+-- When a star was given is not known: GitHub does not tell a workflow's token.
 -- Candidates and not winners: stars can be bought and labels can be wrong, so a person looks at each before it is named.
 with year as (select max(year(created_at)) as y from catalogue where month(created_at) = 12 and day(created_at) > 15),
 ours as (
-  select c.*, date_diff('minute', created_at, thousandth_star_at) / 1440.0 as days_to_1000
+  select c.*, stars / greatest(date_diff('hour', created_at, read_at) / 24.0, 1) as stars_a_day
   from catalogue c, year
   where label in ('AI-built', 'AI-heavy') and year(created_at) = y and not archived
 ),
 entries as (
   select 1 as place, 'Most stars, AI-built' as award, repo, stars::double as score, 'stars' as unit from ours where label = 'AI-built'
   union all
-  select 2, 'Fastest to 1,000 stars', repo, -days_to_1000, 'days' from ours where days_to_1000 > 0
+  select 2, 'Fastest rising', repo, stars_a_day, 'stars a day since it was created' from ours where stars >= 1000
   union all
   select 3, 'Busiest first month', repo, commits_first_30_days, 'commits in 30 days' from ours
   union all

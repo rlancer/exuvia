@@ -42,10 +42,6 @@ class GitHub:
         if "u0: user" in query:
             year = datetime.now().year
             return {alias: {"createdAt": f"{year if login == 'new' else 2015}-01-05T00:00:00Z"} for alias, login in re.findall(r'(u\\d+): user\\(login: "(\\w+)"', query)}
-        if "stargazers" in query:  # the page is the cursor, and page 9 is the last
-            pages = re.findall(r'(r\\d+): node.*?after: (null|"\\d+")', query)
-            page = lambda after: 0 if after == "null" else int(after.strip('"'))
-            return {alias: {"stargazers": {"pageInfo": {"hasNextPage": page(p) < 9, "endCursor": str(page(p) + 1)}, "edges": [{"starredAt": f"2026-02-{page(p) + 2:02d}T00:00:00Z"}] * 100}} for alias, p in pages}
         if "month1" in query:
             asked = re.findall(r'(r\\d+): node\\(id: "(.*?)"', query)
             made = {alias: self.repo(id) for alias, id in asked}
@@ -228,7 +224,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
             ws.bus.bind(asyncio.get_running_loop())
             await ws.run(sorted(CATALOGUE))
             return (
-                ws.query("select distinct split_part(repo, '-', 1) as how, label, commits_read, commits_marked, people, commits_first_30_days, date_diff('day', created_at, thousandth_star_at) from catalogue order by 1")["rows"],
+                ws.query("select distinct split_part(repo, '-', 1) as how, label, commits_read, commits_marked, people, commits_first_30_days from catalogue order by 1")["rows"],
                 ws.query("select distinct agents from catalogue where label = 'AI-built'")["rows"],
                 ws.query("select distinct into_language from rewrites_found")["rows"],
             )
@@ -236,8 +232,8 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
             ws.store.close()
 
     rows, agents, languages = asyncio.run(run())
-    # The owner who opted out has no row, and only the AI-built were asked for their 1,000th star.
-    assert rows == [["built", "AI-built", 10, 9, 1, 12, 10], ["few", "Too few commits", 3, 3, 1, 5, None], ["none", "No marks", 10, 0, 1, 12, None], ["old", "Older project", 10, 9, 1, 12, None]]
+    # The owner who opted out has no row.
+    assert rows == [["built", "AI-built", 10, 9, 1, 12], ["few", "Too few commits", 3, 3, 1, 5], ["none", "No marks", 10, 0, 1, 12], ["old", "Older project", 10, 9, 1, 12]]
     assert agents == [[["Claude", "Cursor"]]]
     assert languages == [["rust"]]
 

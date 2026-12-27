@@ -9,7 +9,7 @@ name: Slopdex catalogue
 # By hand only for the whole of it: that takes about four hours, most of them
 # waiting for the hourly limit. A run that ends early keeps its months in the
 # cache, and the next one carries on; `fresh` starts over. A push that touches
-# the collector tries it on 40 projects and publishes nothing.
+# the collector tries it on 200 projects and publishes nothing.
 
 on:
   push:
@@ -50,7 +50,7 @@ jobs:
         if: github.event_name == 'push'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uvx --from exuvia python tools/collect.py --sample 40
+        run: uvx --from exuvia python tools/collect.py --sample 200
 
       - name: Months already read
         if: github.event_name == 'workflow_dispatch' && !inputs.fresh
