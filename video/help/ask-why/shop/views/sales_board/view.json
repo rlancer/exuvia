@@ -1,0 +1,7 @@
+{
+  "title": "Sales board",
+  "description": "Revenue by month, for the whole shop or one region.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["monthly_sales"]
+}

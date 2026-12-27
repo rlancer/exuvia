@@ -663,14 +663,45 @@ def _frame_for_parquet(df: Any) -> Any:
     return df
 
 
+# Target ~4 MiB uncompressed per row group, clamped to [4_096, 122_880] rows:
+# narrow tables stay compact near DuckDB's 122,880-row default, while wide or
+# embedding tables split into enough row groups for multi-core DuckDB scans
+# instead of PyArrow's 1,048,576-row single-group default.
+PARQUET_ROW_GROUP_BYTES = 4 * 1024 * 1024
+PARQUET_ROW_GROUP_MIN_ROWS = 4_096
+PARQUET_ROW_GROUP_MAX_ROWS = 122_880
+
+
+def _row_group_size(df: Any) -> int:
+    """Rows per Parquet row group, sized from uncompressed Arrow row width."""
+    if _is_arrow(df):
+        rows = df.num_rows
+        if rows <= PARQUET_ROW_GROUP_MIN_ROWS:
+            return PARQUET_ROW_GROUP_MAX_ROWS
+        avg_bytes = max(1.0, df.nbytes / rows)
+    else:
+        rows = len(df)
+        if rows <= PARQUET_ROW_GROUP_MIN_ROWS:
+            return PARQUET_ROW_GROUP_MAX_ROWS
+        import pyarrow as pa
+
+        sample = df.iloc[: min(rows, 256)]
+        try:
+            avg_bytes = max(1.0, pa.Table.from_pandas(sample, preserve_index=False).nbytes / len(sample))
+        except Exception:  # noqa: BLE001 - exotic pandas dtype: fall back to safe row cap
+            return PARQUET_ROW_GROUP_MAX_ROWS
+    return max(PARQUET_ROW_GROUP_MIN_ROWS, min(PARQUET_ROW_GROUP_MAX_ROWS, int(PARQUET_ROW_GROUP_BYTES / avg_bytes)))
+
+
 def _write_parquet(df: Any, where: Any) -> None:
     """Write a table from ``_frame_for_parquet`` to a path or a file object."""
+    rgs = _row_group_size(df)
     if _is_arrow(df):
         import pyarrow.parquet as pq
 
-        pq.write_table(df, where, **PARQUET_OPTIONS)
+        pq.write_table(df, where, row_group_size=rgs, **PARQUET_OPTIONS)
     else:
-        df.to_parquet(where, index=False, engine="pyarrow", **PARQUET_OPTIONS)
+        df.to_parquet(where, index=False, engine="pyarrow", row_group_size=rgs, **PARQUET_OPTIONS)
 
 
 def _parquet_bytes(df: Any) -> bytes:
@@ -869,8 +900,9 @@ def _keep(tmp_path: Path, out_dir: Path, ext: str) -> dict[str, Any]:
 
 
 # The same choices as PARQUET_OPTIONS, in DuckDB's COPY: zstd, format v2
-# data pages and encodings, page indexes. DuckDB has no page checksums.
-DUCKDB_PARQUET = "format parquet, compression zstd, parquet_version v2, write_page_index true"
+# data pages and encodings, page indexes, and byte-bounded row groups so wide
+# or embedding tables still split across cores. DuckDB has no page checksums.
+DUCKDB_PARQUET = "format parquet, compression zstd, parquet_version v2, write_page_index true, row_group_size_bytes '8MB'"
 
 
 def _sql_literal(value: str) -> str:

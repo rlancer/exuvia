@@ -28,7 +28,27 @@ STOPWORDS = frozenset(
 
 def unit(vectors: np.ndarray) -> np.ndarray:
     vectors = vectors.astype(np.float32)
-    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+    return vectors / np.where(norms == 0, 1.0, norms)
+
+
+def _order_centres(centres: np.ndarray) -> np.ndarray:
+    """Order centroids by nearest neighbour so similar clusters sit in adjacent Parquet row groups."""
+    if len(centres) <= 2:
+        return centres
+    sims = centres @ centres.T
+    np.fill_diagonal(sims, -2.0)
+    seen = np.zeros(len(centres), dtype=bool)
+    order = np.empty(len(centres), dtype=np.intp)
+    cur = 0
+    for step in range(len(centres)):
+        order[step] = cur
+        seen[cur] = True
+        if step + 1 < len(centres):
+            row = sims[cur].copy()
+            row[seen] = -2.0
+            cur = int(np.argmax(row))
+    return centres[order]
 
 
 def cluster(vectors: np.ndarray, count: int, rounds: int = 12, sample: int = 100_000) -> np.ndarray:
@@ -41,7 +61,11 @@ def cluster(vectors: np.ndarray, count: int, rounds: int = 12, sample: int = 100
         order = np.argsort(nearest, kind="stable")
         used, starts = np.unique(nearest[order], return_index=True)
         centres[used] = unit(np.add.reduceat(points[order], starts))
-    return centres
+        if len(used) < count:
+            missing = np.setdiff1d(np.arange(count), used)
+            fit = np.einsum("ij,ij->i", points, centres[nearest])
+            centres[missing] = points[np.argsort(fit)[: len(missing)]]
+    return _order_centres(centres)
 
 
 def assign(vectors: np.ndarray, centres: np.ndarray) -> np.ndarray:

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, shadowVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -266,6 +266,15 @@ export function SidePanel({
     void chat.deliver(pendingPrompt, onPromptTaken);
   }, [chat, pendingPrompt, onPromptTaken, enabled, agent, ready, opening]);
 
+  // What was just asked is in view, also when the chat was scrolled up (to look at a chart, say).
+  // ChatLayout follows its newest message until someone scrolls away, and only its own button
+  // makes it follow again: pressed as the message is drawn, so the answer is followed too.
+  const layout = useRef<HTMLDivElement>(null);
+  const asked = items.filter((it) => it.kind === "user").length;
+  useLayoutEffect(() => {
+    if (asked) layout.current?.querySelector<HTMLElement>(".astryx-chat-layout-scroll-button button")?.click();
+  }, [asked]);
+
   // What was approved on this chat's cards and the agent has not been told: a click is a reply, so
   // it goes on from there. Sent once its turn is over and nothing it asked for since the last message waits.
   const requests = useAsked(chat.id(), items);
@@ -382,6 +391,7 @@ export function SidePanel({
           <AgentOff />
         ) : (
           <ChatLayout
+            ref={layout}
             density="compact"
             composer={
               <ChatComposer

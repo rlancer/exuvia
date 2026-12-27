@@ -1,0 +1,26 @@
+/* The page's theme variables follow exuvia's light and dark mode. */
+main { box-sizing: border-box; height: 100vh; min-height: 340px; padding: 22px 26px; display: flex; flex-direction: column; gap: 18px; font-family: var(--sans); color: var(--text); }
+nav { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: 500 13.5px var(--sans); padding: 7px 15px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
+button:hover { color: var(--text); }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+header p { margin: 0; color: var(--muted); font-size: 15px; }
+section { flex: 1; min-height: 0; display: flex; gap: clamp(4px, 1.4vw, 16px); }
+.month { flex: 1; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; text-align: center; }
+.track { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; }
+/* The tallest leaves room for its own figure above it. */
+.bar { height: calc((100% - 24px) * var(--share)); border-radius: 6px 6px 2px 2px; background: var(--accent); transition: height 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.amount { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.name { font-size: 12.5px; color: var(--muted); }
+/* As narrow as the agent's chat. */
+@media (max-width: 480px) {
+  main { padding: 14px; gap: 12px; }
+  button { font-size: 12px; padding: 5px 10px; }
+  h1 { font-size: 28px; }
+  header p { font-size: 13px; }
+  section { gap: 3px; }
+  .amount { display: none; }
+  .name { font-size: 10.5px; }
+}

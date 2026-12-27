@@ -1,0 +1,24 @@
+{
+  "title": "Ask your dashboard why",
+  "docs": "agent",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, who narrates the films too. The figures are the ones orders.mjs makes, and video.mjs stops a take that shows others.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "A number that jumps out", "pad": 0.5, "text": "There's a number on your dashboard, and you'd like to know why. So, ask it."},
+    {"id": "board", "pad": 0.5, "text": "Here's the sales board of a small shop, with a button for every region. Pick the South, and sales have more than doubled since January."},
+    {"id": "ask", "chapter": "Ask about what you see", "pad": 0.4, "text": "Why? Let's ask the agent. We don't have to say which page, or which region. The view we're looking at goes along with the question."},
+    {"id": "work", "pad": 0.3, "text": "It follows the board back to the orders behind it, and works out what changed."},
+    {"id": "answer", "pad": 0.7, "text": "And there it is, with a chart. It's espresso sets. In January, the South sold twelve. By the autumn, more than a hundred."},
+    {"id": "full", "chapter": "Check it yourself", "pad": 0.7, "text": "You don't have to take its word for it. Open the chart full screen, and you'll find the rows it was drawn from, and the query that made them."},
+    {"id": "code", "chapter": "How it knows", "pad": 0.6, "text": "So how did it know we meant the South? The view told it. One line in the view's code says what's picked, and the agent reads that with your question."},
+    {"id": "view", "chapter": "A view in the chat", "pad": 0.3, "text": "You can ask for the board itself, too."},
+    {"id": "live", "pad": 0.7, "text": "Here it is, right in the chat, and it works. Pick another region, and it follows."},
+    {"id": "november", "chapter": "When the data moves on", "pad": 0.3, "text": "Now, November's orders come in."},
+    {"id": "later", "pad": 0.7, "text": "Open that first chat again. Its chart still shows what the answer was about, and it tells you there's newer data. One click, and you see the current figures."},
+    {"id": "app", "chapter": "Ask from an app", "pad": 0.4, "text": "It works in an app as well. Open a view on its own, and if you can edit the project, there's an Ask button. Same chat, right beside your page."},
+    {"id": "west", "pad": 0.7, "text": "This time we've picked the West, so that's what the answer is about."},
+    {"id": "outro", "pad": 0.8, "text": "So, what would you ask yours?"}
+  ]
+}
