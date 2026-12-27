@@ -249,7 +249,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
 def test_a_month_with_too_many_projects_is_halved():
     sys.path.insert(0, str(EXAMPLE))
     try:
-        from lib.catalogue import find, months
+        from lib.catalogue import find, find_all, months
     finally:
         sys.path.remove(str(EXAMPLE))
         for name in [n for n in sys.modules if n == "lib" or n.startswith("lib.")]:
@@ -268,7 +268,7 @@ def test_a_month_with_too_many_projects_is_halved():
             nodes = [{"id": t.isoformat()} for t in inside[at : at + 100]]
             return {"search": {"repositoryCount": len(inside), "pageInfo": {"hasNextPage": at + 100 < min(len(inside), 1000), "endCursor": str(at + 100)}, "nodes": nodes}}
 
-    assert len(find(GitHub(), start, end)) == 2600
+    assert len(find(GitHub(), start, end)) == len(find_all(GitHub(), start, end)) == 2600
     assert months(datetime(2026, 12, 27, tzinfo=timezone.utc))[-1] == (datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 27, tzinfo=timezone.utc))
 
 

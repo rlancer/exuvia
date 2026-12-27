@@ -70,6 +70,15 @@ def find(github, start: datetime, end: datetime) -> list[dict]:
     return list({n["id"]: n for n in found if n}.values())
 
 
+def find_all(github, start: datetime, end: datetime, threads: int = 4) -> list[dict]:
+    """``find`` over several days at once."""
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    spans = [(d, min(d + timedelta(days=1), end)) for d in days if d < end]
+    with ThreadPoolExecutor(threads) as pool:
+        found = [n for some in pool.map(lambda span: find(github, *span), spans) for n in some]
+    return list({n["id"]: n for n in found}.values())
+
+
 def label(read: int, marked: int, older: bool) -> str:
     """The same rule as nodes/projects.sql."""
     if older:
