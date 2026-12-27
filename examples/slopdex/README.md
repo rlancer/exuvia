@@ -55,6 +55,7 @@ project is named, with the reason in `suspected`, and not linked to.
 
 ## The web app
 
+It is live at [exuvia.run/demos/slopdex](https://exuvia.run/demos/slopdex/).
 `views/this_year_in_slop` is the yearly report, *This Year in Slop*, the
 catalogue itself, to search and sort, and the list of suspected malware, whose
 names are text and never links.

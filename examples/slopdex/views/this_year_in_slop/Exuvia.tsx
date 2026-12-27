@@ -36,6 +36,9 @@ export function Site({ onMade }: { onMade: () => void }) {
         </a>
       )}
       <button onClick={onMade}>How it was made</button>
+      <a className="own" href="https://exuvia.run/examples/slopdex/">
+        Build your own
+      </a>
     </header>
   );
 }
