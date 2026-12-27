@@ -9,6 +9,7 @@ from UTC's. Projects that are in the file are not asked about again.
 
 from __future__ import annotations
 
+import argparse
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -62,7 +63,10 @@ def history(http: httpx.Client, repo: str) -> list[dict]:
     return sorted(rows, key=lambda row: row["day"])
 
 
-def main() -> None:
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--until", type=float, default=float("inf"), help="start nothing new after this time, in seconds since 1970")
+    args = ap.parse_args()
     projects = pd.concat([pd.read_parquet(f, columns=["repo", "label", "stars"]) for f in sorted(CATALOGUE.glob("projects-*.parquet"))])
     ours = projects[projects["label"].isin(["AI-built", "AI-heavy"]) & (projects["stars"] >= 1000)]["repo"]
     path = CATALOGUE / "stars.parquet"
@@ -70,12 +74,19 @@ def main() -> None:
     todo = sorted(set(ours) - set(known["repo"]))
     headers = {"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}", "Accept": "application/vnd.github+json", "User-Agent": "slopdex"}
     with httpx.Client(base_url="https://api.github.com", headers=headers, timeout=60, follow_redirects=True) as http, ThreadPoolExecutor(4) as threads:
-        new = [row for rows in threads.map(lambda repo: history(http, repo), todo) for row in rows]
-    rows = pd.concat([known, pd.DataFrame(new)], ignore_index=True) if new else known
-    rows["day"] = pd.to_datetime(rows["day"])
-    rows.to_parquet(path, compression="zstd", index=False)
-    print(f"{len(todo)} projects asked about, {len({row['repo'] for row in new})} with a history, {len(rows)} days in all")
+        for i in range(0, max(len(todo), 1), 50):  # the file is written at least once, if only with no rows
+            if time.time() > args.until:
+                print(f"Out of time with {len(todo) - i} projects to go: run it again to carry on.", flush=True)
+                return 3
+            new = [row for rows in threads.map(lambda repo: history(http, repo), todo[i : i + 50]) for row in rows]
+            known = pd.concat([known, pd.DataFrame(new)], ignore_index=True) if new else known
+            known["day"] = pd.to_datetime(known["day"])
+            part = path.with_suffix(".part")
+            known.to_parquet(part, compression="zstd", index=False)
+            part.replace(path)
+            print(f"{min(i + 50, len(todo))} of {len(todo)} projects, {len(known)} days in all", flush=True)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

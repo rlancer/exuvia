@@ -47,6 +47,10 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
+      # An hour before the job's end: a wait for GitHub's hourly limit fits in it.
+      - name: When to stop
+        run: echo "STOP=$(($(date +%s) + 290 * 60))" >> "$GITHUB_ENV"
+
       - name: Try it on a few
         if: github.event_name == 'push'
         env:
@@ -65,12 +69,12 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uvx --from exuvia python tools/collect.py --minutes 300
+        run: uvx --from exuvia python tools/collect.py --until "$STOP"
 
       - name: Stars a day
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uvx --from exuvia python tools/stars.py
+        run: uvx --from exuvia python tools/stars.py --until "$STOP"
 
       - name: Keep the months
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}

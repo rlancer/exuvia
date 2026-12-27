@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -221,6 +222,8 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
     tool("collect.py", "--sample", "40")
     assert [f.stat().st_mtime_ns for f in files] == before
 
+    late = subprocess.run([sys.executable, str(root / "tools" / "stars.py"), "--until", "0"], capture_output=True, text=True, env={**os.environ, "GITHUB_TOKEN": "x"})
+    assert late.returncode == 3 and "run it again" in late.stdout, late.stderr
     built = [r for f in files for r in pd.read_parquet(f)["repo"] if r.startswith("built")]
     days = pd.to_datetime(["2026-12-20", "2026-12-22", "2026-12-23"])
     pd.DataFrame({"repo": built[0], "day": days, "stars": [300, 750, 450]}).to_parquet(root / "catalogue" / "stars.parquet")
