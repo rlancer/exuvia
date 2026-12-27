@@ -31,6 +31,44 @@ export interface Specimen {
   about: string;
 }
 
+export interface Racer {
+  repo: string;
+  built: boolean;
+  totals: string;
+  first_day: string;
+  last_day: string;
+}
+export interface FastStart {
+  year: number;
+  reached_1000: number;
+  within_a_week: number;
+}
+export interface Recompiled {
+  month: string;
+  how_many: number;
+  marked: number;
+}
+export interface Shift {
+  language: string;
+  pct_2025: number;
+  pct_2026: number;
+}
+export interface Fakes {
+  month: string;
+  how_many: number;
+  suspects: number;
+  how_many_100: number;
+  suspects_100: number;
+  suspects_all: number;
+  without_forks: number;
+}
+export interface Suspect {
+  repo: string;
+  stars: number;
+  created: string;
+  reason: string;
+}
+
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 export const monthName = (n: number) => MONTHS[n - 1];
 export const monthOf = (iso: string) => `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
