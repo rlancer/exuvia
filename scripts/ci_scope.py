@@ -7,6 +7,7 @@ examples, or unreleased package changes.
 
 Subcommands:
     python3 scripts/ci_scope.py classify ...   # stdlib only; no venv needed
+    python3 scripts/ci_scope.py codeql ...     # stdlib only; no venv needed
     uv run python scripts/ci_scope.py compile <example/view> [...]
     uv run python scripts/ci_scope.py check [--base origin/main]
 """
@@ -14,6 +15,7 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -72,6 +74,45 @@ _SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _ZERO_SHA = "0" * 40
 
 
+CODEQL_LANGUAGES: tuple[str, ...] = (
+    "actions",
+    "javascript-typescript",
+    "python",
+    "rust",
+)
+
+_JS_TS_SUFFIXES: tuple[str, ...] = (
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".astro",
+    ".html",
+    ".htm",
+    ".vue",
+    ".svelte",
+)
+_JS_TS_FILENAMES: frozenset[str] = frozenset(
+    {
+        "package.json",
+        "package-lock.json",
+        "bun.lock",
+        "bun.lockb",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "tsconfig.json",
+        "jsconfig.json",
+    }
+)
+_PYTHON_SUFFIXES: tuple[str, ...] = (".py", ".pyi", ".pyw")
+_PYTHON_FILENAMES: frozenset[str] = frozenset({"pyproject.toml", "uv.lock", "setup.py", "setup.cfg"})
+_RUST_FILENAMES: frozenset[str] = frozenset({"cargo.toml", "cargo.lock", "rust-toolchain", "rust-toolchain.toml"})
+
+
 @dataclass(frozen=True)
 class Scope:
     mode: Literal["full", "docs", "example-view"]
@@ -81,11 +122,73 @@ class Scope:
     reason: str = ""
 
 
+@dataclass(frozen=True)
+class CodeqlScope:
+    languages: tuple[str, ...] = ()
+    reason: str = ""
+
+
 def _normalize_path(path: str) -> str:
     norm = path.strip().replace("\\", "/")
     while norm.startswith("./"):
         norm = norm[2:]
     return norm
+
+
+def codeql_languages_for_path(path: str) -> tuple[str, ...]:
+    """Return the CodeQL languages relevant to a single repository path."""
+    norm = _normalize_path(path)
+    if not norm:
+        return ()
+    lower = norm.lower()
+    name = lower.rsplit("/", 1)[-1]
+    langs: list[str] = []
+
+    if (lower.startswith(".github/workflows/") and lower.endswith((".yml", ".yaml"))) or lower.startswith(
+        ".github/actions/"
+    ):
+        langs.append("actions")
+
+    if (
+        lower.endswith(_JS_TS_SUFFIXES)
+        or name in _JS_TS_FILENAMES
+        or (name.startswith(("tsconfig.", "jsconfig.")) and name.endswith(".json"))
+    ):
+        langs.append("javascript-typescript")
+
+    if (
+        lower.endswith(_PYTHON_SUFFIXES)
+        or name in _PYTHON_FILENAMES
+        or (name.startswith("requirements") and name.endswith(".txt"))
+    ):
+        langs.append("python")
+
+    if lower.endswith(".rs") or name in _RUST_FILENAMES or lower.startswith(".cargo/") or "/.cargo/" in lower:
+        langs.append("rust")
+
+    return tuple(langs)
+
+
+def classify_codeql_paths(paths: Iterable[str]) -> CodeqlScope:
+    """Return the CodeQL languages touched by ``paths``."""
+    cleaned = sorted({_normalize_path(p) for p in paths if _normalize_path(p)})
+    if not cleaned:
+        return CodeqlScope(languages=(), reason="No changed files detected: skipping CodeQL.")
+
+    found: set[str] = set()
+    for p in cleaned:
+        found.update(codeql_languages_for_path(p))
+
+    ordered = tuple(lang for lang in CODEQL_LANGUAGES if lang in found)
+    if not ordered:
+        return CodeqlScope(
+            languages=(),
+            reason=f"No CodeQL-scanned languages changed across {len(cleaned)} file(s): skipping CodeQL.",
+        )
+    return CodeqlScope(
+        languages=ordered,
+        reason=f"Running CodeQL for {', '.join(ordered)} ({len(cleaned)} changed file(s)).",
+    )
 
 
 def is_docs_only_path(path: str) -> bool:
@@ -452,6 +555,76 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return subprocess.run(cmd, cwd=repo_root, env=env).returncode
 
 
+def _write_codeql_github_output(path: Path, scope: CodeqlScope) -> None:
+    def _clean(value: str) -> str:
+        return " ".join(value.splitlines()).strip()
+
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(f"languages={json.dumps(list(scope.languages))}\n")
+        fh.write(f"has_languages={'true' if scope.languages else 'false'}\n")
+        fh.write(f"reason={_clean(scope.reason)}\n")
+
+
+def _cmd_codeql(args: argparse.Namespace) -> int:
+    repo_root = Path(args.repo_root).resolve() if args.repo_root else REPO
+    scope: CodeqlScope
+
+    if args.all:
+        scope = CodeqlScope(
+            languages=CODEQL_LANGUAGES,
+            reason=f"Running CodeQL for all languages: {', '.join(CODEQL_LANGUAGES)}.",
+        )
+    elif args.languages is not None:
+        requested = [item.strip().lower() for item in args.languages.split(",") if item.strip()]
+        unknown = [item for item in requested if item not in CODEQL_LANGUAGES]
+        if unknown:
+            print(
+                f"error: unknown CodeQL language(s): {', '.join(unknown)} "
+                f"(expected subset of {', '.join(CODEQL_LANGUAGES)})",
+                file=sys.stderr,
+            )
+            return 2
+        ordered = tuple(lang for lang in CODEQL_LANGUAGES if lang in requested)
+        scope = CodeqlScope(
+            languages=ordered,
+            reason=(
+                f"Running CodeQL for requested language(s): {', '.join(ordered)}."
+                if ordered
+                else "No CodeQL languages requested: skipping CodeQL."
+            ),
+        )
+    elif args.git_range:
+        before, sep, after = args.git_range.partition("..")
+        if not sep:
+            scope = CodeqlScope(
+                languages=CODEQL_LANGUAGES,
+                reason=f"Invalid git range {args.git_range!r}: running CodeQL for all languages.",
+            )
+        else:
+            ranged = git_range_paths(before, after, repo_root=repo_root)
+            if ranged is None:
+                scope = CodeqlScope(
+                    languages=CODEQL_LANGUAGES,
+                    reason=f"Could not diff git range {before[:8]}..{after[:8]}: running CodeQL for all languages.",
+                )
+            else:
+                scope = classify_codeql_paths(ranged)
+    elif args.pr_files_stdin:
+        paths = [line.strip() for line in sys.stdin if line.strip()]
+        scope = classify_codeql_paths(paths)
+    elif args.local:
+        scope = classify_codeql_paths(local_changed_paths(args.base, repo_root=repo_root))
+    else:
+        scope = classify_codeql_paths(args.files)
+
+    print(f"languages={json.dumps(list(scope.languages))}")
+    print(f"has_languages={'true' if scope.languages else 'false'}")
+    print(scope.reason)
+    if args.github_output:
+        _write_codeql_github_output(Path(args.github_output), scope)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="CI change scope classifier and focused example-view checker.")
     parser.add_argument("--repo-root", default=None, help=argparse.SUPPRESS)
@@ -471,6 +644,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     p_cls.add_argument("--github-output", help="Append GitHub Actions outputs to this file.")
     p_cls.set_defaults(func=_cmd_classify)
+
+    p_cql = sub.add_parser("codeql", help="Select CodeQL languages relevant to changed files.")
+    cql_src = p_cql.add_mutually_exclusive_group(required=True)
+    cql_src.add_argument("--all", action="store_true", help="Select all configured CodeQL languages.")
+    cql_src.add_argument("--languages", help="Comma-separated subset of CodeQL languages to run.")
+    cql_src.add_argument("--pr-files-stdin", action="store_true", help="Read changed file paths from stdin.")
+    cql_src.add_argument("--git-range", help="Diff BASE..HEAD in git.")
+    cql_src.add_argument("--local", action="store_true", help="Inspect local branch + working tree changes.")
+    cql_src.add_argument("--files", nargs="+", help="Explicit list of changed file paths.")
+    p_cql.add_argument("--base", default="origin/main", help="Base ref for --local (default: origin/main).")
+    p_cql.add_argument("--github-output", help="Append GitHub Actions outputs to this file.")
+    p_cql.set_defaults(func=_cmd_codeql)
 
     p_cmp = sub.add_parser("compile", help="Compile one or more <example>/<view> targets.")
     p_cmp.add_argument("views", nargs="+", help="One or more <example>/<view> names.")
