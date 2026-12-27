@@ -17,12 +17,33 @@
     "collect": {
       "title": "GitHub",
       "description": "A random sample of repositories, and their newest 100 commits",
-      "nodes": ["pool", "history"]
+      "nodes": [
+        "pool",
+        "history"
+      ]
     },
     "label": {
       "title": "Labels",
       "description": "Which projects are AI-built, and how fast they moved",
-      "nodes": ["projects", "pilot_results", "agents_seen", "hand_check"]
+      "nodes": [
+        "projects",
+        "pilot_results",
+        "agents_seen",
+        "hand_check"
+      ]
+    },
+    "year": {
+      "title": "This Year in Slop",
+      "description": "What changed on GitHub as a whole, for the video",
+      "nodes": [
+        "by_month",
+        "commit_days",
+        "sayings",
+        "pace",
+        "new_builders",
+        "rewrites",
+        "rewrites_by_year"
+      ]
     }
   }
 }

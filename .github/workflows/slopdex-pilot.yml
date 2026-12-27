@@ -46,13 +46,16 @@ jobs:
           SEED: ${{ inputs.seed || '2026' }}
         run: uvx exuvia run . --param "sample_size=$SAMPLE_SIZE" --param "seed=$SEED"
 
+      # What did run is worth having when a node failed.
       - name: Report
+        if: ${{ !cancelled() }}
         env:
           SAMPLE_SIZE: ${{ inputs.sample_size || '500' }}
           SEED: ${{ inputs.seed || '2026' }}
         run: uvx --from exuvia python tools/report.py "$SAMPLE_SIZE" "$SEED" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
           name: slopdex-pilot
           path: examples/slopdex/.exuvia/

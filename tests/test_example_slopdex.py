@@ -22,13 +22,27 @@ EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "slopdex"
 # with commits the way the repository's id says.
 GITHUB = '''
 import re
+from datetime import datetime
 class GitHub:
     usage = {"calls": 1, "points": 1, "points_left": 1}
+    def counts(self, searches):
+        return {name: 310 for name in searches}
+    def search(self, what, q, results=1):
+        if "author:" in q:
+            return {"total_count": 0 if "author:new" in q else 3, "incomplete_results": False, "items": []}
+        people = [("new", "User"), ("old", "User"), ("robot", "Bot")]
+        return {"total_count": 50 if "Co-" in q else 1000, "incomplete_results": False, "items": [{"author": {"login": n, "type": t}} for n, t in people] + [{"author": None}]}
     def query(self, query, **v):
+        if "u0: user" in query:
+            year = datetime.now().year
+            return {alias: {"createdAt": f"{year if login == 'new' else 2015}-01-05T00:00:00Z"} for alias, login in re.findall(r'(u\\d+): user\\(login: "(\\w+)"', query)}
+        if "r0: node" in query:
+            created = re.findall(r'(r\\d+): node.*?since: "(.*?)"', query)
+            return {alias: {"releases": {"nodes": [{"publishedAt": at}]}, "defaultBranchRef": {"target": {"history": {"totalCount": 120}}}} for alias, at in created}
         if "q" in v:
             opens = re.search(r"created:(\\S+?)\\.\\.", v["q"])[1]
             stars = 20 if "10..49" in v["q"] else 100 if "50..499" in v["q"] else 900
-            nodes = [{"id": f"{how}-{stars}-{opens}", "nameWithOwner": f"{how}/{stars}-{opens}", "stargazerCount": stars, "createdAt": opens} for how in ("built", "heavy", "none", "few", "old")]
+            nodes = [{"id": f"{how}-{stars}-{opens}", "nameWithOwner": f"{how}/{stars}-{opens}", "stargazerCount": stars, "createdAt": opens, "description": "A rewrite of it in Rust"} for how in ("built", "heavy", "none", "few", "old")]
             return {"search": {"repositoryCount": 1000, "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}
         return {"nodes": [self.repo(i) for i in v["ids"]]}
     def repo(self, id):
@@ -105,7 +119,10 @@ def test_signatures_name_no_person(marks):
 def test_project_structure():
     with TestClient(create_app(EXAMPLE)) as client:
         nodes = {n["name"]: n for n in client.get("/api/project").json()["nodes"]}
-    assert set(nodes) == {"pool", "history", "projects", "pilot_results", "agents_seen", "hand_check"}
+    assert set(nodes) == {
+        "pool", "history", "projects", "pilot_results", "agents_seen", "hand_check",
+        "by_month", "commit_days", "sayings", "pace", "new_builders", "rewrites", "rewrites_by_year",
+    }
 
 
 def test_labels_and_report(tmp_path):
@@ -120,14 +137,29 @@ def test_labels_and_report(tmp_path):
         ws = Workspace(root)
         try:
             ws.bus.bind(asyncio.get_running_loop())
-            await ws.run(["pilot_results", "agents_seen", "hand_check"])
+            await ws.run(sorted(p.stem for p in (root / "nodes").iterdir() if p.is_file()))
             labels = ws.query("select split_part(repo, '/', 1) as how, label, commits_read, handoffs, people, count(*) as n from projects group by all order by 1")
             results = ws.query("select sum(read), sum(ai_built), sum(no_marks_but_agent_files), min(ai_built_pct), min(ai_built_estimate) from pilot_results")
+            year = [
+                ws.query(sql)["rows"]
+                for sql in (
+                    "select distinct signed_pct from commit_days where year(day) >= 2025",
+                    "select distinct median_commits, over_100_commits_pct, released_pct from pace",
+                    "select commits, people, account_from_this_year, asked, first_signed_this_year from new_builders order by year desc, commits limit 2",
+                    "select distinct language, commits_read, commits_marked, older from rewrites.projects order by 2, 3, 4",
+                    "select count(*) from by_month where new_repos <> 310",
+                )
+            ]
         finally:
             ws.store.close()
-        return labels, results
+        return labels, results, year
 
-    labels, results = asyncio.run(run())
+    labels, results, year = asyncio.run(run())
+    assert year[0] == [[10.0]]
+    assert year[1] == [[120.0, 100.0, 100.0]]
+    assert year[2] == [["everybody", 2, 1, 0, 0], ["signed by Claude", 2, 1, 2, 1]]
+    assert year[3] == [["Rust", 3, 3, False], ["Rust", 10, 0, False], ["Rust", 10, 6, False], ["Rust", 10, 9, False], ["Rust", 10, 9, True]]
+    assert year[4] == [[0]]
     rows = labels["rows"]
     n = rows[0][-1]
     assert rows == [["built", "AI-built", 10, 1, 1, n], ["few", "Too few commits", 3, 0, 1, n], ["heavy", "AI-heavy", 10, 1, 1, n], ["none", "No marks", 10, 0, 1, n], ["old", "Older project", 10, 1, 1, n]]

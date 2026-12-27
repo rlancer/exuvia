@@ -12,10 +12,22 @@ from pathlib import Path
 
 import pyarrow as pa
 
+from exuvia.outputs import NoOutput
 from exuvia.workspace import Workspace
 
 PROJECT = Path(__file__).resolve().parent.parent
 TABLES = {
+    "GitHub by month": "select * from by_month order by month",
+    "One Tuesday a month": "select * from commit_days order by day",
+    "What commits say, 1-14 December": "select * from sayings order by saying, year",
+    "A project's first 30 days": "select * from pace order by year",
+    "New builders": "select * from new_builders order by year, commits",
+    "Rewrites": "select * from rewrites_by_year order by language",
+    "How the rewrites were made": """select language, count(*) as projects, count(*) filter (commits_read >= 10) as with_10_commits,
+        count(*) filter (commits_read >= 10 and commits_marked / commits_read >= 0.5) as half_marked,
+        count(*) filter (commits_read >= 10 and commits_marked > 0) as any_marked
+        from rewrites.projects where not older group by language order by projects desc, language""",
+    "Rewrites with the most stars": "select * from rewrites.projects where not older order by stars desc limit 30",
     "Who qualifies": "select * from pilot_results order by year, stars_band",
     "By label": """select label, count(*) as projects, median(commits_total)::int as commits, round(median(commits_per_active_day), 1) as commits_a_day,
         round(median(handoffs / nullif(commits_read - 1, 0)), 2) as handoff_rate, round(avg((len(agents) > 1)::int), 2) as several_agents,
@@ -47,8 +59,13 @@ def main() -> None:
     ws = Workspace(PROJECT)
     try:
         for title, sql in TABLES.items():
-            table = pa.ipc.open_stream(b"".join(ws.query_arrow(sql, params=params))).read_all()
-            print(f"\n## {title}\n\n| {' | '.join(table.column_names)} |\n|{'---|' * table.num_columns}")
+            print(f"\n## {title}\n")
+            try:
+                table = pa.ipc.open_stream(b"".join(ws.query_arrow(sql, params=params))).read_all()
+            except NoOutput as e:  # its node failed; the others still have something to say
+                print(cell(e))
+                continue
+            print(f"| {' | '.join(table.column_names)} |\n|{'---|' * table.num_columns}")
             for row in table.to_pylist():
                 print(f"| {' | '.join(cell(v) for v in row.values())} |")
     finally:
