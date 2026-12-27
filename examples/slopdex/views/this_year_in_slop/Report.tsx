@@ -1,11 +1,23 @@
-import { useState } from "react";
-import type { Month, Pace } from "./data";
+import { useState, type ReactNode } from "react";
+import type { Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift } from "./data";
 import { count, dateOf, monthName, monthOf } from "./data";
-import { PigAtTerminal } from "./Pig";
+import { Impostor, PigAtTerminal } from "./Pig";
+import { Race } from "./Race";
+
+export interface Facts {
+  months: Month[];
+  pace: Pace[];
+  racers: Racer[];
+  starts: FastStart[];
+  games: Recompiled[];
+  shifts: Shift[];
+  fakes: Fakes;
+}
 
 const inYear = (months: Month[], year: string) => months.filter((m) => m.month.startsWith(year)).reduce((n, m) => n + m.ai_built + m.ai_heavy, 0);
 
-export function Report({ months, pace, onBrowse }: { months: Month[]; pace: Pace[]; onBrowse: () => void }) {
+export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse: (language?: string) => void; onSuspects: () => void }) {
+  const { months, pace, racers, starts } = facts;
   const [was, is] = pace;
   const span = `January to ${monthName(is.through_month)}`;
   return (
@@ -22,7 +34,7 @@ export function Report({ months, pace, onBrowse }: { months: Month[]; pace: Pace
             <a className="button dark" href="#arrivals">
               Read the report
             </a>
-            <button className="button" onClick={onBrowse}>
+            <button className="button" onClick={() => onBrowse()}>
               Browse the Slopdex
             </button>
           </p>
@@ -59,14 +71,53 @@ export function Report({ months, pace, onBrowse }: { months: Month[]; pace: Pace
           All {count(was.how_many + is.how_many)} projects with 50 stars or more created {span} of each year, whoever or whatever wrote them. Not counted are older projects that moved to a new repository.
         </p>
       </section>
+      <section className="running">
+        <div className="words">
+          <h2>Observe the stampede</h2>
+          <p>
+            Stars, week by week. Of the AI-built and AI-heavy projects created in 2025, {count(starts[0].within_a_week)} had 1,000 stars within a week. Of those created in 2026, {count(starts[1].within_a_week)}.
+          </p>
+        </div>
+        <Race racers={racers} />
+        <p className="note">Stars each project still has. Stars can be bought, and we can’t tell which were. The labels go by each project’s newest commits, so an early leader may have been written by hand at the time.</p>
+      </section>
+      <Games months={facts.games} />
+      <Languages shifts={facts.shifts} onLanguage={onBrowse} />
+      <Impostors fakes={facts.fakes} onSuspects={onSuspects} />
       <section className="onward">
-        <h2>See them for yourself</h2>
-        <p>The Slopdex has every one of them we could find. Approach slowly. Most are friendly and accept pull requests.</p>
-        <button className="button dark" onClick={onBrowse}>
-          Browse the Slopdex
-        </button>
+        <PigAtTerminal asleep />
+        <div className="words">
+          <h2>At last, it sleeps</h2>
+          <p>The terminal does not. By the time you have read this, something has shipped. The Slopdex has {count(months.reduce((n, m) => n + m.ai_built + m.ai_heavy, 0))} projects to go and meet. Approach slowly. Most are friendly and accept pull requests.</p>
+          <p className="buttons">
+            <button className="button dark" onClick={() => onBrowse()}>
+              Browse the Slopdex
+            </button>
+            <Share />
+          </p>
+        </div>
       </section>
     </>
+  );
+}
+
+/** The phone's own sheet where there is one, else the address on the clipboard. */
+function Share() {
+  const [said, setSaid] = useState("");
+  const share = async () => {
+    const url = location.href.split("#")[0];
+    try {
+      if (navigator.share) return await navigator.share({ title: "This Year in Slop", text: "They called it slop. It shipped.", url });
+      await navigator.clipboard.writeText(url);
+      setSaid("Link copied");
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") setSaid("Copy the address above");
+    }
+  };
+  return (
+    <button className="button" onClick={share} aria-live="polite">
+      {said || "Share the report"}
+    </button>
   );
 }
 
@@ -87,63 +138,197 @@ function Pair({ title, was, is }: { title: string; was: number; is: number }) {
   );
 }
 
-function Arrivals({ months }: { months: Month[] }) {
+interface Part {
+  name: string;
+  of: number;
+}
+
+/** A column a month. `parts` are from the bottom up. */
+function Months<M extends { month: string }>({ months, parts, step, reading, children }: { months: M[]; parts: (m: M) => Part[]; step: number; reading: (m: M) => ReactNode; children?: ReactNode }) {
   const [on, setOn] = useState<number | null>(null);
-  const total = (m: Month) => m.ai_built + m.ai_heavy;
+  const total = (m: M) => parts(m).reduce((n, p) => n + p.of, 0);
   const most = Math.max(...months.map(total));
   const top = months.findIndex((m) => total(m) === most);
-  const at = months[on ?? top];
-  const step = 500;
   const high = Math.ceil(most / step) * step;
   return (
-    <section className="arrivals" id="arrivals">
+    <figure className="chart">
+      <figcaption>
+        <span className="reading" aria-live="polite">
+          <b>{monthOf(months[on ?? top].month)}</b> {reading(months[on ?? top])}
+        </span>
+        <span className="key">{children}</span>
+      </figcaption>
+      <div className="plot" onPointerLeave={() => setOn(null)}>
+        {Array.from({ length: high / step + 1 }, (_, i) => (
+          <span key={i} className="grid" style={{ bottom: `${((i * step) / high) * 100}%` }}>
+            {i ? count(i * step) : ""}
+          </span>
+        ))}
+        {months.map((m, i) => (
+          <button
+            key={m.month}
+            className={i === (on ?? top) ? "column on" : "column"}
+            aria-label={`${monthOf(m.month)}: ${parts(m).map((p) => `${p.of} ${p.name}`).join(", ")}`}
+            onPointerEnter={() => setOn(i)}
+            onFocus={() => setOn(i)}
+            onBlur={() => setOn(null)}
+          >
+            {parts(m)
+              .toReversed()
+              .map((p) => (
+                <i key={p.name} className={p.name} style={{ height: `${(p.of / high) * 100}%` }} />
+              ))}
+          </button>
+        ))}
+      </div>
+      <div className="years" aria-hidden="true">
+        {["2025", "2026"].map((y) => (
+          <span key={y} style={{ flexGrow: months.filter((m) => m.month.startsWith(y)).length }}>
+            {y}
+          </span>
+        ))}
+      </div>
+    </figure>
+  );
+}
+
+function Arrivals({ months }: { months: Month[] }) {
+  const total = (m: Month) => m.ai_built + m.ai_heavy;
+  const top = months.reduce((a, b) => (total(b) > total(a) ? b : a));
+  return (
+    <section className="dark arrivals" id="arrivals">
       <div className="words">
         <h2>The population is growing</h2>
         <p>
-          In {monthOf(months[0].month)}, {count(total(months[0]))} of them were born. In {monthOf(months[top].month)}, {count(most)}. Nobody is quite sure what they eat.
+          In {monthOf(months[0].month)}, {count(total(months[0]))} of them were born. In {monthOf(top.month)}, {count(total(top))}. Nobody is quite sure what they eat.
         </p>
       </div>
-      <figure className="chart">
-        <figcaption>
-          <span className="reading" aria-live="polite">
-            <b>{monthOf(at.month)}</b> {count(at.ai_built)} AI-built, {count(at.ai_heavy)} AI-heavy, of {count(at.how_many)} new projects
-          </span>
-          <span className="key">
-            <span className="built">AI-built: 80% or more of commits marked</span>
-            <span className="heavy">AI-heavy: 50% to 79%</span>
-          </span>
-        </figcaption>
-        <div className="plot" onPointerLeave={() => setOn(null)}>
-          {Array.from({ length: high / step + 1 }, (_, i) => (
-            <span key={i} className="grid" style={{ bottom: `${((i * step) / high) * 100}%` }}>
-              {i ? count(i * step) : ""}
-            </span>
-          ))}
-          {months.map((m, i) => (
-            <button
-              key={m.month}
-              className={i === (on ?? top) ? "column on" : "column"}
-              aria-label={`${monthOf(m.month)}: ${m.ai_built} AI-built, ${m.ai_heavy} AI-heavy`}
-              onPointerEnter={() => setOn(i)}
-              onFocus={() => setOn(i)}
-              onBlur={() => setOn(null)}
-            >
-              <i className="heavy" style={{ height: `${(m.ai_heavy / high) * 100}%` }} />
-              <i className="built" style={{ height: `${(m.ai_built / high) * 100}%` }} />
-            </button>
-          ))}
-        </div>
-        <div className="years" aria-hidden="true">
-          {["2025", "2026"].map((y) => (
-            <span key={y} style={{ flexGrow: months.filter((m) => m.month.startsWith(y)).length }}>
-              {y}
-            </span>
-          ))}
-        </div>
-      </figure>
+      <Months
+        months={months}
+        step={500}
+        parts={(m) => [
+          { name: "built", of: m.ai_built },
+          { name: "heavy", of: m.ai_heavy },
+        ]}
+        reading={(m) => `${count(m.ai_built)} AI-built, ${count(m.ai_heavy)} AI-heavy, of ${count(m.how_many)} new projects`}
+      >
+        <span className="built">AI-built: 80% or more of commits marked</span>
+        <span className="heavy">AI-heavy: 50% to 79%</span>
+      </Months>
       <p className="note">
         By the month each project was created, counted on {dateOf(months[0].read_on)}. A project is counted once it has 50 stars, so the newest months will still grow.
       </p>
+    </section>
+  );
+}
+
+function Games({ months }: { months: Recompiled[] }) {
+  const inYear = (y: string) => months.filter((m) => m.month.startsWith(y));
+  const sum = (list: Recompiled[], of: "how_many" | "marked") => list.reduce((n, m) => n + m[of], 0);
+  const top = months.reduce((a, b) => (b.how_many > a.how_many ? b : a));
+  const all = sum(inYear("2026"), "how_many");
+  return (
+    <section className="dark games">
+      <div className="words">
+        <h2>It has found the games cupboard</h2>
+        <p>
+          Taking a finished program apart, so that it runs on a machine it was never made for, used to be a hobby for the very patient. In 2025, {count(sum(inYear("2025"), "how_many"))} new projects said they were doing it. In 2026, {count(all)}, and {count(top.how_many)} of those in {monthOf(top.month).split(" ")[0]} alone. Nearly all of them are video games.
+        </p>
+        <p>{Math.round((100 * sum(inYear("2026"), "marked")) / all)}% of this year’s have an agent’s mark somewhere.</p>
+      </div>
+      <Months
+        months={months}
+        step={100}
+        parts={(m) => [
+          { name: "marked", of: m.marked },
+          { name: "unmarked", of: m.how_many - m.marked },
+        ]}
+        reading={(m) => `${count(m.how_many)} new, ${count(m.marked)} with an agent’s mark`}
+      >
+        <span className="marked">With an agent’s mark</span>
+        <span className="unmarked">No marks seen</span>
+      </Months>
+      <p className="note">Projects whose description says they recompile or decompile something, so this is approximate. The newest months will still grow.</p>
+    </section>
+  );
+}
+
+function Languages({ shifts, onLanguage }: { shifts: Shift[]; onLanguage: (language: string) => void }) {
+  const high = Math.ceil(Math.max(...shifts.flatMap((l) => [l.pct_2025, l.pct_2026])) / 10) * 10;
+  const at = (pct: number) => `${(pct / high) * 100}%`;
+  const of = (name: string) => shifts.find((l) => l.language === name);
+  const [cpp, c] = [of("C++"), of("C")];
+  return (
+    <section className="languages">
+      <div className="words">
+        <h2>It is learning the difficult ones</h2>
+        <p>
+          Python and TypeScript are still what it is mostly heard to speak.{" "}
+          {cpp && c && `But C++ went from ${Math.round(cpp.pct_2025)}% of its projects to ${Math.round(cpp.pct_2026)}%, and C from ${Math.round(c.pct_2025)}% to ${Math.round(c.pct_2026)}%.`} Pick a language to meet its speakers.
+        </p>
+      </div>
+      <p className="key">
+        <span className="was">2025</span>
+        <span className="is">2026</span>
+      </p>
+      <ul className="shifts">
+        {shifts.map((l) => (
+          <li key={l.language}>
+            <button onClick={() => onLanguage(l.language)}>
+              <span className="tongue">{l.language}</span>
+              <span className="rail" aria-hidden="true">
+                <i className="way" style={{ left: at(Math.min(l.pct_2025, l.pct_2026)), width: at(Math.abs(l.pct_2025 - l.pct_2026)) }} />
+                <i className="was" style={{ left: at(l.pct_2025) }} />
+                <i className="is" style={{ left: at(l.pct_2026) }} />
+              </span>
+              <span className="change">
+                {Math.round(l.pct_2025)}% to <b>{Math.round(l.pct_2026)}%</b>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="note">The main language of AI-built and AI-heavy projects, by the year they were created, as a share of those that have one.</p>
+    </section>
+  );
+}
+
+function Hundred({ of, out, title }: { of: number; out: number; title: string }) {
+  const pct = Math.round((100 * of) / out);
+  return (
+    <figure className="hundred">
+      <div role="img" aria-label={`${pct} of 100 squares are filled`}>
+        {Array.from({ length: 100 }, (_, i) => (
+          <i key={i} className={i < pct ? "bad" : ""} />
+        ))}
+      </div>
+      <figcaption>
+        <b>{pct}%</b> {title}
+      </figcaption>
+    </figure>
+  );
+}
+
+function Impostors({ fakes, onSuspects }: { fakes: Fakes; onSuspects: () => void }) {
+  const month = monthOf(fakes.month).split(" ")[0];
+  return (
+    <section className="impostors">
+      <div className="words">
+        <Impostor />
+        <h2>Beware of imitations</h2>
+        <p>
+          Not everything with a snout is a pig. Of the projects created in {month} that already have 50 stars, {count(fakes.suspects)} are suspected malware: bait that poses as a popular app, with stars to match. {count(fakes.without_forks)} of the {count(fakes.suspects_all)} we suspect in all have no forks.
+        </p>
+        <p>None of them has an agent’s mark, so nothing here says an AI made them. It is a suspicion and not proof.</p>
+        <button className="button" onClick={onSuspects}>
+          See the suspects
+        </button>
+      </div>
+      <div className="hundreds">
+        <Hundred of={fakes.suspects} out={fakes.how_many} title={`of ${month}’s new projects with 50 stars or more`} />
+        <Hundred of={fakes.suspects_100} out={fakes.how_many_100} title="of those with 100 or more" />
+      </div>
+      <p className="note">Filled squares are suspected malware. Earlier bait may be gone from GitHub already, so other months can’t be compared with this one.</p>
     </section>
   );
 }
