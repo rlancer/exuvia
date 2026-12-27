@@ -64,6 +64,8 @@ class GitHub:
         def commit(i, message, name="Ada", email="ada@example.com"):
             return {"oid": f"{id}-{i}", "committedDate": f"2026-02-{i + 1:02d}T10:00:00Z", "message": message, "author": {"name": name, "email": email, "user": None}}
         log = [commit(i, "Add it\\n\\nCo-Authored-By: Claude Opus <noreply@anthropic.com>") for i in range(agent)]
+        if how == "built":  # a second agent on one of them
+            log[1]["message"] += "\\nCo-authored-by: Cursor <cursoragent@cursor.com>"
         log += [commit(agent + i, "Fix | it") for i in range(other)]
         log += [commit(20, "Merge pull request #1 from a/b"), commit(21, "Bump x", "dependabot[bot]", "dependabot[bot]@users.noreply.github.com")]
         files = {k: None for k in ("claude_md", "agents_md", "claude_dir", "cursor_dir", "cursorrules", "copilot_md", "gemini_md")}
@@ -224,14 +226,16 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
             await ws.run(sorted(CATALOGUE))
             return (
                 ws.query("select distinct split_part(repo, '-', 1) as how, label, commits_read, commits_marked, people, commits_first_30_days, date_diff('day', created_at, thousandth_star_at) from catalogue order by 1")["rows"],
+                ws.query("select distinct agents from catalogue where label = 'AI-built'")["rows"],
                 ws.query("select distinct into_language from rewrites_found")["rows"],
             )
         finally:
             ws.store.close()
 
-    rows, languages = asyncio.run(run())
+    rows, agents, languages = asyncio.run(run())
     # The owner who opted out has no row, and only the AI-built were asked for their 1,000th star.
     assert rows == [["built", "AI-built", 10, 9, 1, 12, 10], ["few", "Too few commits", 3, 3, 1, 5, None], ["none", "No marks", 10, 0, 1, 12, None], ["old", "Older project", 10, 9, 1, 12, None]]
+    assert agents == [[["Claude", "Cursor"]]]
     assert languages == [["rust"]]
 
     assert "projects" in tool("release_notes.py")

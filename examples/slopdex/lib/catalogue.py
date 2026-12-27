@@ -97,7 +97,7 @@ def summary(n: dict) -> dict:
         if what in ("agent", "unmarked"):
             kinds.append(what)
             days.add(c["committedDate"][:10])
-            agents.update(found)
+            agents.update(list(found))
     read, marked = len(kinds), kinds.count("agent")
     older = _log(n["started"])["totalCount"] > 0
     created = pd.Timestamp(n["createdAt"])
