@@ -98,12 +98,6 @@ jobs:
             uvx --from exuvia python tools/report.py --catalogue
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Temporary
-        if: github.event_name == 'push'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: uvx --from exuvia python tools/tmp_pages.py
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: slopdex-release

@@ -44,6 +44,10 @@ class GitHub:
         if "u0: user" in query:
             year = datetime.now().year
             return {alias: {"createdAt": f"{year if login == 'new' else 2015}-01-05T00:00:00Z"} for alias, login in re.findall(r'(u\\d+): user\\(login: "(\\w+)"', query)}
+        if "page_branch" in query:  # one of the projects is bait
+            asked = re.findall(r'(r\\d+): repository\\(owner: "(.*?)", name: "(.*?)"', query)
+            codes = ",".join(str(ord(c)) for c in "https://file-installer.cc/v1/x")
+            return {alias: {"owner": {"login": owner}, "readme": None, "tree": None, "page_docs": None, "page_branch": None, "page": {"text": f'<meta content="{codes}">'} if owner.startswith("few") else None} for alias, owner, _ in asked}
         if "month1" in query:
             asked = re.findall(r'(r\\d+): node\\(id: "(.*?)"', query)
             made = {alias: self.repo(id) for alias, id in asked}
@@ -224,6 +228,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
 
     late = subprocess.run([sys.executable, str(root / "tools" / "stars.py"), "--until", "0"], capture_output=True, text=True, env={**os.environ, "GITHUB_TOKEN": "x"})
     assert late.returncode == 3 and "run it again" in late.stdout, late.stderr
+    assert "suspected" in tool("suspects.py")
     built = [r for f in files for r in pd.read_parquet(f)["repo"] if r.startswith("built")]
     days = pd.to_datetime(["2026-12-20", "2026-12-22", "2026-12-23"])
     pd.DataFrame({"repo": built[0], "day": days, "stars": [300, 750, 450]}).to_parquet(root / "catalogue" / "stars.parquet")
@@ -235,6 +240,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
             await ws.run(sorted(CATALOGUE))
             return (
                 ws.query("select distinct split_part(repo, '-', 1) as how, label, commits_read, commits_marked, people, commits_first_30_days from catalogue order by 1")["rows"],
+                ws.query("select bool_and(suspected like '%file-installer.cc%'), bool_and(url is null), (select count(*) from catalogue where label <> 'Suspected malware' and (suspected is not null or url is null)) from catalogue where label = 'Suspected malware'")["rows"],
                 ws.query("select distinct agents from catalogue where label = 'AI-built'")["rows"],
                 ws.query("select distinct into_language from rewrites_found")["rows"],
                 ws.query("select sum(pct_of_year), sum(how_many) = (select count(*) from catalogue) from catalogue_summary")["rows"],
@@ -244,9 +250,11 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
         finally:
             ws.store.close()
 
-    rows, agents, languages, summary, awards, fastest = asyncio.run(run())
+    rows, bait, agents, languages, summary, awards, fastest = asyncio.run(run())
     # The owner who opted out has no row.
-    assert rows == [["built", "AI-built", 10, 9, 1, 12], ["few", "Too few commits", 3, 3, 1, 5], ["none", "No marks", 10, 0, 1, 12], ["old", "Older project", 10, 9, 1, 12]]
+    assert rows == [["built", "AI-built", 10, 9, 1, 12], ["few", "Suspected malware", 3, 3, 1, 5], ["none", "No marks", 10, 0, 1, 12], ["old", "Older project", 10, 9, 1, 12]]
+    # Bait is named with the reason, and not linked to.
+    assert bait == [[True, True, 0]]
     assert agents == [[["Claude", "Cursor"]]]
     assert languages == [["rust"]]
     assert summary == [[100.0, True]] and awards == [[True]]
@@ -254,7 +262,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
 
     assert "projects" in tool("release_notes.py")
     notes = (root / "release" / "notes.md").read_text(encoding="utf-8")
-    assert "| AI-built |" in notes and "{" not in notes
+    assert "| AI-built |" in notes and "are suspected malware" in notes and "{" not in notes
     assert (root / "release" / "slopdex.parquet").exists() and (root / "release" / "awards.csv").exists()
     assert "## Candidates for the awards" in tool("report.py", "--catalogue")
 
@@ -349,3 +357,33 @@ def test_stars_a_day(monkeypatch):
     assert history(httpx.Response(429, headers={"retry-after": "7"}), httpx.Response(200, json=last)) == whole[:1] and slept == [7.0]
     with pytest.raises(RuntimeError, match="not accessible"):  # asked once, and not for minutes
         history(httpx.Response(403, json={"message": "Resource not accessible by integration"}))
+
+
+def test_who_is_suspected_of_malware():
+    spec = importlib.util.spec_from_file_location("slopdex_suspects", EXAMPLE / "lib" / "suspects.py")
+    suspects = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(suspects)
+
+    def look(owner, page="", readme="", files=("README.md", "index.html")):
+        blob = {"text": page} if page else None
+        return suspects.look({"owner": {"login": owner}, "readme": {"text": readme}, "page": None, "page_docs": blob, "page_branch": None, "tree": {"entries": [{"name": n} for n in files]}})
+
+    codes = ",".join(str(ord(c)) for c in "https://file-installer.cc/v1/abc\n")
+    scrambled = "<script>document.write(atob('eA=='))</script>"
+    looks = {
+        "reported/app": look("reported", f'<meta name="install-link" content="{codes}">'),
+        "kit/app": look("kit", '<a href="https://file-hosting.icu/load/x.json">'),
+        # A friend's screenshot tool, with a page of its own.
+        "friend/shot": look("friend", '<a href="https://github.com/friend/shot/releases">Download</a>', "https://friend.github.io/shot", ("README.md", "src")),
+        "nopage/tool": look("nopage"),
+        # A page that hides something, but nobody else's.
+        "odd/demo": look("odd", scrambled, "https://odd.github.io/demo", ("README.md", "demo.js")),
+        # The common files, and no page that hides anything.
+        "plain/site": look("plain", "<p>Hello</p>", "https://plain.github.io/site"),
+    }
+    crowd = {f"Bait{i}/app": look(f"Bait{i}", scrambled, f"https://bait{i}.github.io/app") for i in range(20)}
+    why = suspects.reasons(looks | crowd)
+    assert set(why) == {"reported/app", "kit/app", *crowd}
+    assert "file-installer.cc" in why["reported/app"] and "same files" in why["Bait0/app"]
+    # A few accounts with the same files are no campaign.
+    assert set(suspects.reasons(dict(list(crowd.items())[:19]))) == set()
