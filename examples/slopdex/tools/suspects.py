@@ -47,12 +47,12 @@ def looks(github, repos: list[str], threads: int = 6) -> dict[str, dict]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--sample", type=int, help="only this many projects, the ones with the most stars and no fork first")
+    ap.add_argument("--sample", type=int, default=0, help="only this many projects, the ones with no fork and the most stars first; 0 for all")
     args = ap.parse_args()
     files = sorted((ROOT / "catalogue").glob("projects-*.parquet"))
     rows = pd.concat([pd.read_parquet(f, columns=["repo", "stars", "forks"]) for f in files]).drop_duplicates("repo")
     rows = rows[rows["forks"] <= 2].sort_values(["forks", "stars"], ascending=[True, False])
-    repos = list(rows["repo"])[: args.sample]
+    repos = list(rows["repo"])[: args.sample or None]
     github = GitHub(reserve=700)
     seen = looks(github, repos)
     why = reasons(seen)

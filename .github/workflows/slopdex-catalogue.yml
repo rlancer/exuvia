@@ -79,8 +79,8 @@ jobs:
       - name: Suspected malware
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          SAMPLE: ${{ github.event_name == 'push' && '--sample 200' || '' }}
-        run: uvx --from exuvia python tools/suspects.py $SAMPLE
+          SAMPLE: ${{ github.event_name == 'push' && '200' || '0' }}
+        run: uvx --from exuvia python tools/suspects.py --sample "$SAMPLE"
 
       - name: Keep the months
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
