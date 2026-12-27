@@ -62,7 +62,7 @@ export default function App() {
       },
     }, { actions: false, renderer: "svg" });
     return () => { result.then(r => r.finalize()); };
-  }, [series.data, metric, dark, error]);
+  }, [series.data, summary.data, metric, dark, error]); // the chart has a box to be drawn in once both are here
 
   if (error) return <p role="alert">{error}</p>;
   if (!first || !summary.data) return <p>Run the backtest to compare strategies.</p>;
