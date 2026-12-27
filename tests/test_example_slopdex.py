@@ -38,12 +38,14 @@ class GitHub:
         return {"total_count": 50 if "Co-" in q else 1000, "incomplete_results": False, "items": [{"author": {"login": n, "type": t}} for n, t in people] + [{"author": None}]}
     def __init__(self, reserve=0):
         pass
-    def thousandth_star(self, repo):
-        return "2026-02-11T00:00:00Z"
     def query(self, query, **v):
         if "u0: user" in query:
             year = datetime.now().year
             return {alias: {"createdAt": f"{year if login == 'new' else 2015}-01-05T00:00:00Z"} for alias, login in re.findall(r'(u\\d+): user\\(login: "(\\w+)"', query)}
+        if "stargazers" in query:  # the page is the cursor, and page 9 is the last
+            pages = re.findall(r'(r\\d+): node.*?after: (null|"\\d+")', query)
+            page = lambda after: 0 if after == "null" else int(after.strip('"'))
+            return {alias: {"stargazers": {"pageInfo": {"hasNextPage": page(p) < 9, "endCursor": str(page(p) + 1)}, "edges": [{"starredAt": f"2026-02-{page(p) + 2:02d}T00:00:00Z"}] * 100}} for alias, p in pages}
         if "month1" in query:
             asked = re.findall(r'(r\\d+): node\\(id: "(.*?)"', query)
             made = {alias: self.repo(id) for alias, id in asked}

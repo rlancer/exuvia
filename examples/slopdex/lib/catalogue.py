@@ -5,6 +5,7 @@ It keeps what a project's commits add up to, and not the commits.
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -113,6 +114,7 @@ def summary(n: dict) -> dict:
     first = n["releases"]["nodes"]
     released = pd.Timestamp(first[0]["publishedAt"]) if first and first[0]["publishedAt"] else pd.NaT
     return {
+        "repo_id": n["id"],
         "repo": n["nameWithOwner"],
         "url": f"https://github.com/{n['nameWithOwner']}",
         "description": n["description"],
@@ -165,6 +167,33 @@ def measure(github, found: list[dict], threads: int = 4) -> list[dict]:
     with ThreadPoolExecutor(threads) as pool:
         batches = pool.map(ask, [found[i : i + PER_CALL] for i in range(0, len(found), PER_CALL)])
         return [row for rows in batches for row in rows]
+
+
+def thousandth_stars(github, ids: list[str]) -> dict[str, str]:
+    """When each repository got its 1,000th star, of the stars it still has: the tenth page of a hundred."""
+    at = {}
+    for i in range(0, len(ids), 20):
+        after: dict[str, str | None] = dict.fromkeys(ids[i : i + 20])
+        for page in range(10):
+            asked = list(after)
+            parts = [
+                f'r{j}: node(id: "{id}") {{ ... on Repository {{ stargazers(first: 100, after: {json.dumps(after[id])}, orderBy: {{field: STARRED_AT, direction: ASC}}) '
+                "{ pageInfo { hasNextPage endCursor } edges { starredAt } } } }"
+                for j, id in enumerate(asked)
+            ]
+            data = github.query("query { rateLimit { cost remaining resetAt } " + "\n".join(parts) + " }")
+            after = {}
+            for j, id in enumerate(asked):
+                stars = (data[f"r{j}"] or {}).get("stargazers")
+                if not stars:
+                    continue
+                if page == 9 and len(stars["edges"]) == 100:
+                    at[id] = stars["edges"][99]["starredAt"]
+                elif stars["pageInfo"]["hasNextPage"]:
+                    after[id] = stars["pageInfo"]["endCursor"]
+            if not after:
+                break
+    return at
 
 
 def months(now: datetime) -> list[tuple[datetime, datetime]]:

@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -22,7 +21,7 @@ import pandas as pd
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
 
-from lib.catalogue import find_all, measure, months, opted_out, wants_out  # noqa: E402
+from lib.catalogue import find_all, measure, months, opted_out, thousandth_stars, wants_out  # noqa: E402
 from lib.github import GitHub  # noqa: E402
 
 AI = ("AI-built", "AI-heavy")
@@ -62,10 +61,11 @@ def main() -> int:
             found = found[: args.sample // 2]
         rows = pd.DataFrame(measure(github, found))
         print(f"{start:%Y-%m}: {len(rows)} read, {github.usage}, {(time.monotonic() - began) / 60:.1f} min", flush=True)
-        fast = rows[rows["label"].isin(AI) & (rows["stars"] >= 1000)]["repo"]
-        with ThreadPoolExecutor(2) as threads:
-            at = dict(zip(fast, threads.map(github.thousandth_star, fast), strict=True))
-        rows["thousandth_star_at"] = pd.to_datetime(rows["repo"].map(at), utc=True)
+        fast = list(rows[rows["label"].isin(AI) & (rows["stars"] >= 1000)]["repo_id"])
+        at = thousandth_stars(github, fast)
+        if len(at) < 0.8 * len(fast):  # some lost stars since; all of them means that GitHub said no
+            raise RuntimeError(f"{start:%Y-%m}: the 1,000th star of only {len(at)} of {len(fast)} projects")
+        rows["thousandth_star_at"] = pd.to_datetime(rows["repo_id"].map(at), utc=True)
         rows["read_at"] = pd.Timestamp.now(tz="UTC").floor("s")
         if len(rows) < 0.9 * len(found):
             raise RuntimeError(f"{start:%Y-%m}: GitHub answered for only {len(rows)} of {len(found)} projects")

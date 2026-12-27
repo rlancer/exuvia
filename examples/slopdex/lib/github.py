@@ -30,8 +30,6 @@ class GitHub:
         self.next_search = 0.0
         self.reserve = reserve
         self.resume = 0.0  # no query before this time
-        self.rest_resume = 0.0
-        self.rest_left: int | None = None
 
     def query(self, query: str, **variables) -> dict:
         """The answer's data. What GitHub could not resolve in it is null.
@@ -113,33 +111,6 @@ class GitHub:
             self.next_search += seconds
         raise RuntimeError(f"GitHub did not answer the search {q!r}: {problem}")
 
-    def thousandth_star(self, repo: str) -> str | None:
-        """When a repository got its 1,000th star, of the stars it still has.
-
-        REST has a limit of its own, which the repository's other workflows
-        use too: the last 200 calls of an hour are theirs.
-        """
-        for attempt in range(4):
-            time.sleep(max(0.0, self.rest_resume - time.time()))
-            try:
-                r = self.http.get(f"https://api.github.com/repos/{repo}/stargazers", params={"per_page": 100, "page": 10}, headers={"Accept": "application/vnd.github.star+json"})
-            except httpx.TransportError:
-                time.sleep(2**attempt)
-                continue
-            left, reset = int(r.headers.get("x-ratelimit-remaining", 1000)), int(r.headers.get("x-ratelimit-reset", 0)) - time.time() + 5
-            self.rest_left = left
-            if left < 200 and reset > 0:
-                self.rest_resume = time.time() + reset
-                print(f"Waiting {reset:.0f} s for GitHub's REST limit: {left} of {r.headers.get('x-ratelimit-limit')} calls left", flush=True)
-            if r.status_code == 200:
-                stars = r.json()
-                return stars[99]["starred_at"] if len(stars) == 100 else None
-            print(f"{repo}: {r.status_code} for its 1,000th star: {r.text[:120]}", flush=True)
-            if r.status_code not in (403, 429, 500, 502, 503):
-                return None
-            time.sleep(float(r.headers.get("retry-after", 0)) or 30 * (attempt + 1))
-        return None
-
     def counts(self, searches: dict[str, tuple[str, str]], per_call: int = 10) -> dict[str, int]:
         """How many results each search has: ``{name: ("REPOSITORY" or "USER", query)}``, several to a call."""
         found: dict[str, int] = {}
@@ -155,4 +126,4 @@ class GitHub:
 
     @property
     def usage(self) -> dict:
-        return {"calls": self.calls, "points": self.points, "points_left": self.left, "rest_left": self.rest_left}
+        return {"calls": self.calls, "points": self.points, "points_left": self.left}
