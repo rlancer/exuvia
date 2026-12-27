@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { rows, useQuery, useTable } from "exuvia";
 import type { Ask, Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen, Suspect } from "./data";
-import { ALL, fromHash, toHash } from "./data";
+import { ALL, count, fromHash, toHash } from "./data";
+import { Made, Site, SOURCE } from "./Exuvia";
 import { Snout } from "./Pig";
 import type { Facts } from "./Report";
 import { Report } from "./Report";
@@ -9,7 +10,6 @@ import { Slopdex } from "./Slopdex";
 import { Suspects } from "./Suspects";
 import "./styles.css";
 
-const SOURCE = "https://github.com/rlancer/exuvia/tree/main/examples/slopdex";
 const OPT_OUT = "https://github.com/rlancer/exuvia/issues/new?title=Slopdex%3A%20leave%20out%20owner%2Fname";
 
 /** The report, the suspects, or the catalogue as it is asked for. */
@@ -67,10 +67,16 @@ export default function App() {
     go(next, "pushState");
     scrollTo({ top: 0, behavior: "instant" });
   };
+  // It is at the end of the report, which may have to be turned to first.
+  const toMade = () => {
+    if (page !== "report") turnTo("report");
+    requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("made")?.scrollIntoView()));
+  };
   const browsing = typeof page === "object";
 
   return (
     <main className="slop">
+      <Site onMade={toMade} />
       <nav>
         <button className="name" onClick={() => turnTo("report")}>
           <Snout /> Slopdex
@@ -91,7 +97,10 @@ export default function App() {
       ) : page === "suspects" ? (
         <Suspects all={suspects} />
       ) : facts ? (
-        <Report facts={facts} onBrowse={(language = "") => turnTo({ ...ALL, language })} onSuspects={() => turnTo("suspects")} />
+        <>
+          <Report facts={facts} onBrowse={(language = "") => turnTo({ ...ALL, language })} onSuspects={() => turnTo("suspects")} />
+          <Made projects={count(facts.months.reduce((n, m) => n + m.how_many, 0))} />
+        </>
       ) : (
         <p className="failed">Quiet, please…</p>
       )}
@@ -103,7 +112,7 @@ export default function App() {
         <p className="links">
           <a href="#suspects">Suspected malware</a>
           <a href={OPT_OUT}>Leave my project out</a>
-          <a href={SOURCE}>How it is made</a>
+          <a href={SOURCE}>Read the source</a>
           <a href="https://github.com/rlancer/exuvia/releases/tag/slopdex-data">Get the data</a>
           <a href="https://exuvia.run/">Made with exuvia</a>
         </p>
