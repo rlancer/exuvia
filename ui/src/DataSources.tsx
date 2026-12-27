@@ -680,6 +680,11 @@ export function SourcesOverviewPane({
   );
 }
 
+/** Catalog notes are plain text except for inline code between backticks. */
+function catalogNote(note: string) {
+  return note.split(/`([^`\n]+)`/).map((part, i) => (i % 2 ? <Code key={i} size="inherit">{part}</Code> : part));
+}
+
 /** Full-width interactive explorer for a single Data Source (catalog browsing, OAuth connect, env setup, and one-click view node creation). */
 export function SourceExplorerPane({
   source,
@@ -917,7 +922,7 @@ export function SourceExplorerPane({
               </Heading>
               {catalog.setup_notes && (
                 <Text type="supporting" color="secondary">
-                  {catalog.setup_notes}
+                  {catalogNote(catalog.setup_notes)}
                 </Text>
               )}
               {envList}
@@ -980,7 +985,7 @@ export function SourceExplorerPane({
                 <Banner
                   status="info"
                   title={browse.needs_config ? "Configuration needed for live preview" : "Tip"}
-                  description={browse.note}
+                  description={catalogNote(browse.note)}
                   endContent={
                     canEdit && browse.needs_config && browse.missing_env?.[0] ? (
                       <Button
@@ -1207,7 +1212,7 @@ export function SourceExplorerPane({
               <VStack gap={2} xstyle={styles.body}>
                 {catalog.setup_notes && (
                   <Text type="supporting" color="secondary">
-                    {catalog.setup_notes}
+                    {catalogNote(catalog.setup_notes)}
                   </Text>
                 )}
                 {envList}
