@@ -9,6 +9,7 @@ with counted as (
     count(*) filter (label = 'AI-heavy') as ai_heavy,
     count(*) filter (label = 'Some AI') as some_ai,
     count(*) filter (label = 'No marks') as no_marks,
+    count(*) filter (label = 'Older project') as older,
     count(*) filter (label = 'Too few commits') as too_few,
     count(*) filter (label = 'No marks' and len(agent_files) > 0) as no_marks_but_agent_files
   from projects

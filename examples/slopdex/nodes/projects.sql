@@ -1,5 +1,6 @@
 -- Every sampled project with its label: AI-built when agents marked at least 80% of 10 or more commits, AI-heavy from 50%.
 -- key: repo_id
+-- A project with commits from before 2025 is an older one in a new repository, and gets no label of its own.
 -- Merges and routine bots (Dependabot and the like) are left out of the share.
 with work as (
   select *, lag(kind) over (partition by repo_id order by newest desc) as before
@@ -39,6 +40,7 @@ select
   coalesce(c.commits_marked, 0) as commits_marked,
   round(c.commits_marked / c.commits_read, 3) as marked_share,
   case
+    when h.commits_before_2025 > 0 then 'Older project'
     when coalesce(c.commits_read, 0) < 10 then 'Too few commits'
     when c.commits_marked / c.commits_read >= 0.8 then 'AI-built'
     when c.commits_marked / c.commits_read >= 0.5 then 'AI-heavy'

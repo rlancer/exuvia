@@ -34,6 +34,7 @@ QUERY = (
     """
     + "\n    ".join(f'{key}: object(expression: "HEAD:{path}") {{ oid }}' for key, path in AGENT_FILES.items())
     + """
+    started: defaultBranchRef { target { ... on Commit { history(first: 1, until: "2025-01-01T00:00:00Z") { totalCount } } } }
     defaultBranchRef { target { ... on Commit { history(first: 100) {
       totalCount
       nodes { oid committedDate message author { name email user { login } } }
@@ -46,7 +47,7 @@ QUERY = (
 @exuvia.node(timeout=1800)
 def history(pool):
     from lib.github import GitHub
-    from lib.marks import kind, marks
+    from lib.marks import kind, marks, signatures
 
     github = GitHub()
 
@@ -84,10 +85,12 @@ def history(pool):
                     "kind": what,
                     "agents": sorted(agents),
                     "marked_in": ", ".join(sorted(set(agents.values()))) or None,
+                    "signed_as": signatures(*who),
                     "subject": c["message"].partition("\n")[0][:100],
                 }
             )
         release = n["releases"]["nodes"]
+        older = ((n["started"] or {}).get("target") or {}).get("history") or {"totalCount": 0}
         repos.append(
             {
                 "repo_id": n["id"],
@@ -103,6 +106,7 @@ def history(pool):
                 "first_release_at": pd.Timestamp(release[0]["publishedAt"]) if release and release[0]["publishedAt"] else pd.NaT,
                 "agent_files": [path for key, path in AGENT_FILES.items() if n[key]],
                 "commits_total": log["totalCount"],
+                "commits_before_2025": older["totalCount"],
                 "people": len(people),
             }
         )

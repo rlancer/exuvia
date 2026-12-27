@@ -43,7 +43,8 @@ results in the run's summary.
 | **Some AI** | fewer |
 | **No marks** | none |
 
-A project needs 10 commits to get one. Merges and routine bots such as
+A project needs 10 commits to get one, and none from before 2025: an old
+project that moved to a new repository is an **Older project**. Merges and routine bots such as
 Dependabot don't count. `lib/marks.py` has what counts as a mark: an agent's
 own account as the author, a trailer that names it, or a line it adds to the
 message.

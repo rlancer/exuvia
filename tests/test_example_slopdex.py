@@ -28,12 +28,12 @@ class GitHub:
         if "q" in v:
             opens = re.search(r"created:(\\S+?)\\.\\.", v["q"])[1]
             stars = 20 if "10..49" in v["q"] else 100 if "50..499" in v["q"] else 900
-            nodes = [{"id": f"{how}-{stars}-{opens}", "nameWithOwner": f"{how}/{stars}-{opens}", "stargazerCount": stars, "createdAt": opens} for how in ("built", "heavy", "none", "few")]
+            nodes = [{"id": f"{how}-{stars}-{opens}", "nameWithOwner": f"{how}/{stars}-{opens}", "stargazerCount": stars, "createdAt": opens} for how in ("built", "heavy", "none", "few", "old")]
             return {"search": {"repositoryCount": 1000, "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}
         return {"nodes": [self.repo(i) for i in v["ids"]]}
     def repo(self, id):
         how = id.split("-")[0]
-        agent, other = {"built": (9, 1), "heavy": (6, 4), "none": (0, 10), "few": (3, 0)}[how]
+        agent, other = {"built": (9, 1), "heavy": (6, 4), "none": (0, 10), "few": (3, 0), "old": (9, 1)}[how]
         def commit(i, message, name="Ada", email="ada@example.com"):
             return {"oid": f"{id}-{i}", "committedDate": f"2026-02-{i + 1:02d}T10:00:00Z", "message": message, "author": {"name": name, "email": email, "user": None}}
         log = [commit(i, "Add it\\n\\nCo-Authored-By: Claude Opus <noreply@anthropic.com>") for i in range(agent)]
@@ -45,6 +45,7 @@ class GitHub:
         return {"id": id, "description": "A <b>thing</b>", "homepageUrl": "", "isArchived": False, "pushedAt": "2026-03-01T00:00:00Z", "forkCount": 1,
                 "primaryLanguage": {"name": "Rust"}, "licenseInfo": None, "repositoryTopics": {"nodes": []},
                 "releases": {"totalCount": 0, "nodes": []}, **files,
+                "started": {"target": {"history": {"totalCount": 5 if how == "old" else 0}}},
                 "defaultBranchRef": {"target": {"history": {"totalCount": len(log), "nodes": log}}}}
 '''
 
@@ -76,6 +77,8 @@ def marks():
         (("x\n\nCo-authored-by: Claude <claude@example.com>", "Ada", "ada@example.com", "ada"), {}),
         (("x", "Claude Martin", "claude.martin@example.com", "claudemartin"), {}),
         (("x", "Devin Smith", "devin@example.com", "devins"), {}),
+        (("x", "Ada", "ada@anthropic.com", "ada"), {}),
+        (("x\n\nCo-authored-by: Ada <ada@cursor.com>", "Bo", "bo@factory.ai", "bo"), {}),
         (("Add support for Claude Code and Cursor", "Ada", "ada@example.com", "ada"), {}),
         (("Fix the cursor position", "Ada", "ada@example.com", None), {}),
         (("x", None, None, None), {}),
@@ -87,8 +90,16 @@ def test_marks(marks, commit, found):
 
 def test_merges_and_routine_bots_are_not_work(marks):
     assert marks.kind("Merge branch 'main' into x", "Ada", "ada@example.com", "ada") == "merge"
+    assert marks.kind("Merge main into fix/x\n\nmore", "Ada", "ada@example.com", "ada") == "merge"
+    assert marks.kind("Fix it\n\nMerge branch 'x'", "Ada", "ada@example.com", "ada") == "unmarked"
     assert marks.kind("Bump x from 1 to 2", "dependabot[bot]", "x@users.noreply.github.com", "dependabot[bot]") == "bot"
     assert marks.kind("Merge sort in place", "Ada", "ada@example.com", "ada") == "unmarked"
+
+
+def test_signatures_name_no_person(marks):
+    assert marks.signatures("x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nCo-authored-by: Bo <bo@example.com>", "Ada", "ada@example.com", "ada") == ["noreply@anthropic.com"]
+    assert marks.signatures("x", "Ada (aider)", "ada@example.com", "ada") == ["(aider)"]
+    assert marks.signatures("x", "Copilot", "198982749+Copilot@users.noreply.github.com", "Copilot") == ["198982749+Copilot@users.noreply.github.com"]
 
 
 def test_project_structure():
@@ -119,8 +130,8 @@ def test_labels_and_report(tmp_path):
     labels, results = asyncio.run(run())
     rows = labels["rows"]
     n = rows[0][-1]
-    assert rows == [["built", "AI-built", 10, 1, 1, n], ["few", "Too few commits", 3, 0, 1, n], ["heavy", "AI-heavy", 10, 1, 1, n], ["none", "No marks", 10, 0, 1, n]]
-    assert results["rows"] == [[4 * n, n, n, 25.0, 250]]
+    assert rows == [["built", "AI-built", 10, 1, 1, n], ["few", "Too few commits", 3, 0, 1, n], ["heavy", "AI-heavy", 10, 1, 1, n], ["none", "No marks", 10, 0, 1, n], ["old", "Older project", 10, 1, 1, n]]
+    assert results["rows"] == [[5 * n, n, n, 20.0, 200]]
 
     report = subprocess.run([sys.executable, str(root / "tools" / "report.py")], capture_output=True, text=True, encoding="utf-8")
     assert report.returncode == 0, report.stderr
