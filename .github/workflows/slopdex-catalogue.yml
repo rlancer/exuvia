@@ -18,6 +18,7 @@ on:
       - examples/slopdex/tools/**
       - examples/slopdex/nodes/catalogue*
       - examples/slopdex/nodes/awards.sql
+      - examples/slopdex/nodes/star_history.py
       - examples/slopdex/nodes/rewrites_found.sql
       - .github/workflows/slopdex-catalogue.yml
   workflow_dispatch:
@@ -46,6 +47,10 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
+      # An hour before the job's end: a wait for GitHub's hourly limit fits in it.
+      - name: When to stop
+        run: echo "STOP=$(($(date +%s) + 290 * 60))" >> "$GITHUB_ENV"
+
       - name: Try it on a few
         if: github.event_name == 'push'
         env:
@@ -64,15 +69,12 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uvx --from exuvia python tools/collect.py --minutes 300
+        run: uvx --from exuvia python tools/collect.py --until "$STOP"
 
-      # Skips itself without the secret. A fine-grained token that reads public
-      # repositories and nothing else is enough.
-      - name: When projects got their 1,000th star
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      - name: Stars a day
         env:
-          SLOPDEX_TOKEN: ${{ secrets.SLOPDEX_TOKEN }}
-        run: uvx --from exuvia python tools/stars.py
+          GITHUB_TOKEN: ${{ github.token }}
+        run: uvx --from exuvia python tools/stars.py --until "$STOP"
 
       - name: Keep the months
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
@@ -116,9 +118,9 @@ jobs:
         run: |
           title="Slopdex data (not a version of exuvia)"
           if gh release view slopdex-data > /dev/null 2>&1; then
-            gh release upload slopdex-data release/slopdex.parquet release/awards.csv --clobber
+            gh release upload slopdex-data release/slopdex.parquet release/star_history.parquet release/awards.csv --clobber
             gh release edit slopdex-data --title "$title" --notes-file release/notes.md --prerelease
           else
-            gh release create slopdex-data release/slopdex.parquet release/awards.csv \
+            gh release create slopdex-data release/slopdex.parquet release/star_history.parquet release/awards.csv \
               --target "$SHA" --title "$title" --notes-file release/notes.md --prerelease
           fi

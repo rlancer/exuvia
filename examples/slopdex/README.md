@@ -26,6 +26,7 @@ where label = 'AI-built' order by stars desc
 | `catalogue` | One row per project: its label, stars, agents, pace and releases. From the files of `tools/collect.py` when they are there, else from the release. |
 | `catalogue_summary` | How many projects have each label, by year. |
 | `rewrites_found` | The ones that say they are a rewrite in another language. |
+| `star_history` | Stars a day of the AI-built and AI-heavy projects with 1,000 stars or more. |
 | `awards` | Ten candidates for each award. Not winners: stars can be bought and labels can be wrong, so a person looks first. |
 
 [The workflow](../../.github/workflows/slopdex-catalogue.yml) collects it and
@@ -36,13 +37,9 @@ yourself, with `GITHUB_TOKEN` set:
 ```bash
 cd examples/slopdex
 uvx --from exuvia python tools/collect.py    # stops and carries on by month
+uvx --from exuvia python tools/stars.py
 uvx exuvia run . catalogue_summary awards
 ```
-
-GitHub does not tell a workflow's own token when a project was starred. For
-the award for the fastest to 1,000 stars, save a fine-grained token that reads
-public repositories, and nothing else, as the Actions secret `SLOPDEX_TOKEN`.
-Without it that award has no candidates, and nothing else changes.
 
 **To have a project left out**, open an issue that names it. It goes in
 `data/opt_out.txt`, and from the next release.

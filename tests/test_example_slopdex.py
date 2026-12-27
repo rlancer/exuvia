@@ -22,7 +22,7 @@ from exuvia.workspace import Workspace
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "slopdex"
 
-CATALOGUE = {"catalogue", "catalogue_summary", "rewrites_found", "awards"}
+CATALOGUE = {"catalogue", "star_history", "catalogue_summary", "rewrites_found", "awards"}
 
 # GitHub in place of the network: two repositories in every window of time,
 # with commits the way the repository's id says.
@@ -145,7 +145,7 @@ def test_project_structure():
     assert set(nodes) == {
         "pool", "history", "projects", "pilot_results", "agents_seen", "hand_check",
         "highlights", "by_month", "commit_search", "pace", "rewrites", "rewrites_by_year",
-        "catalogue", "catalogue_summary", "rewrites_found", "awards",
+        "catalogue", "star_history", "catalogue_summary", "rewrites_found", "awards",
     }
     # The catalogue is built without the pilot: a column named after one of its nodes would run it.
     assert all(set(nodes[name]["deps"]) <= CATALOGUE for name in CATALOGUE)
@@ -210,8 +210,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
     (root / "data" / "opt_out.txt").write_text("# comment\nHEAVY\n", encoding="utf-8")
 
     def tool(name, *args):
-        env = {k: v for k, v in os.environ.items() if k != "SLOPDEX_TOKEN"}
-        done = subprocess.run([sys.executable, str(root / "tools" / name), *args], capture_output=True, text=True, encoding="utf-8", cwd=root, env=env)
+        done = subprocess.run([sys.executable, str(root / "tools" / name), *args], capture_output=True, text=True, encoding="utf-8", cwd=root)
         assert done.returncode == 0, done.stderr
         return done.stdout
 
@@ -223,10 +222,11 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
     tool("collect.py", "--sample", "40")
     assert [f.stat().st_mtime_ns for f in files] == before
 
-    # No token, no star dates, and everything else as it was.
-    assert "No SLOPDEX_TOKEN" in tool("stars.py") and not (root / "catalogue" / "stars.parquet").exists()
+    late = subprocess.run([sys.executable, str(root / "tools" / "stars.py"), "--until", "0"], capture_output=True, text=True, env={**os.environ, "GITHUB_TOKEN": "x"})
+    assert late.returncode == 3 and "run it again" in late.stdout, late.stderr
     built = [r for f in files for r in pd.read_parquet(f)["repo"] if r.startswith("built")]
-    pd.DataFrame({"repo": built[:1], "thousandth_star_at": pd.to_datetime(["2026-12-22T12:00:00Z"])}).to_parquet(root / "catalogue" / "stars.parquet")
+    days = pd.to_datetime(["2026-12-20", "2026-12-22", "2026-12-23"])
+    pd.DataFrame({"repo": built[0], "day": days, "stars": [300, 750, 450]}).to_parquet(root / "catalogue" / "stars.parquet")
 
     async def run():
         ws = Workspace(root)
@@ -239,7 +239,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
                 ws.query("select distinct into_language from rewrites_found")["rows"],
                 ws.query("select sum(pct_of_year), sum(how_many) = (select count(*) from catalogue) from catalogue_summary")["rows"],
                 ws.query("select count(distinct award) > 3 from awards")["rows"],
-                ws.query("select score, unit from awards where award = 'Fastest to 1,000 stars'")["rows"],
+                ws.query("select award, score, best_day_pct from awards where award in ('Fastest to 1,000 stars', 'Biggest single day') order by 1")["rows"],
             )
         finally:
             ws.store.close()
@@ -250,7 +250,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
     assert agents == [[["Claude", "Cursor"]]]
     assert languages == [["rust"]]
     assert summary == [[100.0, True]] and awards == [[True]]
-    assert fastest == [[2.5, "days"]]
+    assert fastest == [["Biggest single day", 750.0, 50.0], ["Fastest to 1,000 stars", 2.0, 50.0]]
 
     assert "projects" in tool("release_notes.py")
     notes = (root / "release" / "notes.md").read_text(encoding="utf-8")
@@ -314,22 +314,27 @@ def test_a_throttled_query_waits_and_is_not_split(monkeypatch):
         client.query("{ x }")
 
 
-def test_the_thousandth_star(monkeypatch):
+def test_stars_a_day(monkeypatch):
     spec = importlib.util.spec_from_file_location("slopdex_stars", EXAMPLE / "tools" / "stars.py")
     stars = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(stars)
     slept = []
     monkeypatch.setattr(stars.time, "sleep", slept.append)
 
-    def ask(*answers):
+    def history(*answers):
         left = list(answers)
         with httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(lambda request: left.pop(0))) as http:
-            return stars.thousandth_star(http, "a/b")
+            rows = stars.history(http, "a/b")
+        assert not left
+        return [(str(row["day"]), row["stars"]) for row in rows]
 
-    page = [{"starred_at": f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}Z", "user": {"login": "x"}} for i in range(100)]
-    assert ask(httpx.Response(200, json=page)) == "2026-01-01T00:01:39Z"
-    assert ask(httpx.Response(200, json=page[:40])) is None  # it lost some since
-    assert ask(httpx.Response(404)) is None
-    assert ask(httpx.Response(429, headers={"retry-after": "7"}), httpx.Response(200, json=page)) == "2026-01-01T00:01:39Z" and slept == [7.0]
+    sunday = 1797724800  # 20 December 2026
+    quiet = [{"week": sunday - 604800 * i, "total": 0, "days": [0] * 7} for i in range(30)]
+    first = [{"week": sunday, "total": 3, "days": [1, 0, 0, 0, 2, 0, 0]}, *quiet[1:]]
+    last = [{"week": sunday - 604800 * 30, "total": 5, "days": [0, 0, 0, 0, 0, 0, 5]}]
+    whole = [("2026-05-30", 5), ("2026-12-20", 1), ("2026-12-24", 2)]
+    assert history(httpx.Response(200, json=first), httpx.Response(200, json=last)) == whole
+    assert history(httpx.Response(404)) == []
+    assert history(httpx.Response(429, headers={"retry-after": "7"}), httpx.Response(200, json=last)) == whole[:1] and slept == [7.0]
     with pytest.raises(RuntimeError, match="not accessible"):  # asked once, and not for minutes
-        ask(httpx.Response(403, json={"message": "Resource not accessible by integration"}))
+        history(httpx.Response(403, json={"message": "Resource not accessible by integration"}))

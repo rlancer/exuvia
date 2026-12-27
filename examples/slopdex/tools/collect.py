@@ -36,7 +36,7 @@ def save(rows: pd.DataFrame, path: Path) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=PROJECT / "catalogue")
-    ap.add_argument("--minutes", type=float, default=1e9, help="start no month after this long")
+    ap.add_argument("--until", type=float, default=float("inf"), help="start no month after this time, in seconds since 1970")
     ap.add_argument("--sample", type=int, default=0, help="only this many projects, of one day in each of two months")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -52,7 +52,7 @@ def main() -> int:
         path = args.out / f"projects-{start:%Y-%m}.parquet"
         if path.exists():
             continue
-        if (time.monotonic() - began) / 60 > args.minutes:
+        if time.time() > args.until:
             print("Out of time: run it again to carry on.", flush=True)
             return 3
         found = [n for n in find_all(github, start, end) if not wants_out(n["nameWithOwner"], out)]
