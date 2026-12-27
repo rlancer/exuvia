@@ -34,6 +34,33 @@ results in the run's summary.
 | `agents_seen` | Which agents left marks, and where. |
 | `hand_check` | Forty projects to check by hand. |
 
+## What the pilot found
+
+The run of 27 December 2026 read 498 repositories:
+
+| Created | Stars | On GitHub | AI-built | AI-heavy |
+|---|---|---|---|---|
+| 2025 | 10-49 | 165,147 | 1 of 83 | 0 of 83 |
+| 2025 | 50-499 | 44,309 | 1 of 83 | 1 of 83 |
+| 2025 | 500+ | 6,400 | 0 of 83 | 2 of 83 |
+| 2026 | 10-49 | 225,596 | 8 of 83 | 3 of 83 |
+| 2026 | 50-499 | 73,686 | 4 of 83 | 4 of 83 |
+| 2026 | 500+ | 10,437 | 8 of 83 | 10 of 83 |
+
+- **About 5,000 projects with 50 stars or more would be AI-built**, and about
+  10,000 with the AI-heavy ones. The samples are small, so either could be off
+  by half or more.
+- **The marks hold up.** Everything a mark was signed with is an agent's
+  account, address or name.
+- **The labels miss some.** 41 of the 236 projects with no marks have a file
+  that sets an agent up.
+- **It is cheap.** The run took 116 of the 5,000 points an hour GitHub gives.
+  History comes ten projects to a point, so all 135,000 with 50 stars or more
+  would take about three hours.
+
+The same seed draws nearly the same sample, not exactly: stars change, and
+the current year gets longer.
+
 ## The labels
 
 | Label | Commits marked by an agent |

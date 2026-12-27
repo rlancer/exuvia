@@ -17,7 +17,7 @@ from exuvia.workspace import Workspace
 PROJECT = Path(__file__).resolve().parent.parent
 TABLES = {
     "Who qualifies": "select * from pilot_results order by year, stars_band",
-    "By label": """select label, count(*) as projects, median(commits_total)::int as commits, median(commits_per_active_day) as commits_a_day,
+    "By label": """select label, count(*) as projects, median(commits_total)::int as commits, round(median(commits_per_active_day), 1) as commits_a_day,
         round(median(handoffs / nullif(commits_read - 1, 0)), 2) as handoff_rate, round(avg((len(agents) > 1)::int), 2) as several_agents,
         round(median(days_to_release), 1) as days_to_release, count(days_to_release) as released, round(avg((people <= 1)::int), 2) as solo
         from projects group by label order by projects desc""",
