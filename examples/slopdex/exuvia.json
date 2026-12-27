@@ -36,11 +36,10 @@
       "title": "This Year in Slop",
       "description": "What changed on GitHub as a whole, for the video",
       "nodes": [
+        "highlights",
         "by_month",
-        "commit_days",
-        "sayings",
+        "commit_search",
         "pace",
-        "new_builders",
         "rewrites",
         "rewrites_by_year"
       ]

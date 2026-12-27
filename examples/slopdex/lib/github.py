@@ -22,6 +22,7 @@ class GitHub:
         self.lock = threading.Lock()
         self.calls = self.points = 0
         self.left: int | None = None
+        self.next_search = 0.0
 
     def query(self, query: str, **variables) -> dict:
         """The answer's data. What GitHub could not resolve in it is null."""
@@ -51,26 +52,26 @@ class GitHub:
     def search(self, what: str, q: str, results: int = 1) -> dict:
         """REST search, the only one that finds commits: ``total_count``, ``incomplete_results`` and ``items``.
 
-        GitHub allows 30 a minute, for every process on the token together, so
-        this waits for the next minute when they are used up.
+        GitHub allows 30 a minute and turns away whoever keeps asking, so this
+        takes its time. Search from one node only: two at once are too many.
         """
         problem = ""
-        for attempt in range(8):
+        for attempt in range(6):
+            time.sleep(max(0.0, self.next_search - time.monotonic()))
+            self.next_search = time.monotonic() + 2.2
             try:
                 r = self.http.get(SEARCH + what, params={"q": q, "per_page": results})
             except httpx.TransportError as e:
                 problem = repr(e)
-                time.sleep(2**attempt)
                 continue
             if r.status_code == 200:
-                with self.lock:
-                    self.calls += 1
+                self.calls += 1
                 return r.json()
             problem = f"{r.status_code}: {r.text[:200]}"
             if r.status_code in (401, 422):
                 break
-            reset = int(r.headers.get("x-ratelimit-reset", 0)) - time.time() if r.headers.get("x-ratelimit-remaining") == "0" else 0
-            time.sleep(min(90, max(int(r.headers.get("retry-after", 0)), reset, 2) + 1))
+            # A 403 or 429 says to slow down: at least a minute, longer each time.
+            self.next_search += float(r.headers.get("retry-after", 0)) or (60 * (attempt + 1) if r.status_code in (403, 429) else 5)
         raise RuntimeError(f"GitHub did not answer the search {q!r}: {problem}")
 
     def counts(self, searches: dict[str, tuple[str, str]], per_call: int = 10) -> dict[str, int]:

@@ -17,11 +17,12 @@ from exuvia.workspace import Workspace
 
 PROJECT = Path(__file__).resolve().parent.parent
 TABLES = {
+    "Highlights": "select * from highlights",
     "GitHub by month": "select * from by_month order by month",
-    "One Tuesday a month": "select * from commit_days order by day",
-    "What commits say, 1-14 December": "select * from sayings order by saying, year",
+    "One Tuesday a month": "select * from commit_search.days order by day",
+    "What commits say, 1-14 December": "select * from commit_search.sayings order by saying, year",
     "A project's first 30 days": "select * from pace order by year",
-    "New builders": "select * from new_builders order by year, commits",
+    "New builders": "select * from commit_search.builders order by year, commits",
     "Rewrites": "select * from rewrites_by_year order by language",
     "How the rewrites were made": """select language, count(*) as projects, count(*) filter (commits_read >= 10) as with_10_commits,
         count(*) filter (commits_read >= 10 and commits_marked / commits_read >= 0.5) as half_marked,
@@ -41,7 +42,8 @@ TABLES = {
         group by all order by projects desc, commits desc, signature, marked_in limit 80""",
     "AI-built or AI-heavy on more than the commits read": """select label, count(*) as projects, count(*) filter (commits_total > 100) as over_100_commits
         from projects where label in ('AI-built', 'AI-heavy') group by label order by label""",
-    "GitHub API used": "select 'pool' as node, * from pool.usage union all select 'history', * from history.usage",
+    "GitHub API used": """select 'pool' as node, * from pool.usage union all select 'history', * from history.usage
+        union all select 'commit_search', * from commit_search.usage""",
     "To check by hand": "select * from hand_check order by label, repo",
 }
 

@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -116,12 +117,19 @@ def test_signatures_name_no_person(marks):
     assert marks.signatures("x", "Copilot", "198982749+Copilot@users.noreply.github.com", "Copilot") == ["198982749+Copilot@users.noreply.github.com"]
 
 
+def test_a_report_made_in_january_is_about_the_year_before():
+    spec = importlib.util.spec_from_file_location("slopdex_year", EXAMPLE / "lib" / "year.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert [module.report_year(date.fromisoformat(d)) for d in ("2026-12-15", "2026-12-16", "2027-01-10")] == [2025, 2026, 2026]
+
+
 def test_project_structure():
     with TestClient(create_app(EXAMPLE)) as client:
         nodes = {n["name"]: n for n in client.get("/api/project").json()["nodes"]}
     assert set(nodes) == {
         "pool", "history", "projects", "pilot_results", "agents_seen", "hand_check",
-        "by_month", "commit_days", "sayings", "pace", "new_builders", "rewrites", "rewrites_by_year",
+        "highlights", "by_month", "commit_search", "pace", "rewrites", "rewrites_by_year",
     }
 
 
@@ -143,10 +151,11 @@ def test_labels_and_report(tmp_path):
             year = [
                 ws.query(sql)["rows"]
                 for sql in (
-                    "select distinct signed_pct from commit_days where year(day) >= 2025",
+                    "select distinct signed_pct from commit_search.days where year(day) >= 2025",
                     "select distinct median_commits, over_100_commits_pct, released_pct from pace",
-                    "select commits, people, account_from_this_year, asked, first_signed_this_year from new_builders order by year desc, commits limit 2",
+                    "select commits, people, account_from_this_year, asked, first_signed_this_year from commit_search.builders order by year desc, commits limit 2",
                     "select distinct language, commits_read, commits_marked, older from rewrites.projects order by 2, 3, 4",
+                    "select this_year, last_year, change from highlights where fact like 'New Rust%' or fact like '%first month' or fact like '%new to Claude%' order by fact",
                     "select count(*) from by_month where new_repos <> 310",
                 )
             ]
@@ -155,11 +164,12 @@ def test_labels_and_report(tmp_path):
         return labels, results, year
 
     labels, results, year = asyncio.run(run())
-    assert year[0] == [[10.0]]
+    assert year[0] == [[5.0]]
     assert year[1] == [[120.0, 100.0, 100.0]]
     assert year[2] == [["everybody", 2, 1, 0, 0], ["signed by Claude", 2, 1, 2, 1]]
     assert year[3] == [["Rust", 3, 3, False], ["Rust", 10, 0, False], ["Rust", 10, 6, False], ["Rust", 10, 9, False], ["Rust", 10, 9, True]]
-    assert year[4] == [[0]]
+    assert year[4] == [[100.0, 100.0, 1.0], [50.0, None, None], [310.0, 310.0, 1.0]]
+    assert year[5] == [[0]]
     rows = labels["rows"]
     n = rows[0][-1]
     assert rows == [["built", "AI-built", 10, 1, 1, n], ["few", "Too few commits", 3, 0, 1, n], ["heavy", "AI-heavy", 10, 1, 1, n], ["none", "No marks", 10, 0, 1, n], ["old", "Older project", 10, 1, 1, n]]

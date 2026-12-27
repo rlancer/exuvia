@@ -23,9 +23,10 @@ TOP = """query($q: String!) {
 def rewrites():
     from lib.github import GitHub
     from lib.repos import read
+    from lib.year import report_year
 
     github = GitHub()
-    this = datetime.now(timezone.utc).year
+    this = report_year(datetime.now(timezone.utc).date())
     years = range(2022, this + 1)
 
     def query(language, year):
@@ -36,7 +37,7 @@ def rewrites():
 
     top = {}
     for language in LANGUAGES:
-        says = re.compile(rf"\brewrit.*\bin {re.escape(language)}(?!\w)", re.I)
+        says = re.compile(rf"\brewr(?:ite|itten|iting)\b(?! your| any| it in).*\bin {re.escape(language)}(?!\w)", re.I)
         for n in github.query(TOP, q=f"{query(language, this)} sort:stars")["search"]["nodes"]:
             if n and says.search(n["description"] or ""):
                 top.setdefault(n["id"], n | {"language": language})
