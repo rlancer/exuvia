@@ -317,6 +317,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         ctx: Ctx = Depends(get_ctx),
     ) -> Any:
         """Search a node's table output using its declared ``search=...`` index."""
+        from .artifacts import ArtifactStoreError
         from .search_index import SearchConfigError
 
         _deny_link_if_policy_protected(request, ctx, name)
@@ -341,6 +342,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             raise HTTPException(404, str(e.args[0])) from e
         except SearchConfigError as e:
             raise HTTPException(400, str(e)) from e
+        except ArtifactStoreError as e:
+            raise HTTPException(502, str(e)) from e
         return FastJSON(out)
 
     @r.get("/nodes/{name}/partitions")

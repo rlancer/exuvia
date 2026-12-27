@@ -724,6 +724,7 @@ def view_routes(
         """``POST /nodes/{node}/search`` for a view: 403 unless the view reads ``node``,
         with full server-enforced per-reader data policy pre-filtering."""
         from .app_policy import PolicyDeniedError, policy_search_scope
+        from .artifacts import ArtifactStoreError
         from .retention import OutputExpiredError
         from .search_index import SearchConfigError
 
@@ -741,14 +742,17 @@ def view_routes(
                 f"output {node} of view {name} is not approved for app-scoped readers; "
                 "the project owner must approve new inputs before exposing them",
             )
+        if (entry is not None or rp is not None) and body.run_id is not None:
+            raise HTTPException(403, "historical run_id search is disabled for app-scoped readers")
 
+        pinned_run_id: str | None = body.run_id if (entry is None and rp is None) else None
         allowed_doc_ids: set[int] | None = None
         allowed_columns: set[str] | None = None
         if rp is not None:
-            if body.run_id is not None:
-                raise HTTPException(403, "historical run_id search is disabled under an active app data policy")
             try:
-                allowed_doc_ids, allowed_columns = policy_search_scope(ctx.ws, rp, node, resolved)
+                pinned_run_id, allowed_doc_ids, allowed_columns = policy_search_scope(
+                    ctx.ws, rp, node, resolved, return_run_id=True
+                )
             except PolicyDeniedError as e:
                 raise HTTPException(403, str(e)) from e
 
@@ -760,7 +764,7 @@ def view_routes(
                 phrase=body.phrase,
                 limit=body.limit,
                 params=resolved,
-                run_id=body.run_id if rp is None else None,
+                run_id=pinned_run_id,
                 snippets=body.snippets,
                 allowed_doc_ids=allowed_doc_ids,
                 allowed_columns=allowed_columns,
@@ -773,7 +777,13 @@ def view_routes(
             raise HTTPException(404, str(e.args[0])) from e
         except SearchConfigError as e:
             raise HTTPException(400, str(e)) from e
-        return FastJSON(out)
+        except ArtifactStoreError as e:
+            raise HTTPException(502, str(e)) from e
+        headers = {
+            "Cache-Control": "no-store",
+            "Vary": "Cookie, Authorization" if rp is not None else "Accept",
+        }
+        return FastJSON(out, headers=headers)
 
     @r.post("/views/{name}/refresh")
     async def view_refresh(name: str, body: ViewRefresh, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

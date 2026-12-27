@@ -1955,8 +1955,20 @@ class Agent:
         ws = self.ws
         node = str(args.get("node") or "").strip()
         q = str(args.get("q") or "")
-        limit = min(50, max(1, int(args.get("limit") or 10)))
         try:
+            raw_limit = args.get("limit")
+            if raw_limit is None:
+                limit = 10
+            elif isinstance(raw_limit, bool):
+                raise ValueError("limit must be an integer between 1 and 50")
+            else:
+                try:
+                    parsed = int(raw_limit)
+                except (TypeError, ValueError) as e:
+                    raise ValueError("limit must be an integer between 1 and 50") from e
+                if parsed < 1:
+                    raise ValueError("limit must be an integer between 1 and 50")
+                limit = min(50, parsed)
             res = await asyncio.to_thread(
                 ws.search,
                 node,

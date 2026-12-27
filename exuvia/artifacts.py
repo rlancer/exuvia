@@ -781,18 +781,8 @@ class S3Store:
             came = f"more than {want}" if got > want else str(got)
             raise ArtifactStoreError(f"GET {key}: bytes {first}-{last} came back as {came} bytes")
 
-    def get_range(self, key: str, first: int, last: int, *, max_bytes: int = PART_BYTES) -> bytes:
-        """Fetch an exact inclusive byte range ``first..last`` of ``key`` into memory.
-
-        Reuses SigV4 / proxy signing, credential refresh, and transient 5xx
-        retries without downloading the whole object to disk.
-        """
-        if first < 0 or last < first:
-            raise ValueError(f"invalid byte range {first}-{last}")
+    def _get_range_single(self, key: str, url: str, first: int, last: int) -> bytes:
         want = last - first + 1
-        if want > max_bytes:
-            raise ArtifactStoreError(f"GET {key} bytes {first}-{last}: exceeds max_bytes ({max_bytes})")
-        url = self._url(key)
         for retry in range(PART_RETRIES + 1):
             try:
                 for attempt in range(2):
@@ -832,6 +822,31 @@ class S3Store:
                 time.sleep(PART_RETRY_DELAY * 2**retry)
         raise ArtifactStoreError(f"GET {key} bytes {first}-{last}: failed")
 
+    def get_range(self, key: str, first: int, last: int, *, max_bytes: int = PART_BYTES) -> bytes:
+        """Fetch an exact inclusive byte range ``first..last`` of ``key`` into memory.
+
+        Reuses SigV4 / proxy signing, credential refresh, and transient 5xx retries
+        without downloading the whole object to disk. Ranges larger than ``part_bytes``
+        (up to ``max_bytes``) are fetched in bounded ``part_bytes`` chunks so every HTTP
+        response stays proxy-friendly.
+        """
+        if first < 0 or last < first:
+            raise ValueError(f"invalid byte range {first}-{last}")
+        want = last - first + 1
+        if want > max_bytes:
+            raise ArtifactStoreError(f"GET {key} bytes {first}-{last}: exceeds max_bytes ({max_bytes})")
+        url = self._url(key)
+        chunk_sz = max(1, self.part_bytes)
+        if want <= chunk_sz:
+            return self._get_range_single(key, url, first, last)
+        out = bytearray()
+        pos = first
+        while pos <= last:
+            end = min(last, pos + chunk_sz - 1)
+            out.extend(self._get_range_single(key, url, pos, end))
+            pos = end + 1
+        return bytes(out)
+
     def get_suffix(self, key: str, n_bytes: int, *, max_bytes: int = PART_BYTES) -> bytes:
         """Fetch up to the last ``n_bytes`` of ``key`` in a single ranged GET (for footers)."""
         if n_bytes <= 0 or n_bytes > max_bytes:
@@ -842,6 +857,12 @@ class S3Store:
                 for attempt in range(2):
                     headers, used = self._signed("GET", url, headers={"Range": f"bytes=-{n_bytes}"})
                     with self.http.stream("GET", url, headers=headers) as res:
+                        if res.status_code == 416:
+                            res.read()
+                            cr416 = (res.headers.get("content-range") or "").strip()
+                            if cr416 == "bytes */0":
+                                return b""
+                            raise ArtifactStoreError(f"GET {key} bytes -{n_bytes} -> 416 ({cr416 or res.text[:200]})")
                         if res.status_code >= 300:
                             res.read()
                             if not attempt and self._refused(res, used):
@@ -850,6 +871,25 @@ class S3Store:
                             raise err(f"GET {key} bytes -{n_bytes} -> {res.status_code} {res.text[:200]}")
                         if res.status_code not in (200, 206):
                             raise ArtifactStoreError(f"GET {key} bytes -{n_bytes} -> {res.status_code}")
+                        expected_len: int | None = None
+                        if res.status_code == 206:
+                            cr = (res.headers.get("content-range") or "").strip()
+                            m = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", cr)
+                            if not m:
+                                raise ArtifactStoreError(f"GET {key}: suffix -{n_bytes} returned invalid Content-Range {cr!r}")
+                            c_start, c_end, c_total = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                            expected_start = max(0, c_total - n_bytes)
+                            if c_total == 0 or c_end != c_total - 1 or c_start != expected_start or c_start > c_end:
+                                raise ArtifactStoreError(
+                                    f"GET {key}: asked for suffix -{n_bytes}, got Content-Range {cr!r}"
+                                )
+                            expected_len = c_end - c_start + 1
+                        else:
+                            expected_len = _length(res.headers.get("content-length"))
+                            if expected_len is not None and expected_len > n_bytes:
+                                raise ArtifactStoreError(
+                                    f"GET {key}: suffix -{n_bytes} returned 200 with {expected_len} bytes (> {n_bytes})"
+                                )
                         buf = bytearray()
                         for chunk in res.iter_bytes():
                             buf.extend(chunk)
@@ -857,6 +897,10 @@ class S3Store:
                                 raise ArtifactStoreError(
                                     f"GET {key}: suffix -{n_bytes} came back as more than {n_bytes} bytes"
                                 )
+                        if expected_len is not None and len(buf) != expected_len:
+                            raise ArtifactStoreError(
+                                f"GET {key}: suffix -{n_bytes} came back as {len(buf)} bytes, expected {expected_len}"
+                            )
                         return bytes(buf)
             except (httpx.TransportError, _Transient) as e:
                 if retry == PART_RETRIES:

@@ -609,9 +609,9 @@ export function isToHost(data: unknown): data is ToHost {
           typeof a.node === "string" &&
           typeof a.q === "string" &&
           (a.phrase === undefined || typeof a.phrase === "boolean") &&
-          (a.limit === undefined || (typeof a.limit === "number" && Number.isInteger(a.limit))) &&
+          (a.limit === undefined || (typeof a.limit === "number" && Number.isInteger(a.limit) && a.limit >= 1 && a.limit <= 200)) &&
           (a.snippets === undefined || typeof a.snippets === "boolean") &&
-          (a.filters === undefined || (typeof a.filters === "object" && a.filters !== null && !Array.isArray(a.filters)))
+          (a.filters === undefined || a.filters === null || (typeof a.filters === "object" && !Array.isArray(a.filters)))
         );
       if (d.method === "doc") return typeof a.name === "string";
       if (d.method === "open") return (OPEN_KINDS as readonly unknown[]).includes(a.kind) && typeof a.target === "string";

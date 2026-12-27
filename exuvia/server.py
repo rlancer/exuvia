@@ -828,7 +828,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     # MCP over HTTP (mcp_http.py): /mcp for every project, /p/<id>/mcp for one.
     hub_mcp = mcp_http.hub_endpoint(hub, role_on)
-    project_mcp = mcp_http.project_endpoint(path_project, path_role)
+    project_mcp = mcp_http.project_endpoint(path_project, path_role, app_access=hub.app_access)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

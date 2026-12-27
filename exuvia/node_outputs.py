@@ -1492,6 +1492,22 @@ class NodeOutputsMixin:
         index_parquet_remote = False
         split_source = None
 
+        if rel_path is not None:
+            if not isinstance(rel_path, str):
+                raise SearchConfigError("invalid search index path")
+            from pathlib import PurePosixPath
+
+            rp = PurePosixPath(rel_path)
+            art_root = (self.project.state_dir / "artifacts").resolve()
+            resolved_sidecar = (self.project.root / rel_path).resolve()
+            if (
+                not rel_path.startswith(".exuvia/artifacts/")
+                or rp.is_absolute()
+                or ".." in rp.parts
+                or not resolved_sidecar.is_relative_to(art_root)
+            ):
+                raise PermissionError(f"invalid search index path outside project artifacts: {rel_path!r}")
+
         if backend == "parquet" and rel_path:
             index_parquet_src, index_parquet_remote = self.parquet_source(rel_path)
         elif backend == "split" and rel_path:

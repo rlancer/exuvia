@@ -24,18 +24,22 @@ Security invariants:
 from __future__ import annotations
 
 import bisect
+import datetime as dt
 import hashlib
 import math
 import os
 import re
 import struct
 import threading
+import unicodedata
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import numpy as np
 import pandas as pd
 import pyarrow as pa
@@ -54,6 +58,9 @@ SEARCH_MODES = ("auto", "scan", "parquet", "split")
 FILTER_OPS = frozenset({"eq", "ne", "gt", "gte", "lt", "lte", "in"})
 MAX_QUERY_LEN = 2000
 MAX_QUERY_TERMS = 32
+MAX_PHRASES = 8
+MAX_PHRASE_TERMS = 12
+MAX_TOKEN_BYTES = 256
 MAX_LIMIT = 200
 MAX_FILTERS = 32
 MAX_IN_VALUES = 256
@@ -70,7 +77,7 @@ STOPWORDS = frozenset(
     "its may might more most not of on or our other should such than that the their them these they this those to "
     "was we were what when where which who why will with would you your".split()
 )
-TOKEN_RE = re.compile(r"[a-z0-9]+(?:[-'][a-z0-9]+)*")
+TOKEN_RE = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*", re.UNICODE)
 PHRASE_RE = re.compile(r'"([^"]+)"')
 COL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_ .-]{0,127}$")
 
@@ -174,17 +181,26 @@ def choose_backend(cfg: dict[str, Any], row_count: int, *, remote_store: bool = 
 
 
 def tokenize(text: str, *, keep_stopwords: bool = False) -> list[str]:
-    """Lowercase alphanumeric/hyphen/apostrophe tokens."""
-    words = [w.removesuffix("'s") for w in TOKEN_RE.findall(text.lower().replace("\u2019", "'"))]
-    if keep_stopwords:
-        return [w for w in words if w]
-    return [w for w in words if w and w not in STOPWORDS]
+    """Lowercase Unicode word/hyphen/apostrophe tokens capped at ``MAX_TOKEN_BYTES``."""
+    norm = unicodedata.normalize("NFC", text).lower().replace("\u2019", "'")
+    out: list[str] = []
+    for raw in TOKEN_RE.findall(norm):
+        w = raw.removesuffix("'s")
+        if not w:
+            continue
+        if not keep_stopwords and w in STOPWORDS:
+            continue
+        if len(w.encode("utf-8")) > MAX_TOKEN_BYTES:
+            continue
+        out.append(w)
+    return out
 
 
 def parse_query(q: str, *, force_phrase: bool = False) -> tuple[list[str], list[list[str]]]:
     """Parse a user query into ``(all_terms, exact_phrases)``.
 
     Quoted segments (``"supply chain disruption"``) become exact ordered phrases;
+    single-token quoted segments (``"wafer"``) stay as required terms;
     when ``force_phrase=True`` the whole query is treated as one exact phrase.
     """
     q = (q or "").strip()
@@ -193,32 +209,72 @@ def parse_query(q: str, *, force_phrase: bool = False) -> tuple[list[str], list[
     if len(q) > MAX_QUERY_LEN:
         raise SearchConfigError(f"search query exceeds {MAX_QUERY_LEN} characters")
     if force_phrase:
-        toks = tokenize(q)[:MAX_QUERY_TERMS]
+        toks = tokenize(q)
         if not toks:
             return [], []
+        if len(toks) > MAX_PHRASE_TERMS:
+            raise SearchConfigError(f"phrase query exceeds {MAX_PHRASE_TERMS} terms")
         return list(dict.fromkeys(toks)), [toks] if len(toks) >= 2 else []
 
     phrases: list[list[str]] = []
+    quoted_singles: list[str] = []
     for m in PHRASE_RE.finditer(q):
         ptoks = tokenize(m.group(1))
+        if not ptoks:
+            continue
+        if len(ptoks) > MAX_PHRASE_TERMS:
+            raise SearchConfigError(f"quoted phrase exceeds {MAX_PHRASE_TERMS} terms")
         if len(ptoks) >= 2:
             phrases.append(ptoks)
+            if len(phrases) > MAX_PHRASES:
+                raise SearchConfigError(f"at most {MAX_PHRASES} quoted phrases may be passed")
+        else:
+            quoted_singles.extend(ptoks)
     rest = PHRASE_RE.sub(" ", q)
     terms: list[str] = []
     for p in phrases:
         for t in p:
             if t not in terms:
                 terms.append(t)
+    for t in quoted_singles:
+        if t not in terms:
+            terms.append(t)
     for t in tokenize(rest):
         if t not in terms:
             terms.append(t)
     if len(terms) > MAX_QUERY_TERMS:
-        terms = terms[:MAX_QUERY_TERMS]
+        raise SearchConfigError(f"search query exceeds {MAX_QUERY_TERMS} unique terms")
     return terms, phrases
 
 
 def _sql_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
+
+
+def _sql_lit(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _read_parquet_sql(sources: Sequence[str], *, union_by_name: bool = True) -> str:
+    if len(sources) == 1:
+        return f"read_parquet({_sql_lit(sources[0])})"
+    items = ", ".join(_sql_lit(s) for s in sources)
+    return f"read_parquet([{items}], union_by_name = {'true' if union_by_name else 'false'})"
+
+
+def _internal_doc_id_col(existing: Sequence[str]) -> str:
+    taken = set(existing)
+    cand = "__exuvia_doc_id"
+    i = 1
+    while cand in taken:
+        cand = f"__exuvia_doc_id_{i}"
+        i += 1
+    return cand
+
+
+def _parquet_filter_map(filter_cols: Sequence[str]) -> dict[str, str]:
+    """Map declared user filter column names to collision-free Parquet index column names."""
+    return {fc: f"__exuvia_flt_{idx}" for idx, fc in enumerate(filter_cols)}
 
 
 def _sha256_file(path: Path) -> str:
@@ -263,9 +319,11 @@ def _extract_postings(
     filter_cols: list[str],
     *,
     include_positions: bool,
+    filter_col_map: dict[str, str] | None = None,
 ) -> tuple[pd.DataFrame, int]:
     """Tokenize ``table`` into impact-sorted BM25F postings DataFrame + total row count."""
     n_docs = len(table)
+    col_map = filter_col_map or {fc: fc for fc in filter_cols}
     if n_docs == 0:
         cols: dict[str, Any] = {
             "term": pd.Series([], dtype="object"),
@@ -273,7 +331,7 @@ def _extract_postings(
             "weight": np.array([], dtype=np.float32),
         }
         for fc in filter_cols:
-            cols[fc] = pd.Series([], dtype="object")
+            cols[col_map[fc]] = pd.Series([], dtype="object")
         if include_positions:
             cols["positions"] = pd.Series([], dtype="object")
         return pd.DataFrame(cols), 0
@@ -324,7 +382,7 @@ def _extract_postings(
             "weight": np.array([], dtype=np.float32),
         }
         for fc in filter_cols:
-            cols[fc] = pd.Series([], dtype="object")
+            cols[col_map[fc]] = pd.Series([], dtype="object")
         if include_positions:
             cols["positions"] = pd.Series([], dtype="object")
         return pd.DataFrame(cols), n_docs
@@ -343,7 +401,7 @@ def _extract_postings(
     if filter_cols:
         for fc in filter_cols:
             col_vals = table[fc].to_pylist()
-            data[fc] = [col_vals[i] for i in out_docs]
+            data[col_map[fc]] = [col_vals[i] for i in out_docs]
     if include_positions:
         data["positions"] = out_positions
 
@@ -549,7 +607,11 @@ def build_search_index(
 
     if backend == "parquet":
         postings, _ = _extract_postings(
-            table, cfg["text"], cfg["filters"], include_positions=include_positions
+            table,
+            cfg["text"],
+            cfg["filters"],
+            include_positions=include_positions,
+            filter_col_map=_parquet_filter_map(cfg["filters"]),
         )
         arrow_tbl = pa.Table.from_pandas(postings, preserve_index=False).replace_schema_metadata(None)
         if include_positions and "positions" in arrow_tbl.column_names:
@@ -571,11 +633,9 @@ def build_search_index(
                 for batch in reader:
                     writer.write_batch(batch)
             digest = _sha256_file(tmp_path)
+            size_bytes = tmp_path.stat().st_size
             final = out_dir / f"{digest}.search.parquet"
-            if final.exists():
-                tmp_path.unlink(missing_ok=True)
-            else:
-                tmp_path.replace(final)
+            tmp_path.replace(final)
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
@@ -586,7 +646,7 @@ def build_search_index(
             "postings": len(postings),
             "artifact_id": digest,
             "rel_path": rel,
-            "bytes": final.stat().st_size,
+            "bytes": size_bytes,
             "config": cfg,
         }
 
@@ -603,11 +663,9 @@ def build_search_index(
                 dest=tmp_path,
             )
             digest = _sha256_file(tmp_path)
+            size_bytes = tmp_path.stat().st_size
             final = out_dir / f"{digest}.search.xvs"
-            if final.exists():
-                tmp_path.unlink(missing_ok=True)
-            else:
-                tmp_path.replace(final)
+            tmp_path.replace(final)
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
@@ -618,7 +676,7 @@ def build_search_index(
             "postings": len(postings),
             "artifact_id": digest,
             "rel_path": rel,
-            "bytes": final.stat().st_size,
+            "bytes": size_bytes,
             "config": cfg,
         }
 
@@ -645,14 +703,17 @@ class LocalRangeSource(RangeSource):
         self.path = path
         st = path.stat()
         self.size = st.st_size
-        self.cache_id = f"local:{path.resolve()}:{st.st_size}"
+        self.cache_id = f"local:{path.resolve()}:{st.st_size}:{st.st_mtime_ns}:{st.st_ino}"
 
     def get_range(self, first: int, last: int) -> bytes:
         if first < 0 or last < first or last >= self.size:
             raise ValueError(f"range {first}-{last} out of bounds (size={self.size})")
+        want = last - first + 1
+        if want > MAX_SPLIT_BLOCK_BYTES:
+            raise ValueError(f"range length {want} exceeds limit ({MAX_SPLIT_BLOCK_BYTES})")
         with self.path.open("rb") as f:
             f.seek(first)
-            return f.read(last - first + 1)
+            return f.read(want)
 
     def get_suffix(self, n_bytes: int) -> bytes:
         take = min(self.size, max(0, n_bytes))
@@ -668,7 +729,7 @@ class ArtifactStoreRangeSource(RangeSource):
         self.cache_id = f"remote:{key}"
 
     def get_range(self, first: int, last: int) -> bytes:
-        return self.store.get_range(self.key, first, last)
+        return self.store.get_range(self.key, first, last, max_bytes=MAX_SPLIT_BLOCK_BYTES)
 
     def get_suffix(self, n_bytes: int) -> bytes:
         return self.store.get_suffix(self.key, n_bytes)
@@ -737,18 +798,26 @@ def _load_split_meta(src: RangeSource) -> _SplitMeta:
     )
     if magic != SPLIT_MAGIC:
         raise ValueError(f"unsupported search split magic: {magic!r}")
+    if idx_clen == 0 or idx_clen > MAX_SPLIT_BLOCK_BYTES or idx_rlen < 4:
+        raise ValueError("corrupt search split: invalid block index lengths")
     if len(tail) >= SPLIT_FOOTER_SIZE + idx_clen:
         c_idx = tail[-SPLIT_FOOTER_SIZE - idx_clen : -SPLIT_FOOTER_SIZE]
     else:
         c_idx = src.get_range(idx_off, idx_off + idx_clen - 1)
     raw_idx = _zstd_decompress(c_idx, idx_rlen)
+    if len(raw_idx) < 4:
+        raise ValueError("corrupt search split: truncated block index")
     (n_blocks,) = struct.unpack_from("<I", raw_idx, 0)
     pos = 4
     first_terms: list[str] = []
     locs: list[tuple[int, int, int]] = []
     for _ in range(n_blocks):
+        if pos + 2 > len(raw_idx):
+            raise ValueError("corrupt search split: truncated block index entry")
         (tlen,) = struct.unpack_from("<H", raw_idx, pos)
         pos += 2
+        if pos + tlen + 16 > len(raw_idx):
+            raise ValueError("corrupt search split: truncated block index term/location")
         ft = raw_idx[pos : pos + tlen].decode("utf-8")
         pos += tlen
         blk_off, blk_clen, blk_rlen = struct.unpack_from("<QII", raw_idx, pos)
@@ -772,13 +841,21 @@ def _lookup_split_term(
     block = _lru_get(_DICT_CACHE, ckey)
     if block is None:
         blk_off, blk_clen, blk_rlen = meta.block_locs[b_idx]
+        if blk_clen == 0 or blk_clen > MAX_SPLIT_BLOCK_BYTES or blk_rlen < 2:
+            raise ValueError("corrupt search split: invalid dictionary block lengths")
         raw = _zstd_decompress(src.get_range(blk_off, blk_off + blk_clen - 1), blk_rlen)
+        if len(raw) < 2:
+            raise ValueError("corrupt search split: truncated dictionary block")
         (cnt,) = struct.unpack_from("<H", raw, 0)
         pos = 2
         block = {}
         for _ in range(cnt):
+            if pos + 2 > len(raw):
+                raise ValueError("corrupt search split: truncated dictionary entry")
             (tlen,) = struct.unpack_from("<H", raw, pos)
             pos += 2
+            if pos + tlen + 36 > len(raw):
+                raise ValueError("corrupt search split: truncated dictionary term/meta")
             t = raw[pos : pos + tlen].decode("utf-8")
             pos += tlen
             vals = struct.unpack_from("<QIIQIIf", raw, pos)
@@ -792,6 +869,8 @@ def _load_split_fast_fields(src: RangeSource, meta: _SplitMeta) -> dict[str, lis
     fast_off, fast_clen, fast_rlen = meta.fast_loc
     if fast_clen == 0 or fast_rlen == 0:
         return {}
+    if fast_clen > MAX_SPLIT_BLOCK_BYTES:
+        raise ValueError(f"corrupt search split: fast-fields length {fast_clen} exceeds limit")
     hit = _lru_get(_FAST_CACHE, src.cache_id)
     if hit is not None:
         return hit
@@ -804,6 +883,12 @@ def _load_split_fast_fields(src: RangeSource, meta: _SplitMeta) -> dict[str, lis
 # ---------------------------------------------------------------------------
 # Filter normalization & evaluation (shared across scan, parquet, and split)
 # ---------------------------------------------------------------------------
+def _check_scalar_filter_val(col: str, op: str, val: Any) -> Any:
+    if isinstance(val, (dict, list, tuple)):
+        raise SearchConfigError(f"filter {col}.{op} requires a scalar value, got {type(val).__name__}")
+    return val
+
+
 def normalize_filters(
     raw_filters: dict[str, Any] | None,
     allowed_filter_cols: Sequence[str],
@@ -844,58 +929,104 @@ def normalize_filters(
                 if op == "in":
                     if not isinstance(val, (list, tuple)) or len(val) > MAX_IN_VALUES:
                         raise SearchConfigError(f"filter {col}.in must be a list of at most {MAX_IN_VALUES} values")
-                    out.append((col, "in", list(val)))
+                    out.append((col, "in", [_check_scalar_filter_val(col, "in", v) for v in val]))
                 else:
-                    out.append((col, op, val))
+                    out.append((col, op, _check_scalar_filter_val(col, op, val)))
         elif isinstance(spec, (list, tuple)):
             if len(spec) > MAX_IN_VALUES:
                 raise SearchConfigError(f"filter {col} list has more than {MAX_IN_VALUES} values")
-            out.append((col, "in", list(spec)))
+            out.append((col, "in", [_check_scalar_filter_val(col, "in", v) for v in spec]))
         else:
-            out.append((col, "eq", spec))
+            out.append((col, "eq", _check_scalar_filter_val(col, "eq", spec)))
     return out
+
+
+def _coerce_filter_target(val: Any, target: Any) -> Any:
+    """Coerce a JSON filter ``target`` to match ``val``'s Python/Arrow type, or raise SearchConfigError."""
+    if target is None:
+        return None
+    if isinstance(val, bool):
+        if isinstance(target, bool):
+            return target
+        raise SearchConfigError(f"filter value {target!r} is not compatible with boolean column")
+    if isinstance(target, bool):
+        raise SearchConfigError(f"boolean filter value {target!r} is not compatible with {type(val).__name__} column")
+    if isinstance(val, dt.datetime):
+        if isinstance(target, dt.datetime):
+            t = target
+        elif isinstance(target, dt.date):
+            t = dt.datetime(target.year, target.month, target.day, tzinfo=val.tzinfo)
+        elif isinstance(target, str):
+            try:
+                t = dt.datetime.fromisoformat(target.replace("Z", "+00:00"))
+            except ValueError as e:
+                raise SearchConfigError(f"invalid ISO timestamp filter value {target!r}") from e
+        else:
+            raise SearchConfigError(f"filter value {target!r} is not compatible with timestamp column")
+        if (val.tzinfo is None) != (t.tzinfo is None):
+            t = t.replace(tzinfo=val.tzinfo) if val.tzinfo is not None else t.replace(tzinfo=None)
+        return t
+    if isinstance(val, dt.date):
+        if isinstance(target, dt.datetime):
+            return target.date()
+        if isinstance(target, dt.date):
+            return target
+        if isinstance(target, str):
+            try:
+                return dt.date.fromisoformat(target)
+            except ValueError as e:
+                raise SearchConfigError(f"invalid ISO date filter value {target!r}") from e
+        raise SearchConfigError(f"filter value {target!r} is not compatible with date column")
+    if isinstance(val, (int, float, Decimal)):
+        if isinstance(target, (int, float, Decimal)):
+            return float(target) if isinstance(val, float) else target
+        raise SearchConfigError(f"filter value {target!r} is not compatible with numeric column")
+    if isinstance(val, str):
+        if isinstance(target, str):
+            return target
+        raise SearchConfigError(f"filter value {target!r} is not compatible with string column")
+    return target
 
 
 def _matches_filter_val(val: Any, op: str, target: Any) -> bool:
     if val is None:
         return False
+    if op == "in":
+        if not target:
+            return False
+        for item in target:
+            if item is None:
+                continue
+            coerced = _coerce_filter_target(val, item)
+            if val == coerced:
+                return True
+        return False
+    if target is None:
+        return False
+    coerced = _coerce_filter_target(val, target)
     try:
         if op == "eq":
-            return bool(val == target)
+            return bool(val == coerced)
         if op == "ne":
-            return bool(val != target)
+            return bool(val != coerced)
         if op == "gt":
-            return bool(val > target)
+            return bool(val > coerced)
         if op == "gte":
-            return bool(val >= target)
+            return bool(val >= coerced)
         if op == "lt":
-            return bool(val < target)
+            return bool(val < coerced)
         if op == "lte":
-            return bool(val <= target)
-        if op == "in":
-            return val in target
-    except TypeError:
-        # Compare stringified forms if e.g. date/ISO string vs datetime.date.
-        sv, st = str(val), str(target)
-        if op == "eq":
-            return sv == st
-        if op == "ne":
-            return sv != st
-        if op == "gt":
-            return sv > st
-        if op == "gte":
-            return sv >= st
-        if op == "lt":
-            return sv < st
-        if op == "lte":
-            return sv <= st
-        if op == "in":
-            return sv in {str(x) for x in target}
+            return bool(val <= coerced)
+    except TypeError as e:
+        raise SearchConfigError(f"filter comparison {op!r} with {target!r} is not compatible with column") from e
     return False
 
 
 def _sql_filter_clause(
-    filters: list[tuple[str, str, Any]], *, alias: str = ""
+    filters: list[tuple[str, str, Any]],
+    *,
+    alias: str = "",
+    col_map: dict[str, str] | None = None,
 ) -> tuple[str, list[Any]]:
     """Build a strictly parameterized SQL predicate for ``filters``."""
     if not filters:
@@ -905,7 +1036,8 @@ def _sql_filter_clause(
     prefix = f"{alias}." if alias else ""
     op_map = {"eq": "=", "ne": "!=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
     for col, op, val in filters:
-        ident = f"{prefix}{_sql_ident(col)}"
+        mapped = col_map[col] if col_map is not None else col
+        ident = f"{prefix}{_sql_ident(mapped)}"
         if op == "in":
             if not val:
                 parts.append("false")
@@ -919,12 +1051,38 @@ def _sql_filter_clause(
     return " and ".join(parts), params
 
 
+def _validate_sql_filter_types(
+    filters: list[tuple[str, str, Any]],
+    col_types: dict[str, str],
+    *,
+    col_map: dict[str, str] | None = None,
+) -> None:
+    """Reject bool<->numeric/string mismatches before DuckDB executes implicit SQL casts."""
+    if not filters:
+        return
+    for col, op, val in filters:
+        mapped = col_map[col] if col_map is not None else col
+        dtype = col_types.get(mapped, "").upper()
+        if not dtype:
+            continue
+        vals = val if op == "in" else [val]
+        is_bool_col = dtype == "BOOLEAN"
+        is_num_col = any(tok in dtype for tok in ("INT", "DOUBLE", "FLOAT", "DECIMAL", "NUMERIC", "REAL"))
+        for v in vals:
+            if v is None:
+                continue
+            if is_bool_col and not isinstance(v, bool):
+                raise SearchConfigError(f"filter column {col!r} expects a boolean value")
+            if is_num_col and isinstance(v, bool):
+                raise SearchConfigError(f"filter column {col!r} expects a numeric value, not boolean")
+
+
 def _make_snippet(row: dict[str, Any], text_cols: Sequence[str], terms: Sequence[str]) -> str:
     """Build a concise plain-text snippet centered on the first matching term across ``text_cols``."""
     joined = " · ".join(str(row[c]) for c in text_cols if row.get(c) not in (None, ""))
     if not joined:
         return ""
-    low = joined.lower()
+    low = unicodedata.normalize("NFC", joined).lower()
     best_pos = -1
     for t in terms:
         pos = low.find(t.lower())
@@ -983,8 +1141,14 @@ def _search_split(
 
     def fetch_postings(entry: tuple[int, int, int, int, int, int, float]) -> tuple[np.ndarray, np.ndarray]:
         p_off, p_clen, p_rlen = entry[0], entry[1], entry[2]
+        if p_clen == 0 or p_clen > MAX_SPLIT_BLOCK_BYTES or p_rlen < 4:
+            raise ValueError("corrupt search split: invalid postings block lengths")
         raw = _zstd_decompress(src.get_range(p_off, p_off + p_clen - 1), p_rlen)
+        if len(raw) < 4:
+            raise ValueError("corrupt search split: truncated postings header")
         (cnt,) = struct.unpack_from("<I", raw, 0)
+        if 4 + cnt * 8 != len(raw):
+            raise ValueError(f"corrupt search split: postings size mismatch (cnt={cnt}, bytes={len(raw)})")
         docs = np.frombuffer(raw, dtype=np.uint32, count=cnt, offset=4)
         weights = np.frombuffer(raw, dtype=np.float32, count=cnt, offset=4 + cnt * 4)
         return docs, weights
@@ -993,11 +1157,20 @@ def _search_split(
         pos_off, pos_clen, pos_rlen = entry[3], entry[4], entry[5]
         if pos_clen == 0 or pos_rlen == 0:
             return []
+        if pos_clen > MAX_SPLIT_BLOCK_BYTES or pos_rlen < 4:
+            raise ValueError("corrupt search split: invalid positions block lengths")
         raw = _zstd_decompress(src.get_range(pos_off, pos_off + pos_clen - 1), pos_rlen)
+        if len(raw) < 4:
+            raise ValueError("corrupt search split: truncated positions header")
         (cnt,) = struct.unpack_from("<I", raw, 0)
+        header_end = 4 + cnt * 4
+        if header_end > len(raw) or (len(raw) - header_end) % 4 != 0:
+            raise ValueError(f"corrupt search split: positions size mismatch (cnt={cnt}, bytes={len(raw)})")
         counts = np.frombuffer(raw, dtype=np.uint32, count=cnt, offset=4)
-        flat = np.frombuffer(raw, dtype=np.uint32, offset=4 + cnt * 4)
+        flat = np.frombuffer(raw, dtype=np.uint32, offset=header_end)
         ends = np.cumsum(counts, dtype=np.int64)
+        if cnt > 0 and int(ends[-1]) != len(flat):
+            raise ValueError("corrupt search split: positions counts do not match payload length")
         starts = np.empty_like(ends)
         if cnt > 0:
             starts[0] = 0
@@ -1027,6 +1200,8 @@ def _search_split(
                 if t not in pos_cache:
                     all_pos = fetch_positions(term_entries[t])
                     docs_list = loaded_docs[t].tolist()
+                    if len(all_pos) != len(docs_list):
+                        raise ValueError("corrupt search split: positions count differs from postings count")
                     pos_cache[t] = {
                         d: set(all_pos[i].tolist()) for i, d in enumerate(docs_list) if d in cand
                     }
@@ -1059,6 +1234,7 @@ def _search_parquet_index(
     *,
     has_positions: bool,
     is_remote: bool,
+    filter_col_map: dict[str, str] | None = None,
 ) -> tuple[list[tuple[int, float]], int]:
     if phrases and not has_positions:
         raise SearchConfigError("exact phrase search requires `phrases=True` on this node's search config")
@@ -1067,24 +1243,37 @@ def _search_parquet_index(
     if not terms:
         return [], 0
 
+    idx_sql = _read_parquet_sql([index_src], union_by_name=False)
+
     for attempt in range(2):
         s3_cfg = outputs.s3_query_config() if is_remote else None
         con = outputs.reader(s3_cfg=s3_cfg) if s3_cfg is not None else outputs.reader()
         try:
-            con.read_parquet(index_src).create_view("_idx")
+            # Never create views in the shared outputs.reader() catalog; keep everything in query CTEs.
             if allowed_doc_ids is not None:
                 con.register("_allowed_docs", pa.table({"doc_id": pa.array(sorted(allowed_doc_ids), type=pa.int32())}))
                 allow_join = " join _allowed_docs _a on _a.doc_id = p.doc_id "
             else:
                 allow_join = ""
 
-            filt_sql, filt_params = _sql_filter_clause(filters, alias="p")
+            # Support both namespaced filter columns (__exuvia_flt_*) and legacy unprefixed sidecars.
+            col_map = filter_col_map
+            if filters:
+                idx_rel = con.read_parquet(index_src)
+                idx_cols = set(idx_rel.columns)
+                if col_map and not all(col_map[c] in idx_cols for c, _, _ in filters):
+                    col_map = None
+                idx_types = {c: str(t) for c, t in zip(idx_rel.columns, idx_rel.types, strict=True)}
+                _validate_sql_filter_types(filters, idx_types, col_map=col_map)
+
+            filt_sql, filt_params = _sql_filter_clause(filters, alias="p", col_map=col_map)
             filt_and = f" and ({filt_sql})" if filt_sql else ""
             placeholders = ", ".join("?" for _ in terms)
 
             if not phrases:
                 sql = (
-                    f"with scored as ("
+                    f"with _idx as (select * from {idx_sql}), "
+                    f"scored as ("
                     f"  select p.doc_id, sum(p.weight) as score "
                     f"  from _idx p{allow_join} "
                     f"  where p.term in ({placeholders}){filt_and} "
@@ -1099,9 +1288,8 @@ def _search_parquet_index(
                 return [(int(r[0]), float(r[1])) for r in rows], total_hits
 
             # Phrase query: project positions only for phrase terms, verify adjacency in DuckDB, score over all terms.
-            ctes = []
+            ctes = [f"_idx as (select * from {idx_sql})"]
             params: list[Any] = []
-            # Base candidate filter per phrase.
             p_cand_names: list[str] = []
             for pi, phrase_terms in enumerate(phrases):
                 p_sub_ctes = []
@@ -1151,6 +1339,8 @@ def _search_parquet_index(
             rows = con.execute(sql, params).fetchall()
             total_hits = int(rows[0][2]) if rows else 0
             return [(int(r[0]), float(r[1])) for r in rows], total_hits
+        except (duckdb.ConversionException, duckdb.BinderException, duckdb.InvalidInputException) as e:
+            raise SearchConfigError(f"invalid search filter value: {e}") from e
         except Exception as e:
             if not attempt and outputs.refresh_s3_credentials(e, s3_cfg):
                 outputs.reset_readers()
@@ -1172,74 +1362,56 @@ def _search_scan(
     *,
     is_remote: bool,
 ) -> tuple[list[tuple[int, float]], int]:
-    """Zero-index scan fallback for small tables (< 5k rows) or explicit ``mode="scan"``."""
+    """Zero-index BM25F + exact-phrase scan over small tables or policy-scoped subsets.
+
+    Uses the exact same Unicode tokenizer, stopword rules, position adjacency, and BM25F
+    formula as ``parquet`` and ``split``, computed strictly over the visible candidate rows
+    so restricted rows never influence IDF, document length, or timing.
+    """
     if allowed_doc_ids is not None and not allowed_doc_ids:
         return [], 0
-    if not terms:
+    if not terms or not data_sources:
         return [], 0
 
+    src_arg: Any = data_sources[0] if len(data_sources) == 1 else data_sources
+    src_sql = _read_parquet_sql(data_sources, union_by_name=True)
+    text_items = list(text_weights.items())
+    term_set = set(terms)
+    need_pos = bool(phrases)
+
+    cand_rows: list[tuple[Any, ...]] = []
     for attempt in range(2):
         s3_cfg = outputs.s3_query_config() if is_remote else None
         con = outputs.reader(s3_cfg=s3_cfg) if s3_cfg is not None else outputs.reader()
         try:
-            src_arg: Any = data_sources[0] if len(data_sources) == 1 else data_sources
-            con.read_parquet(src_arg, union_by_name=True).create_view("_raw_docs")
-            con.execute("create temp view _docs as select (row_number() over () - 1)::integer as _doc_id, * from _raw_docs")
+            src_rel = con.read_parquet(src_arg, union_by_name=True)
+            all_cols = list(src_rel.columns)
+            if filters:
+                col_types = {c: str(t) for c, t in zip(src_rel.columns, src_rel.types, strict=True)}
+                _validate_sql_filter_types(filters, col_types)
+            doc_id_col = _internal_doc_id_col(all_cols)
+            doc_id_ident = _sql_ident(doc_id_col)
+
             if allowed_doc_ids is not None:
                 con.register("_allowed_docs", pa.table({"doc_id": pa.array(sorted(allowed_doc_ids), type=pa.int32())}))
-                allow_join = " join _allowed_docs _a on _a.doc_id = d._doc_id "
+                allow_join = f" join _allowed_docs _a on _a.doc_id = d.{doc_id_ident} "
             else:
                 allow_join = ""
 
             filt_sql, filt_params = _sql_filter_clause(filters, alias="d")
-            where_parts: list[str] = []
-            where_params: list[Any] = []
-            if filt_sql:
-                where_parts.append(f"({filt_sql})")
-                where_params.extend(filt_params)
-
-            # Build per-column lowered expressions and weighted match score.
-            text_cols = list(text_weights.items())
-            col_exprs = [f"coalesce(lower(cast(d.{_sql_ident(c)} as varchar)), '')" for c, _ in text_cols]
-
-            if phrases:
-                for p in phrases:
-                    p_str = " ".join(p)
-                    p_checks = " or ".join(f"contains({ce}, ?)" for ce in col_exprs)
-                    where_parts.append(f"({p_checks})")
-                    where_params.extend([p_str] * len(col_exprs))
-
-            term_score_terms: list[str] = []
-            term_score_params: list[Any] = []
-            any_term_checks: list[str] = []
-            any_term_params: list[Any] = []
-            for t in terms:
-                per_col_hits = []
-                for ce, (_, w) in zip(col_exprs, text_cols, strict=True):
-                    per_col_hits.append(f"(case when contains({ce}, ?) then {float(w)} else 0.0 end)")
-                    term_score_params.append(t)
-                    any_term_checks.append(f"contains({ce}, ?)")
-                    any_term_params.append(t)
-                term_score_terms.append("(" + " + ".join(per_col_hits) + ")")
-
-            where_parts.append("(" + " or ".join(any_term_checks) + ")")
-            where_params.extend(any_term_params)
-
-            score_sql = " + ".join(term_score_terms)
-            where_sql = " and ".join(where_parts)
+            where_sql = f" where {filt_sql}" if filt_sql else ""
+            text_proj = ", ".join(f"d.{_sql_ident(c)}" for c, _ in text_items)
             sql = (
-                f"with scored as ("
-                f"  select d._doc_id as doc_id, ({score_sql})::double as score "
-                f"  from _docs d{allow_join} "
-                f"  where {where_sql}"
-                f"), tot as (select count(*) as total_hits from scored) "
-                f"select s.doc_id, s.score, t.total_hits "
-                f"from scored s cross join tot t "
-                f"order by s.score desc, s.doc_id asc limit ?"
+                f"with _docs as ("
+                f"  select (row_number() over () - 1)::integer as {doc_id_ident}, * from {src_sql}"
+                f") "
+                f"select d.{doc_id_ident}, {text_proj} "
+                f"from _docs d{allow_join}{where_sql}"
             )
-            rows = con.execute(sql, [*term_score_params, *where_params, limit]).fetchall()
-            total_hits = int(rows[0][2]) if rows else 0
-            return [(int(r[0]), float(r[1])) for r in rows], total_hits
+            cand_rows = con.execute(sql, filt_params).fetchall()
+            break
+        except (duckdb.ConversionException, duckdb.BinderException, duckdb.InvalidInputException) as e:
+            raise SearchConfigError(f"invalid search filter value: {e}") from e
         except Exception as e:
             if not attempt and outputs.refresh_s3_credentials(e, s3_cfg):
                 outputs.reset_readers()
@@ -1247,7 +1419,74 @@ def _search_scan(
             raise
         finally:
             con.close()
-    return [], 0
+
+    n_docs = len(cand_rows)
+    if n_docs == 0:
+        return [], 0
+
+    df_counts: dict[str, int] = defaultdict(int)
+    doc_tfs: list[tuple[int, int, dict[str, float]]] = []
+    total_len = 0
+
+    for row in cand_rows:
+        did = int(row[0])
+        tf_map: dict[str, float] = {}
+        pos_map: dict[str, set[int]] | None = defaultdict(set) if need_pos else None
+        dlen = 0
+        pos_offset = 0
+        for col_idx, (_, w) in enumerate(text_items, start=1):
+            val = row[col_idx]
+            if val is None:
+                continue
+            toks = tokenize(str(val))
+            dlen += len(toks)
+            if pos_map is not None:
+                for idx, tok in enumerate(toks):
+                    if tok in term_set:
+                        tf_map[tok] = tf_map.get(tok, 0.0) + w
+                        pos_map[tok].add(pos_offset + idx)
+                pos_offset += len(toks) + 10
+            else:
+                for tok in toks:
+                    if tok in term_set:
+                        tf_map[tok] = tf_map.get(tok, 0.0) + w
+        total_len += dlen
+        if not tf_map:
+            continue
+        for t in tf_map:
+            df_counts[t] += 1
+        if phrases and pos_map is not None:
+            ok = True
+            for p in phrases:
+                p0 = pos_map.get(p[0])
+                if not p0:
+                    ok = False
+                    break
+                if not any(all((pos + off) in pos_map.get(p[off], ()) for off in range(1, len(p))) for pos in p0):
+                    ok = False
+                    break
+            if not ok:
+                continue
+        doc_tfs.append((did, dlen, tf_map))
+
+    if not doc_tfs:
+        return [], 0
+
+    avg_dl = total_len / max(1, n_docs)
+    idfs = {
+        t: math.log1p((n_docs - df + 0.5) / (df + 0.5))
+        for t, df in df_counts.items()
+    }
+    scored: list[tuple[int, float]] = []
+    for did, dlen, tf_map in doc_tfs:
+        dl_norm = dlen / max(1.0, avg_dl)
+        s = 0.0
+        for t, tf in tf_map.items():
+            s += idfs[t] * tf * (K1 + 1.0) / (tf + K1 * (1.0 - B + B * dl_norm))
+        scored.append((did, s))
+
+    scored.sort(key=lambda kv: (-kv[1], kv[0]))
+    return scored[:limit], len(scored)
 
 
 def _fetch_rows_by_doc_id(
@@ -1260,23 +1499,29 @@ def _fetch_rows_by_doc_id(
     """Fetch only the winning top-k rows by 0-based ``doc_id`` from ``data_sources``."""
     if not doc_ids or not data_sources:
         return {}
+    src_arg: Any = data_sources[0] if len(data_sources) == 1 else data_sources
+    src_sql = _read_parquet_sql(data_sources, union_by_name=True)
     for attempt in range(2):
         s3_cfg = outputs.s3_query_config() if is_remote else None
         con = outputs.reader(s3_cfg=s3_cfg) if s3_cfg is not None else outputs.reader()
         try:
-            src_arg: Any = data_sources[0] if len(data_sources) == 1 else data_sources
-            con.read_parquet(src_arg, union_by_name=True).create_view("_raw_docs")
-            con.execute("create temp view _docs as select (row_number() over () - 1)::integer as _doc_id, * from _raw_docs")
-            desc = con.execute("describe _docs").fetchall()
-            all_cols = [str(r[0]) for r in desc if str(r[0]) != "_doc_id"]
+            # Read schema directly from relation without mutating the shared catalog.
+            all_cols = list(con.read_parquet(src_arg, union_by_name=True).columns)
+            doc_id_col = _internal_doc_id_col(all_cols)
+            doc_id_ident = _sql_ident(doc_id_col)
             if allowed_columns is not None:
                 keep_cols = [c for c in all_cols if c in allowed_columns]
             else:
                 keep_cols = all_cols
             con.register("_want_ids", pa.table({"doc_id": pa.array(doc_ids, type=pa.int32())}))
-            proj = ", ".join([f"d.{_sql_ident(c)}" for c in keep_cols])
-            sel = f"d._doc_id, {proj}" if proj else "d._doc_id"
-            rel = con.sql(f"select {sel} from _docs d join _want_ids w on w.doc_id = d._doc_id")
+            proj = ", ".join(f"d.{_sql_ident(c)}" for c in keep_cols)
+            sel = f"d.{doc_id_ident}, {proj}" if proj else f"d.{doc_id_ident}"
+            rel = con.sql(
+                f"with _docs as ("
+                f"  select (row_number() over () - 1)::integer as {doc_id_ident}, * from {src_sql}"
+                f") "
+                f"select {sel} from _docs d join _want_ids w on w.doc_id = d.{doc_id_ident}"
+            )
             tbl = outputs.json_table(rel, raw=False)
             col_names = [c["name"] for c in tbl["columns"]]
             out: dict[int, dict[str, Any]] = {}
@@ -1334,8 +1579,16 @@ def execute_search(
             text_weights = visible_text
             backend = "scan"
 
+    # When a server-enforced row_filter policy restricts visible rows, score strictly over the
+    # reader's visible subset so global corpus IDF/avg_dl and split range-fetch timing can never
+    # leak information about restricted rows.
+    if allowed_doc_ids is not None:
+        backend = "scan"
+
     norm_filters = normalize_filters(filters, declared_filters, allowed_columns=allowed_columns)
     terms, phrases = parse_query(q, force_phrase=phrase)
+    if phrases and not has_positions:
+        raise SearchConfigError("exact phrase search requires `phrases=True` on this node's search config")
     if not terms:
         return {
             "node": node,
@@ -1366,6 +1619,7 @@ def execute_search(
             limit,
             has_positions=has_positions,
             is_remote=index_parquet_remote,
+            filter_col_map=_parquet_filter_map(declared_filters),
         )
     else:
         backend = "scan"

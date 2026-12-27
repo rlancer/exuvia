@@ -537,3 +537,793 @@ def logs():
     res = asyncio.run(run_part())
     assert [h["row"]["id"] for h in res["hits"]] == [1]
 
+
+def test_concurrent_searches_isolated_across_parquet_files(tmp_path: Path) -> None:
+    """Concurrent searches sharing outputs.reader() must never cross-contaminate results."""
+    import concurrent.futures
+
+    from exuvia import outputs
+
+    outputs.reset_readers()
+    root_a = tmp_path / "iso_a"
+    root_b = tmp_path / "iso_b"
+    for root, secret in [(root_a, "ALPHA_ONLY_SECRET"), (root_b, "BETA_ONLY_SECRET")]:
+        (root / "nodes").mkdir(parents=True)
+        (root / "exuvia.json").write_text(json.dumps({"name": root.name}), encoding="utf-8")
+        (root / "nodes" / "docs.py").write_text(
+            f'import exuvia, pandas as pd\n'
+            f'@exuvia.node(search={{"text": "body", "filters": ["tag"], "mode": "parquet"}})\n'
+            f'def docs():\n'
+            f'    return pd.DataFrame([{{"id": 1, "tag": "t", "body": "common {secret}"}}])\n',
+            encoding="utf-8",
+        )
+
+    async def build(root: Path) -> None:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            assert (await ws.run(["docs"], cascade=False))["docs"]["status"] == "success"
+        finally:
+            ws.store.close()
+
+    asyncio.run(build(root_a))
+    asyncio.run(build(root_b))
+
+    ws_a, ws_b = Workspace(root_a), Workspace(root_b)
+    try:
+        def _worker(i: int) -> None:
+            ws, expected = (ws_a, "ALPHA_ONLY_SECRET") if i % 2 == 0 else (ws_b, "BETA_ONLY_SECRET")
+            res = ws.search("docs", "common")
+            assert len(res["hits"]) == 1
+            assert expected in res["hits"][0]["row"]["body"]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            futs = [ex.submit(_worker, i) for i in range(40)]
+            for f in futs:
+                f.result()
+    finally:
+        ws_a.store.close()
+        ws_b.store.close()
+        outputs.reset_readers()
+
+
+def test_share_link_blocked_from_tools_search_data_under_app_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Anonymous viewer share links must get 403 on /api/tools/search_data when an app policy protects the project."""
+    from exuvia.app_policy import normalize_policy
+    from exuvia.server import create_hub_app
+
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "admin-secret-token")
+
+    hub_root = tmp_path / "hub_link"
+    proj_root = hub_root / "acme"
+    (proj_root / "nodes").mkdir(parents=True)
+    (proj_root / "exuvia.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+    (proj_root / "nodes" / "docs.py").write_text(
+        'import exuvia, pandas as pd\n'
+        '@exuvia.node(search={"text": "body", "filters": ["tenant"], "mode": "split"})\n'
+        'def docs():\n'
+        '    return pd.DataFrame([\n'
+        '        {"id": 1, "tenant": "alice", "secret": "ALICE_SSN", "body": "wafer supply"},\n'
+        '        {"id": 2, "tenant": "bob", "secret": "BOB_SSN", "body": "wafer supply"},\n'
+        '    ])\n',
+        encoding="utf-8",
+    )
+    vdir = proj_root / "views" / "desk"
+    vdir.mkdir(parents=True)
+    (vdir / "view.json").write_text(
+        json.dumps({"title": "Desk", "runtime": "react", "entry": "App.tsx", "reads": ["docs"]}),
+        encoding="utf-8",
+    )
+    (vdir / "App.tsx").write_text("export default function App(){return null;}\n", encoding="utf-8")
+
+    async def build() -> None:
+        ws = Workspace(proj_root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            assert (await ws.run(["docs"], cascade=False))["docs"]["status"] == "success"
+        finally:
+            ws.store.close()
+
+    asyncio.run(build())
+
+    app = create_hub_app(hub_root)
+    with TestClient(app) as client:
+        hub = app.state.hub
+        ws_ctx = asyncio.run(hub.get("acme"))
+        hub.app_access.set_approved_outputs("acme", "desk", ["docs"], [], approved_by="admin", approved_by_user="admin")
+        pol = normalize_policy(
+            {
+                "identity": "uid",
+                "roles": {
+                    "reader": {
+                        "outputs": {
+                            "docs": {
+                                "mode": "row_filter",
+                                "column": "tenant",
+                                "match_identity": True,
+                                "allow_columns": ["id", "tenant", "body"],
+                            }
+                        }
+                    }
+                },
+            },
+            graph=ws_ctx.ws.graph,
+            approved_reads=frozenset({"docs"}),
+        )
+        hub.app_access.set_policy("acme", "desk", pol, updated_by="admin", updated_by_user="admin")
+        _, link_token = hub.sharing.create_link("acme", "public-viewer")
+        r_redeem = client.get(f"/s/{link_token}", follow_redirects=False)
+        assert r_redeem.status_code in (200, 302, 303, 307)
+
+        assert client.post("/p/acme/api/nodes/docs/search", json={"q": "wafer"}).status_code == 403
+        assert client.post("/p/acme/api/views/desk/search/docs", json={"q": "wafer"}).status_code == 403
+        assert client.post("/p/acme/api/tools/search_data", json={"node": "docs", "q": "wafer"}).status_code == 403
+
+
+def test_policy_search_scope_pins_run_id_against_toctou(tmp_path: Path) -> None:
+    """policy_search_scope(..., return_run_id=True) must pin the evaluated run so a newer commit cannot shift doc_ids."""
+    from exuvia.app_policy import evaluate_policy, normalize_policy, policy_search_scope
+
+    root = tmp_path / "toctou_pin"
+    (root / "nodes").mkdir(parents=True)
+    (root / "exuvia.json").write_text(json.dumps({"name": "toctou"}), encoding="utf-8")
+    (root / "nodes" / "docs.py").write_text(
+        'import exuvia, pandas as pd\n'
+        '@exuvia.node(search={"text": "body", "filters": ["tenant"], "mode": "split"})\n'
+        'def docs():\n'
+        '    return pd.DataFrame([\n'
+        '        {"id": 1, "tenant": "alice", "body": "phoenix alice"},\n'
+        '        {"id": 2, "tenant": "bob", "body": "phoenix bob"},\n'
+        '    ])\n',
+        encoding="utf-8",
+    )
+
+    async def run_check() -> None:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            r1 = (await ws.run(["docs"], cascade=False))["docs"]["id"]
+            pol = normalize_policy(
+                {"identity": "uid", "roles": {"r": {"outputs": {"docs": {"mode": "row_filter", "column": "tenant", "match_identity": True}}}}},
+                graph=ws.graph,
+                approved_reads=frozenset({"docs"}),
+            )
+            alice = auth.Identity(uid="alice", user="Alice", email="a@example.com", role="viewer", method="session")
+            rp = evaluate_policy(ws, root.name, "v", {"version": 1, "policy": pol}, frozenset({"docs"}), frozenset(), alice, frozenset({"r"}), {})
+            pinned_run_id, allowed_docs, allowed_cols = policy_search_scope(ws, rp, "docs", return_run_id=True)
+            assert pinned_run_id == r1
+            assert allowed_docs == {0}
+
+            # Commit Run 2 with Bob at doc_id 0.
+            (root / "nodes" / "docs.py").write_text(
+                'import exuvia, pandas as pd\n'
+                '@exuvia.node(search={"text": "body", "filters": ["tenant"], "mode": "split"})\n'
+                'def docs():\n'
+                '    return pd.DataFrame([\n'
+                '        {"id": 2, "tenant": "bob", "body": "phoenix TOP_SECRET_BOB"},\n'
+                '        {"id": 1, "tenant": "alice", "body": "phoenix alice"},\n'
+                '    ])\n',
+                encoding="utf-8",
+            )
+            ws.graph = ws.project.load()
+            await ws.run(["docs"], cascade=False)
+
+            res = ws.search("docs", "phoenix", run_id=pinned_run_id, allowed_doc_ids=allowed_docs, allowed_columns=allowed_cols)
+            assert len(res["hits"]) == 1
+            assert res["hits"][0]["row"]["tenant"] == "alice"
+            assert "TOP_SECRET_BOB" not in res["hits"][0]["row"]["body"]
+        finally:
+            ws.store.close()
+
+    asyncio.run(run_check())
+
+
+@pytest.mark.parametrize("mode", ["parquet", "split"])
+def test_policy_restricted_search_has_no_global_idf_side_channel(tmp_path: Path, mode: str) -> None:
+    """Restricted readers must get identical BM25 scores regardless of terms inside hidden rows."""
+    from exuvia.app_policy import evaluate_policy, normalize_policy, policy_search_scope
+
+    def _alice_score(bob_has_secret: bool) -> float:
+        sub = tmp_path / f"idf_{mode}_{int(bob_has_secret)}"
+        (sub / "nodes").mkdir(parents=True)
+        (sub / "exuvia.json").write_text(json.dumps({"name": sub.name}), encoding="utf-8")
+        bob_word = "merger_codename_zeus" if bob_has_secret else "unrelated_filler"
+        (sub / "nodes" / "docs.py").write_text(
+            f'import exuvia, pandas as pd\n'
+            f'@exuvia.node(search={{"text": "body", "mode": {mode!r}}})\n'
+            f'def docs():\n'
+            f'    rows = [{{"id": 0, "tenant": "alice", "body": "merger_codename_zeus baseline"}}]\n'
+            f'    for i in range(1, 20):\n'
+            f'        rows.append({{"id": i, "tenant": "bob", "body": "{bob_word} baseline"}})\n'
+            f'    return pd.DataFrame(rows)\n',
+            encoding="utf-8",
+        )
+
+        async def go() -> float:
+            ws = Workspace(sub)
+            try:
+                ws.bus.bind(asyncio.get_running_loop())
+                assert (await ws.run(["docs"], cascade=False))["docs"]["status"] == "success"
+                pol = normalize_policy(
+                    {"identity": "uid", "roles": {"r": {"outputs": {"docs": {"mode": "row_filter", "column": "tenant", "match_identity": True}}}}},
+                    graph=ws.graph,
+                    approved_reads=frozenset({"docs"}),
+                )
+                alice = auth.Identity(uid="alice", user="Alice", email="a@example.com", role="viewer", method="session")
+                rp = evaluate_policy(ws, sub.name, "v", {"version": 1, "policy": pol}, frozenset({"docs"}), frozenset(), alice, frozenset({"r"}), {})
+                run_id, a_docs, a_cols = policy_search_scope(ws, rp, "docs", return_run_id=True)
+                res = ws.search("docs", "merger_codename_zeus", run_id=run_id, allowed_doc_ids=a_docs, allowed_columns=a_cols)
+                assert len(res["hits"]) == 1
+                return float(res["hits"][0]["score"])
+            finally:
+                ws.store.close()
+
+        return asyncio.run(go())
+
+    assert _alice_score(False) == pytest.approx(_alice_score(True), rel=1e-9, abs=1e-9)
+
+
+def test_clear_restricted_outputs_deletes_private_search_sidecars(tmp_path: Path) -> None:
+    """Clearing restricted outputs for a user must delete their private search sidecars from disk."""
+    root = tmp_path / "restricted_sidecar"
+    (root / "nodes").mkdir(parents=True)
+    (root / "exuvia.json").write_text(json.dumps({"name": "restricted"}), encoding="utf-8")
+    (root / "nodes" / "docs.py").write_text(
+        'import exuvia, pandas as pd\n'
+        '@exuvia.node(search={"text": "body", "mode": "split"})\n'
+        'def docs():\n'
+        '    return pd.DataFrame([{"id": 1, "body": "alice private oauth token payload"}])\n',
+        encoding="utf-8",
+    )
+
+    async def run_check() -> None:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            out = await ws.run(["docs"], cascade=False)
+            assert out["docs"]["status"] == "success"
+            rid = out["docs"]["id"]
+            rel = out["docs"]["search_index"]["rel_path"]
+            assert rel and (root / rel).is_file()
+            ws.store.update_run(rid, restricted_to_user="alice")
+            ws.search("docs", "private oauth")
+            ws.clear_restricted_outputs()
+            assert not (root / rel).exists()
+        finally:
+            ws.store.close()
+
+    asyncio.run(run_check())
+
+
+@pytest.mark.parametrize("mode", ["parquet", "split"])
+def test_doc_id_column_collision_and_reserved_filter_names(tmp_path: Path, mode: str) -> None:
+    """User tables with `_doc_id` or filters named `doc_id`/`term`/`weight` must not break policy or Parquet index."""
+    from exuvia.app_policy import evaluate_policy, normalize_policy, policy_search_scope
+
+    root = tmp_path / f"col_collide_{mode}"
+    (root / "nodes").mkdir(parents=True)
+    (root / "exuvia.json").write_text(json.dumps({"name": "collide"}), encoding="utf-8")
+    (root / "nodes" / "docs.py").write_text(
+        f'import exuvia, pandas as pd\n'
+        f'@exuvia.node(search={{"text": "body", "filters": ["doc_id", "term", "weight"], "mode": {mode!r}}})\n'
+        f'def docs():\n'
+        f'    return pd.DataFrame([\n'
+        f'        {{"_doc_id": 999, "doc_id": 100, "term": "t1", "weight": 1, "tenant": "bob", "body": "shared alpha"}},\n'
+        f'        {{"_doc_id": 0, "doc_id": 200, "term": "t2", "weight": 2, "tenant": "alice", "body": "shared beta"}},\n'
+        f'    ])\n',
+        encoding="utf-8",
+    )
+
+    async def run_check() -> None:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            assert (await ws.run(["docs"], cascade=False))["docs"]["status"] == "success"
+
+            # Filter on column literally named "doc_id", "term", "weight" must work cleanly.
+            res_f = ws.search("docs", "shared", filters={"doc_id": 200, "term": "t2", "weight": 2})
+            assert [h["row"]["doc_id"] for h in res_f["hits"]] == [200]
+            assert res_f["hits"][0]["row"]["_doc_id"] == 0
+
+            # Policy evaluation must not be fooled by user's `_doc_id` column.
+            pol = normalize_policy(
+                {"identity": "uid", "roles": {"r": {"outputs": {"docs": {"mode": "row_filter", "column": "tenant", "match_identity": True}}}}},
+                graph=ws.graph,
+                approved_reads=frozenset({"docs"}),
+            )
+            alice = auth.Identity(uid="alice", user="Alice", email="a@example.com", role="viewer", method="session")
+            rp = evaluate_policy(ws, root.name, "v", {"version": 1, "policy": pol}, frozenset({"docs"}), frozenset(), alice, frozenset({"r"}), {})
+            run_id, allowed_docs, allowed_cols = policy_search_scope(ws, rp, "docs", return_run_id=True)
+            assert allowed_docs == {1}
+            res_p = ws.search("docs", "shared", run_id=run_id, allowed_doc_ids=allowed_docs, allowed_columns=allowed_cols)
+            assert [h["row"]["tenant"] for h in res_p["hits"]] == ["alice"]
+        finally:
+            ws.store.close()
+
+    asyncio.run(run_check())
+
+
+def test_partitioned_search_build_failure_preserves_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """If search index build fails on a partitioned node, existing manifest files must not be overwritten."""
+    root = tmp_path / "part_atomic"
+    (root / "nodes").mkdir(parents=True)
+    (root / "exuvia.json").write_text(json.dumps({"name": "part_atomic"}), encoding="utf-8")
+    (root / "nodes" / "logs.py").write_text(
+        'import exuvia, pandas as pd\n'
+        '@exuvia.node(partition_by="day", key="id", search={"text": "msg", "mode": "split"})\n'
+        'def logs():\n'
+        '    return pd.DataFrame([{"day": "2026-01-01", "id": 1, "msg": "v1 original"}])\n',
+        encoding="utf-8",
+    )
+
+    async def run_check() -> None:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            r1 = (await ws.run(["logs"], cascade=False))["logs"]
+            assert r1["status"] == "success"
+            files_before = list(ws.store.manifest_files("logs", "", r1["version"]))
+            assert len(files_before) == 1
+
+            (root / "nodes" / "logs.py").write_text(
+                'import exuvia, pandas as pd\n'
+                '@exuvia.node(partition_by="day", key="id", search={"text": "msg", "mode": "split"})\n'
+                'def logs():\n'
+                '    return pd.DataFrame([\n'
+                '        {"day": "2026-01-01", "id": 1, "msg": "v2 updated"},\n'
+                '        {"day": "2026-01-02", "id": 2, "msg": "v2 day2"},\n'
+                '    ])\n',
+                encoding="utf-8",
+            )
+            ws.graph = ws.project.load()
+
+            def _boom(*args, **kwargs):
+                raise RuntimeError("simulated search index failure")
+
+            monkeypatch.setattr(ws, "_build_search_index", _boom)
+            out2 = await ws.run(["logs"], cascade=False)
+            assert out2["logs"]["status"] == "failed"
+            assert ws.store.manifest_files("logs", "", r1["version"]) == files_before
+            file_rows = ws.store._q("select * from output_files where project=? and node='logs'", (ws.store.scope,))
+            assert all(row["since"] == r1["version"] for row in file_rows)
+        finally:
+            ws.store.close()
+
+    asyncio.run(run_check())
+
+
+def test_rel_path_traversal_rejected_in_search_and_transfer(tmp_path: Path) -> None:
+    """Tampered search_index.rel_path escaping .exuvia/artifacts/ must fail closed in search and transfer import."""
+    from exuvia import transfer
+    from exuvia.store import open_store
+
+    root = _make_search_project(tmp_path, mode="split", phrases=False)
+    outside = tmp_path / "outside.search.xvs"
+    outside.write_bytes(b"not-inside-artifacts")
+
+    async def run_check() -> Path:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            out = await ws.run(["docs"], cascade=False)
+            run_id = out["docs"]["id"]
+            si = dict(out["docs"]["search_index"])
+            si["rel_path"] = "../../outside.search.xvs"
+            ws.store.update_run(run_id, search_index=si)
+            with pytest.raises(PermissionError, match="invalid search index path"):
+                ws.search("docs", "wafer")
+            rec_db = tmp_path / "tampered_rec.db"
+            transfer.dump_records(ws.store, rec_db)
+            return rec_db
+        finally:
+            ws.store.close()
+
+    rec_db = asyncio.run(run_check())
+
+    # Transfer import must also reject escaped rel_path in runs.search_index.
+    dst = tmp_path / "dst_escape"
+    dst.mkdir()
+    (dst / "exuvia.json").write_text(json.dumps({"name": "dst_escape"}), encoding="utf-8")
+    st = open_store(Project(dst))
+    try:
+        with pytest.raises(transfer.TransferError):
+            transfer.load_records(rec_db, st)
+    finally:
+        st.close()
+
+
+def test_s3_store_chunked_get_range_and_validated_get_suffix() -> None:
+    """S3Store.get_range must chunk > part_bytes up to max_bytes, and get_suffix must validate Content-Range & 416."""
+    from exuvia.artifacts import ArtifactStoreError
+
+    payload = bytes(range(64))
+    mode = {"behavior": "normal"}
+    range_calls: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            rng = self.headers.get("Range") or ""
+            range_calls.append(rng)
+            if mode["behavior"] == "empty_416":
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */0")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if mode["behavior"] == "bad_suffix_range":
+                chunk = payload[:10]
+                self.send_response(206)
+                self.send_header("Content-Range", "bytes 0-9/100000")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.end_headers()
+                self.wfile.write(chunk)
+                return
+            m = re.match(r"bytes=(\d*)-(\d*)", rng)
+            assert m
+            s_str, e_str = m.groups()
+            if s_str == "" and e_str != "":
+                start = max(0, len(payload) - int(e_str))
+                end = len(payload) - 1
+            else:
+                start = int(s_str)
+                end = min(int(e_str), len(payload) - 1)
+            chunk = payload[start : end + 1]
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+            self.send_header("Content-Length", str(len(chunk)))
+            self.end_headers()
+            self.wfile.write(chunk)
+
+    class _Srv(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    srv = _Srv(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    store = S3Store(
+        bucket="test-bucket",
+        prefix="",
+        region="us-east-1",
+        endpoint=f"http://127.0.0.1:{port}",
+        credentials=ProxySigning(),
+        part_bytes=16,
+    )
+    try:
+        # Chunked range read: inclusive bytes 4..43 (40 bytes) across part_bytes=16 -> 3 requests, exact bytes.
+        got = store.get_range("k", 4, 43, max_bytes=64)
+        assert got == payload[4:44]
+        assert len(range_calls) == 3
+
+        # Request exceeding max_bytes must be rejected.
+        with pytest.raises(ArtifactStoreError, match="max_bytes"):
+            store.get_range("k", 0, 100, max_bytes=64)
+
+        # Suffix read on small object (< 65536) succeeds.
+        assert store.get_suffix("k", 65536) == payload
+
+        # 416 on empty object returns b"".
+        mode["behavior"] = "empty_416"
+        assert store.get_suffix("k", 65536) == b""
+
+        # Forged/truncated Content-Range on suffix read raises ArtifactStoreError.
+        mode["behavior"] = "bad_suffix_range"
+        with pytest.raises(ArtifactStoreError, match="Content-Range"):
+            store.get_suffix("k", 65536)
+    finally:
+        store.close()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_transfer_full_export_and_import_preserves_search_sidecar(tmp_path: Path) -> None:
+    """Full project export/import must preserve .search.xvs sidecars so search works after import."""
+    from exuvia import transfer
+    from exuvia.store import open_store
+
+    src = _make_search_project(tmp_path / "src", mode="split", phrases=True)
+
+    async def build_and_export() -> tuple[Path, str]:
+        ws = Workspace(src)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            out = await ws.run(["docs"], cascade=False)
+            assert out["docs"]["status"] == "success"
+            zpath, _, _ = transfer.build(ws, "full", project_id="src")
+            return zpath, str(out["docs"]["search_index"]["rel_path"])
+        finally:
+            ws.store.close()
+
+    zpath, rel_sidecar = asyncio.run(build_and_export())
+    try:
+        arc = transfer.read_archive(zpath)
+        assert rel_sidecar in arc.files
+        dst = tmp_path / "imported"
+        dst.mkdir()
+        arc.extract_to(dst)
+        rec_db = tmp_path / "imp_rec.db"
+        assert arc.extract_records(rec_db)
+        st = open_store(Project(dst))
+        try:
+            transfer.load_records(rec_db, st)
+        finally:
+            st.close()
+        ws_imp = Workspace(dst)
+        try:
+            res = ws_imp.search("docs", '"supply chain disruption"')
+            assert res["backend"] == "split"
+            assert {h["row"]["doc_id"] for h in res["hits"]} == {1, 3}
+        finally:
+            ws_imp.store.close()
+    finally:
+        zpath.unlink(missing_ok=True)
+
+
+def test_parse_query_limits_single_word_phrases_unicode_and_long_tokens(tmp_path: Path) -> None:
+    """Verify single-word quoted queries, phrase/term limits, Unicode tokenization, >65KB tokens, and scan phrase guard."""
+    from exuvia.search_index import parse_query, tokenize
+
+    assert parse_query('"wafer"') == (["wafer"], [])
+    assert parse_query('"the wafer"') == (["wafer"], [])
+    with pytest.raises(SearchConfigError, match="quoted phrases"):
+        parse_query(" ".join(f'"a{i} b{i}"' for i in range(9)))
+    with pytest.raises(SearchConfigError, match="unique terms"):
+        parse_query(" ".join(f"tok{i}" for i in range(33)))
+
+    # Unicode/accented/CJK tokens are preserved.
+    toks = tokenize("München café 東京 wafer")
+    assert "münchen" in toks and "café" in toks and "東京" in toks and "wafer" in toks
+
+    # >65KB single token must not crash split binary writer (<H uint16 length).
+    root = tmp_path / "long_tok"
+    (root / "nodes").mkdir(parents=True)
+    (root / "exuvia.json").write_text(json.dumps({"name": "long_tok"}), encoding="utf-8")
+    (root / "nodes" / "docs.py").write_text(
+        'import exuvia, pandas as pd\n'
+        '@exuvia.node(search={"text": "body", "mode": "split", "phrases": False})\n'
+        'def docs():\n'
+        '    return pd.DataFrame([{"id": 1, "body": "café " + ("x" * 70000) + " 東京"}])\n',
+        encoding="utf-8",
+    )
+    (root / "nodes" / "scan_no_phrase.py").write_text(
+        'import exuvia, pandas as pd\n'
+        '@exuvia.node(search={"text": "body", "mode": "scan", "phrases": False})\n'
+        'def scan_no_phrase():\n'
+        '    return pd.DataFrame([{"id": 1, "body": "supply chain disruption"}])\n',
+        encoding="utf-8",
+    )
+
+    async def run_check() -> None:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            out = await ws.run(["docs", "scan_no_phrase"], cascade=False)
+            assert out["docs"]["status"] == "success", out["docs"]
+            assert out["scan_no_phrase"]["status"] == "success"
+            assert [h["row"]["id"] for h in ws.search("docs", "café")["hits"]] == [1]
+            assert [h["row"]["id"] for h in ws.search("docs", "東京")["hits"]] == [1]
+            with pytest.raises(SearchConfigError, match="phrases=True"):
+                ws.search("scan_no_phrase", '"supply chain"')
+        finally:
+            ws.store.close()
+
+    asyncio.run(run_check())
+
+
+def test_commit_push_batch_builds_search_index(tmp_path: Path) -> None:
+    """Atomic push batch commits must build and attach search_index sidecars for searchable push nodes."""
+    root = tmp_path / "batch_search"
+    (root / "nodes").mkdir(parents=True)
+    (root / "exuvia.json").write_text(json.dumps({"name": "batch_search"}), encoding="utf-8")
+    (root / "nodes" / "docs.py").write_text(
+        'import exuvia\n'
+        '@exuvia.node(push=True, search={"text": "body", "mode": "split", "phrases": True})\n'
+        'def docs():\n'
+        '    pass\n',
+        encoding="utf-8",
+    )
+
+    async def run_batch() -> None:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            import pyarrow as pa
+            import pyarrow.parquet as pq
+
+            batch = ws.create_push_batch(["docs"])
+            payload = tmp_path / "batch_docs.parquet"
+            pq.write_table(pa.table({"id": [1], "body": ["batch pushed wafer alert"]}), payload)
+            await ws.stage_push_batch_node(batch["batch_id"], "docs", payload, "parquet")
+            await ws.commit_push_batch(batch["batch_id"])
+            ls = ws.store.last_success("docs", "")
+            assert ls is not None
+            assert ls.get("search_index") is not None
+            assert ls["search_index"]["backend"] == "split"
+            res = ws.search("docs", '"batch pushed"')
+            assert res["backend"] == "split"
+            assert [h["row"]["id"] for h in res["hits"]] == [1]
+        finally:
+            ws.store.close()
+
+    asyncio.run(run_batch())
+
+
+def test_app_reader_without_policy_cannot_query_historical_run_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """App-scoped readers (even without an app_policy) must get 403 when requesting a historical run_id."""
+    from exuvia.server import create_hub_app
+
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "admin-tok")
+
+    hub_root = tmp_path / "hub_hist"
+    proj_root = hub_root / "acme"
+    (proj_root / "nodes").mkdir(parents=True)
+    (proj_root / "exuvia.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+    (proj_root / "nodes" / "docs.py").write_text(
+        'import exuvia, pandas as pd\n'
+        '@exuvia.node(search={"text": "body", "mode": "split"})\n'
+        'def docs():\n'
+        '    return pd.DataFrame([{"id": 1, "body": "oldretractedv1"}])\n',
+        encoding="utf-8",
+    )
+    vdir = proj_root / "views" / "desk"
+    vdir.mkdir(parents=True)
+    (vdir / "view.json").write_text(
+        json.dumps({"title": "Desk", "runtime": "react", "entry": "App.tsx", "reads": ["docs"]}),
+        encoding="utf-8",
+    )
+    (vdir / "App.tsx").write_text("export default function App(){return null;}\n", encoding="utf-8")
+
+    async def build_two() -> str:
+        ws = Workspace(proj_root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            r1 = (await ws.run(["docs"], cascade=False))["docs"]["id"]
+            (proj_root / "nodes" / "docs.py").write_text(
+                'import exuvia, pandas as pd\n'
+                '@exuvia.node(search={"text": "body", "mode": "split"})\n'
+                'def docs():\n'
+                '    return pd.DataFrame([{"id": 1, "body": "cleanpublicv2"}])\n',
+                encoding="utf-8",
+            )
+            ws.graph = ws.project.load()
+            await ws.run(["docs"], cascade=False)
+            return r1
+        finally:
+            ws.store.close()
+
+    old_run_id = asyncio.run(build_two())
+    app = create_hub_app(hub_root)
+    with TestClient(app) as client:
+        hub = app.state.hub
+        admin = hub.users.sign_in(auth.Identity(user="Admin", email="admin@example.com", method="headers"))
+        reader = hub.users.sign_in(auth.Identity(user="App Reader", email="reader@example.com", method="headers"))
+        # Make `acme` restricted (general="private", owned by Admin) so `reader` enters app_reader_scope.
+        hub.sharing.init_project("acme", admin.id, general="private")
+        hub.app_access.set_approved_outputs("acme", "desk", ["docs"], [], approved_by=admin.id, approved_by_user="Admin")
+        hub.app_access.grant("acme", "desk", "user", reader.id, created_by=admin.id, created_by_user="Admin")
+
+        hdrs = {"X-Forwarded-User": "App Reader", "X-Forwarded-Email": "reader@example.com"}
+        r_old = client.post("/p/acme/api/views/desk/search/docs", json={"q": "oldretractedv1", "run_id": old_run_id}, headers=hdrs)
+        assert r_old.status_code == 403
+        r_cur = client.post("/p/acme/api/views/desk/search/docs", json={"q": "cleanpublicv2"}, headers=hdrs)
+        assert r_cur.status_code == 200
+        assert [h["row"]["id"] for h in r_cur.json()["hits"]] == [1]
+
+
+def test_storage_report_and_unstored_outputs_track_search_sidecars(tmp_path: Path) -> None:
+    """storage.report() and store.unstored_outputs() must account for search sidecars without inflating parquet rows."""
+    from exuvia import storage
+
+    root = _make_search_project(tmp_path, mode="parquet", phrases=True)
+
+    async def build() -> str:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            out = await ws.run(["docs"], cascade=False)
+            assert out["docs"]["status"] == "success"
+            return str(out["docs"]["search_index"]["rel_path"])
+        finally:
+            ws.store.close()
+
+    rel_sidecar = asyncio.run(build())
+    ws = Workspace(root)
+    try:
+        assert rel_sidecar in ws.store.unstored_outputs()
+        rep = storage.report(ws)
+        assert rep["parquet"]["rows"] == 4
+        assert rep["uploads"]["untracked_local"] == 0
+    finally:
+        ws.store.close()
+
+
+@pytest.mark.parametrize("mode", ["scan", "parquet", "split"])
+def test_filter_type_coercion_and_http_400_on_mismatch(tmp_path: Path, mode: str) -> None:
+    """ISO date strings work across all backends, and mismatched filter types return HTTP 400 (never 500)."""
+    root = tmp_path / f"flt_types_{mode}"
+    (root / "nodes").mkdir(parents=True)
+    (root / "exuvia.json").write_text(json.dumps({"name": "flt_types"}), encoding="utf-8")
+    (root / "nodes" / "docs.py").write_text(
+        f'import datetime, exuvia, pandas as pd\n'
+        f'@exuvia.node(search={{"text": "body", "filters": ["year", "published", "flag"], "mode": {mode!r}}})\n'
+        f'def docs():\n'
+        f'    return pd.DataFrame([\n'
+        f'        {{"id": 1, "year": 2025, "published": datetime.date(2025, 3, 15), "flag": True, "body": "wafer report"}},\n'
+        f'        {{"id": 2, "year": 2023, "published": datetime.date(2023, 1, 10), "flag": False, "body": "wafer report"}},\n'
+        f'    ])\n',
+        encoding="utf-8",
+    )
+
+    async def build() -> None:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            assert (await ws.run(["docs"], cascade=False))["docs"]["status"] == "success"
+        finally:
+            ws.store.close()
+
+    asyncio.run(build())
+
+    app = create_app(root)
+    with TestClient(app) as client:
+        r_date = client.post("/api/nodes/docs/search", json={"q": "wafer", "filters": {"published": "2025-03-15"}})
+        assert r_date.status_code == 200, r_date.text
+        assert [h["row"]["id"] for h in r_date.json()["hits"]] == [1]
+
+        r_gte = client.post("/api/nodes/docs/search", json={"q": "wafer", "filters": {"published": {"gte": "2025-01-01"}}})
+        assert r_gte.status_code == 200, r_gte.text
+        assert [h["row"]["id"] for h in r_gte.json()["hits"]] == [1]
+
+        r_bool = client.post("/api/nodes/docs/search", json={"q": "wafer", "filters": {"flag": True}})
+        assert r_bool.status_code == 200, r_bool.text
+        assert [h["row"]["id"] for h in r_bool.json()["hits"]] == [1]
+
+        r_bad_int = client.post("/api/nodes/docs/search", json={"q": "wafer", "filters": {"year": "not_an_int"}})
+        assert r_bad_int.status_code == 400, r_bad_int.text
+
+        r_bad_bool = client.post("/api/nodes/docs/search", json={"q": "wafer", "filters": {"year": True}})
+        assert r_bad_bool.status_code == 400, r_bad_bool.text
+
+
+def test_agent_search_data_invalid_limit_and_corrupt_xvs(tmp_path: Path) -> None:
+    """Agent search_data tool handles invalid limit cleanly, and corrupt .search.xvs fails with ValueError."""
+    from exuvia.agent import Agent
+
+    root = _make_search_project(tmp_path, mode="split", phrases=False)
+
+    async def run_check() -> None:
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            out = await ws.run(["docs"], cascade=False)
+            assert out["docs"]["status"] == "success"
+            agent = Agent(ws)
+            for bad_limit in ("not-a-number", True, 0):
+                ok, msg, _ = await agent._tool_search_data("search_data", {"node": "docs", "q": "wafer", "limit": bad_limit}, "test")
+                assert ok is False
+                assert "limit" in msg.lower()
+
+            # Corrupt the .search.xvs file and verify clean ValueError from bounds/magic validation.
+            evict_search_cache()
+            sidecar = root / out["docs"]["search_index"]["rel_path"]
+            sidecar.write_bytes(b"CORRUPT_HEADER_BYTES" + b"\xff" * 40)
+            with pytest.raises((SearchConfigError, ValueError)):
+                ws.search("docs", "wafer")
+        finally:
+            ws.store.close()
+
+    asyncio.run(run_check())
+
+

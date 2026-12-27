@@ -263,9 +263,21 @@ def dump_records(store: Any, target: Path) -> list[str]:
             "union select file from output_files "
             "union select rel_path from source_files where expired_at is null order by 1"
         )]
+        seen = set(paths)
+        for (raw_si,) in con.execute(
+            "select search_index from runs where status='success' and expired_at is null and search_index is not null"
+        ):
+            try:
+                si = json.loads(raw_si) if isinstance(raw_si, str) else raw_si
+            except ValueError:
+                continue
+            rel = si.get("rel_path") if isinstance(si, dict) else None
+            if isinstance(rel, str) and rel and rel not in seen:
+                seen.add(rel)
+                paths.append(rel)
     finally:
         con.close()
-    return [p for p in paths if _output_path(p)]
+    return sorted(p for p in paths if _output_path(p))
 
 
 def _output_path(rel: str) -> bool:
@@ -289,6 +301,15 @@ def load_records(source: Path, store: Any) -> int:
                 known = set(store.db.columns(table))
                 for row in con.execute(f"select * from {table}"):
                     r = {k: row[k] for k in row.keys() if k in known}
+                    if table == "runs" and r.get("search_index"):
+                        try:
+                            si = json.loads(r["search_index"]) if isinstance(r["search_index"], str) else r["search_index"]
+                        except ValueError:
+                            si = None
+                        if isinstance(si, dict):
+                            rel = si.get("rel_path")
+                            if rel is not None and (not isinstance(rel, str) or not _output_path(rel)):
+                                raise TransferError(f"the archive has an invalid search index path: {rel!r}")
                     r["project"] = store.scope
                     store.db.query(
                         f"insert into {table} ({', '.join(r)}) values ({', '.join('?' * len(r))})", tuple(r.values())
