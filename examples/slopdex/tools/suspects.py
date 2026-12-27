@@ -29,12 +29,40 @@ FIELDS = """{
   createdAt stargazerCount forkCount isArchived
   owner { __typename ... on User { createdAt repositories(privacy: PUBLIC) { totalCount } followers { totalCount } } ... on Organization { createdAt repositories(privacy: PUBLIC) { totalCount } } }
   readme: object(expression: "HEAD:README.md") { ... on Blob { text } }
+  page: object(expression: "HEAD:index.html") { ... on Blob { text } }
+  page_docs: object(expression: "HEAD:docs/index.html") { ... on Blob { text } }
+  page_branch: object(expression: "gh-pages:index.html") { ... on Blob { text } }
   tree: object(expression: "HEAD:") { ... on Tree { entries { name type } } }
   releases(first: 3, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { releaseAssets(first: 10) { nodes { name downloadCount } } } }
 }"""
 BINARY = re.compile(r"\.(exe|msi|zip|rar|7z|dmg|pkg|iso|bat|cmd|ps1|scr)$", re.I)
 SHELL = re.compile(r"powershell|\biex\b|\birm\b|invoke-expression|mshta|curl[^\n]*\|\s*(ba)?sh", re.I)
 FAMILIAR = ("github.com", "githubusercontent.com", "shields.io", "badge", "star-history.com", "npmjs.com", "pypi.org", "crates.io", "docs.rs")
+
+
+COMMAND = re.compile(r"powershell|\bpwsh\b|\biex\b|\birm\b|\biwr\b|mshta|msiexec|cmd(\.exe)? /c|curl(\.exe)? -", re.I)
+RUN = re.compile(r"win(dows)?( key)?\s*(\+|&\w+;)\s*r\b|ctrl\s*\+\s*v|paste (it|the command)|run dialog", re.I)
+
+
+def page_of(n: dict) -> dict:
+    """What the project's web page does with its visitor, from its source."""
+    html = next((t for k in ("page", "page_docs", "page_branch") if (t := (n[k] or {}).get("text"))), "")
+    links = re.findall(r"""(?:href|src|action)=["'](https?://[^"']+)|["'`](https?://[^"'`\s]+)["'`]""", html)
+    hosts = sorted({h for a, b in links if (h := (urlparse(a or b).hostname or "").lower())})
+    at = COMMAND.search(html)
+    return {
+        "page_chars": len(html),
+        "page_hosts": hosts[:15],
+        "page_copies": "clipboard" in html.lower() or "execCommand" in html,
+        "page_command": bool(at),
+        "page_says_run": bool(RUN.search(html)),
+        "page_binary": any(BINARY.search(urlparse(a or b).path) for a, b in links),
+        "page_hidden": bool(re.search(r"atob\(|fromCharCode|eval\(|new Function\(", html)),
+        "page_password": bool(re.search(r"(archive|zip|rar)?\s*password\s*[:=]", html, re.I)),
+        "page_near": re.sub(r"https?://", "hxxp//", html[max(0, at.start() - 150) : at.end() + 200]).replace(".", "[.]") if at else "",
+        "page_text": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"(?s)<(script|style).*?</\1>", " ", html)))[:600],
+        "page_script": re.sub(r"https?://", "hxxp//", " ".join(re.findall(r"(?s)<script[^>]*>(.*?)</script>", html)))[:3000],
+    }
 
 
 def look(repo: str, n: dict | None) -> dict:
@@ -67,6 +95,7 @@ def look(repo: str, n: dict | None) -> dict:
         "shell_line": bool(SHELL.search(readme)),
         "github_io": any(h.endswith("github.io") for h in outside),
         "readme": readme,
+        **page_of(n),
     }
 
 
