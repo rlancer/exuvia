@@ -1,23 +1,55 @@
-# Slopdex (pilot)
+# Slopdex
 
 Which of the projects made since 2025 were built with AI agents, and how fast
-did they move? The Slopdex will be a catalogue of them, and *This Year in
-Slop* its yearly report. The name is a joke about the word: nothing here
+did they move? The Slopdex is a catalogue of them, and *This Year in Slop*
+its yearly report. The name is a joke about the word: nothing here
 scores anybody's project.
 
-This is the pilot. It reads about 500 random public repositories and answers
+There are two parts. **The catalogue** has every public repository created
+since 2025 with 50 stars or more, and is published as the
+[`slopdex-data`](https://github.com/rlancer/exuvia/releases/tag/slopdex-data)
+release. **The pilot** came first. It reads about 500 random public repositories and answers
 two questions before anything bigger is built: how many qualify, and whether
 the labels hold up when a person checks them. It also collects what the
 report can say about the year on GitHub as a whole.
 
-## Run it
+## The catalogue
+
+```sql
+select repo, stars, agents, description
+from 'https://github.com/rlancer/exuvia/releases/download/slopdex-data/slopdex.parquet'
+where label = 'AI-built' order by stars desc
+```
+
+| Node | What it does |
+|---|---|
+| `catalogue` | One row per project: its label, stars, agents, pace and releases. From the files of `tools/collect.py` when they are there, else from the release. |
+| `catalogue_summary` | How many projects have each label, by year. |
+| `rewrites_found` | The ones that say they are a rewrite in another language. |
+| `awards` | Ten candidates for each award. Not winners: stars can be bought and labels can be wrong, so a person looks first. |
+
+[The workflow](../../.github/workflows/slopdex-catalogue.yml) collects it and
+publishes the release, when somebody starts it. That takes about four hours,
+most of them waiting for GitHub's hourly limit, and costs nothing. To do it
+yourself, with `GITHUB_TOKEN` set:
+
+```bash
+cd examples/slopdex
+uvx --from exuvia python tools/collect.py    # stops and carries on by month
+uvx exuvia run . catalogue_summary awards
+```
+
+**To have a project left out**, open an issue that names it. It goes in
+`data/opt_out.txt`, and from the next release.
+
+## Run the pilot
 
 It needs a GitHub token, which can be one with no permissions at all, since
 everything it reads is public:
 
 ```bash
 uvx exuvia env set GITHUB_TOKEN examples/slopdex    # asks for the token
-uvx exuvia run examples/slopdex
+uvx exuvia run examples/slopdex pilot_results hand_check highlights
 uvx exuvia serve examples/slopdex
 ```
 

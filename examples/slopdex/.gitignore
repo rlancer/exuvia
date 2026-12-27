@@ -1,3 +1,5 @@
 .exuvia/
 .env
 pilot/
+catalogue/
+release/

@@ -9,6 +9,14 @@ on:
     paths:
       - examples/slopdex/**
       - "!examples/slopdex/**.md"
+      # The full catalogue's own files: slopdex-catalogue.yml tries those.
+      - "!examples/slopdex/data/**"
+      - "!examples/slopdex/lib/catalogue.py"
+      - "!examples/slopdex/nodes/catalogue*"
+      - "!examples/slopdex/nodes/awards.sql"
+      - "!examples/slopdex/nodes/rewrites_found.sql"
+      - "!examples/slopdex/tools/collect.py"
+      - "!examples/slopdex/tools/release_notes.py"
       - .github/workflows/slopdex-pilot.yml
   workflow_dispatch:
     inputs:
@@ -44,7 +52,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SAMPLE_SIZE: ${{ inputs.sample_size || '500' }}
           SEED: ${{ inputs.seed || '2026' }}
-        run: uvx exuvia run . --param "sample_size=$SAMPLE_SIZE" --param "seed=$SEED"
+        run: uvx exuvia run . pilot_results agents_seen hand_check highlights rewrites_by_year --param "sample_size=$SAMPLE_SIZE" --param "seed=$SEED"
 
       # What did run is worth having when a node failed.
       - name: Report

@@ -8,7 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -18,6 +18,8 @@ from exuvia.server import create_app
 from exuvia.workspace import Workspace
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "slopdex"
+
+CATALOGUE = {"catalogue", "catalogue_summary", "rewrites_found", "awards"}
 
 # GitHub in place of the network: two repositories in every window of time,
 # with commits the way the repository's id says.
@@ -33,10 +35,20 @@ class GitHub:
             return {"total_count": 0 if "author:new" in q else 3, "incomplete_results": False, "items": []}
         people = [("new", "User"), ("old", "User"), ("robot", "Bot")]
         return {"total_count": 50 if "Co-" in q else 1000, "incomplete_results": False, "items": [{"author": {"login": n, "type": t}} for n, t in people] + [{"author": None}]}
+    def __init__(self, reserve=0):
+        pass
+    def thousandth_star(self, repo):
+        return "2026-02-11T00:00:00Z"
     def query(self, query, **v):
         if "u0: user" in query:
             year = datetime.now().year
             return {alias: {"createdAt": f"{year if login == 'new' else 2015}-01-05T00:00:00Z"} for alias, login in re.findall(r'(u\\d+): user\\(login: "(\\w+)"', query)}
+        if "month1" in query:
+            asked = re.findall(r'(r\\d+): node\\(id: "(.*?)"', query)
+            made = {alias: self.repo(id) for alias, id in asked}
+            for n in made.values():
+                n |= {"nameWithOwner": n["id"], "stargazerCount": 1500, "createdAt": "2026-02-01T00:00:00Z", "month1": n["defaultBranchRef"], "description": "A rewrite of it in Rust"}
+            return made
         if "r0: node" in query:
             created = re.findall(r'(r\\d+): node.*?since: "(.*?)"', query)
             return {alias: {"releases": {"nodes": [{"publishedAt": at}]}, "defaultBranchRef": {"target": {"history": {"totalCount": 120}}}} for alias, at in created}
@@ -130,6 +142,7 @@ def test_project_structure():
     assert set(nodes) == {
         "pool", "history", "projects", "pilot_results", "agents_seen", "hand_check",
         "highlights", "by_month", "commit_search", "pace", "rewrites", "rewrites_by_year",
+        "catalogue", "catalogue_summary", "rewrites_found", "awards",
     }
 
 
@@ -145,7 +158,7 @@ def test_labels_and_report(tmp_path):
         ws = Workspace(root)
         try:
             ws.bus.bind(asyncio.get_running_loop())
-            await ws.run(sorted(p.stem for p in (root / "nodes").iterdir() if p.is_file()))
+            await ws.run(sorted(p.stem for p in (root / "nodes").iterdir() if p.is_file() and p.stem not in CATALOGUE))
             labels = ws.query("select split_part(repo, '/', 1) as how, label, commits_read, handoffs, people, count(*) as n from projects group by all order by 1")
             results = ws.query("select sum(read), sum(ai_built), sum(no_marks_but_agent_files), min(ai_built_pct), min(ai_built_estimate) from pilot_results")
             year = [
@@ -178,3 +191,77 @@ def test_labels_and_report(tmp_path):
     report = subprocess.run([sys.executable, str(root / "tools" / "report.py")], capture_output=True, text=True, encoding="utf-8")
     assert report.returncode == 0, report.stderr
     assert "## Who qualifies" in report.stdout and "Fix \\| it" in report.stdout and "<b>" not in report.stdout
+
+
+def copy_with_stub(tmp_path):
+    root = tmp_path / "slopdex"
+    shutil.copytree(EXAMPLE, root, ignore=shutil.ignore_patterns(".exuvia", "pilot", "catalogue", "release", "__pycache__"))
+    (root / "lib" / "github.py").write_text(GITHUB, encoding="utf-8")
+    return root
+
+
+def test_catalogue_from_collecting_to_the_release(tmp_path):
+    root = copy_with_stub(tmp_path)
+    (root / "data" / "opt_out.txt").write_text("# comment\nHEAVY\n", encoding="utf-8")
+
+    def tool(name, *args):
+        done = subprocess.run([sys.executable, str(root / "tools" / name), *args], capture_output=True, text=True, encoding="utf-8", cwd=root)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    tool("collect.py", "--sample", "40")
+    files = sorted((root / "catalogue").iterdir())
+    assert len(files) == 2 and {f.suffix for f in files} == {".parquet"}
+    # What is there is not read again.
+    before = [f.stat().st_mtime_ns for f in files]
+    tool("collect.py", "--sample", "40")
+    assert [f.stat().st_mtime_ns for f in files] == before
+
+    async def run():
+        ws = Workspace(root)
+        try:
+            ws.bus.bind(asyncio.get_running_loop())
+            await ws.run(sorted(CATALOGUE))
+            return (
+                ws.query("select distinct split_part(repo, '-', 1) as how, label, commits_read, commits_marked, people, commits_first_30_days, date_diff('day', created_at, thousandth_star_at) from catalogue order by 1")["rows"],
+                ws.query("select distinct into_language from rewrites_found")["rows"],
+            )
+        finally:
+            ws.store.close()
+
+    rows, languages = asyncio.run(run())
+    # The owner who opted out has no row, and only the AI-built were asked for their 1,000th star.
+    assert rows == [["built", "AI-built", 10, 9, 1, 12, 10], ["few", "Too few commits", 3, 3, 1, 5, None], ["none", "No marks", 10, 0, 1, 12, None], ["old", "Older project", 10, 9, 1, 12, None]]
+    assert languages == [["rust"]]
+
+    assert "projects" in tool("release_notes.py")
+    notes = (root / "release" / "notes.md").read_text(encoding="utf-8")
+    assert "| AI-built |" in notes and "{" not in notes
+    assert (root / "release" / "slopdex.parquet").exists() and (root / "release" / "awards.csv").exists()
+    assert "## Candidates for the awards" in tool("report.py", "--catalogue")
+
+
+def test_a_month_with_too_many_projects_is_halved():
+    sys.path.insert(0, str(EXAMPLE))
+    try:
+        from lib.catalogue import find, months
+    finally:
+        sys.path.remove(str(EXAMPLE))
+        for name in [n for n in sys.modules if n == "lib" or n.startswith("lib.")]:
+            del sys.modules[name]
+
+    start, end = datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 2, 1, tzinfo=timezone.utc)
+    made = [start + timedelta(minutes=17 * i) for i in range(2600)]  # up to the last day
+    asked = []
+
+    class GitHub:
+        def query(self, query, q, after):
+            opens, closes = (datetime.fromisoformat(t.replace("Z", "+00:00")) for t in q.split()[0].removeprefix("created:").split(".."))
+            inside = [t for t in made if opens <= t <= closes]
+            asked.append(len(inside))
+            at = int(after or 0)
+            nodes = [{"id": t.isoformat()} for t in inside[at : at + 100]]
+            return {"search": {"repositoryCount": len(inside), "pageInfo": {"hasNextPage": at + 100 < min(len(inside), 1000), "endCursor": str(at + 100)}, "nodes": nodes}}
+
+    assert len(find(GitHub(), start, end)) == 2600
+    assert months(datetime(2026, 12, 27, tzinfo=timezone.utc))[-1] == (datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 27, tzinfo=timezone.utc))

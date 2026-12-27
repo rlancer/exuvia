@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+from datetime import datetime
 
 import httpx
 
@@ -14,7 +15,7 @@ SEARCH = "https://api.github.com/search/"
 
 
 class GitHub:
-    def __init__(self) -> None:
+    def __init__(self, reserve: int = 0) -> None:
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if not token:
             raise RuntimeError("Set GITHUB_TOKEN to a GitHub token. One with no permissions can read public repositories.")
@@ -23,11 +24,19 @@ class GitHub:
         self.calls = self.points = 0
         self.left: int | None = None
         self.next_search = 0.0
+        self.reserve = reserve
+        self.resume = 0.0  # no query before this time
 
     def query(self, query: str, **variables) -> dict:
-        """The answer's data. What GitHub could not resolve in it is null."""
+        """The answer's data. What GitHub could not resolve in it is null.
+
+        A query that asks for `rateLimit { resetAt }` too makes this wait for
+        the next hour's points when only ``reserve`` are left, so that a long
+        run leaves some for whoever else uses the token.
+        """
         problem = ""
-        for attempt in range(4):
+        for attempt in range(6):
+            time.sleep(max(0.0, self.resume - time.time()))
             try:
                 r = self.http.post(URL, json={"query": query, "variables": variables})
             except httpx.TransportError as e:
@@ -42,11 +51,22 @@ class GitHub:
                     self.calls += 1
                     self.points += rate.get("cost", 0)
                     self.left = rate.get("remaining", self.left)
+                    if rate.get("resetAt") and rate["remaining"] < self.reserve:
+                        self.resume = datetime.fromisoformat(rate["resetAt"].replace("Z", "+00:00")).timestamp() + 5
                 return data
             problem = f"{r.status_code}: {body.get('errors') or body.get('message') or r.text[:200]}"
             if r.status_code == 401:
                 break
-            time.sleep(int(r.headers.get("retry-after", 0)) or 2**attempt)
+            if r.status_code in (403, 429) or "RATE_LIMIT" in problem:  # slow down, everybody
+                wait = float(r.headers.get("retry-after", 0)) or 60 * (attempt + 1)
+                if r.headers.get("x-ratelimit-remaining") == "0":
+                    wait = max(wait, int(r.headers.get("x-ratelimit-reset", 0)) - time.time() + 5)
+                with self.lock:
+                    self.resume = max(self.resume, time.time() + wait)
+            elif attempt >= 2 and r.status_code >= 500:
+                break  # GitHub gives up on a query that takes it too long: ask for less
+            else:
+                time.sleep(2**attempt)
         raise RuntimeError(f"GitHub did not answer: {problem}")
 
     def search(self, what: str, q: str, results: int = 1) -> dict:
@@ -73,6 +93,25 @@ class GitHub:
             # A 403 or 429 says to slow down: at least a minute, longer each time.
             self.next_search += float(r.headers.get("retry-after", 0)) or (60 * (attempt + 1) if r.status_code in (403, 429) else 5)
         raise RuntimeError(f"GitHub did not answer the search {q!r}: {problem}")
+
+    def thousandth_star(self, repo: str) -> str | None:
+        """When a repository got its 1,000th star, of the stars it still has."""
+        for attempt in range(4):
+            try:
+                r = self.http.get(f"https://api.github.com/repos/{repo}/stargazers", params={"per_page": 100, "page": 10}, headers={"Accept": "application/vnd.github.star+json"})
+            except httpx.TransportError:
+                time.sleep(2**attempt)
+                continue
+            if r.status_code == 200:
+                stars = r.json()
+                if int(r.headers.get("x-ratelimit-remaining", 1000)) < 200:  # leave some for the repository's other workflows
+                    time.sleep(max(0, int(r.headers["x-ratelimit-reset"]) - time.time() + 5))
+                return stars[99]["starred_at"] if len(stars) == 100 else None
+            if r.status_code not in (403, 429, 500, 502, 503):
+                return None
+            reset = int(r.headers.get("x-ratelimit-reset", 0)) - time.time() if r.headers.get("x-ratelimit-remaining") == "0" else 0
+            time.sleep(max(float(r.headers.get("retry-after", 0)), reset + 5, 30 * (attempt + 1)))
+        return None
 
     def counts(self, searches: dict[str, tuple[str, str]], per_call: int = 10) -> dict[str, int]:
         """How many results each search has: ``{name: ("REPOSITORY" or "USER", query)}``, several to a call."""
