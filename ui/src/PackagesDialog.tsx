@@ -17,6 +17,7 @@ import { api, type NpmState, type PackagesState } from "./api";
 import { IconTrash } from "./icons";
 import { AppDialog } from "./ui/AppDialog";
 import { CodeEditor } from "./ui/CodeEditor";
+import { CopyButton } from "./ui/CopyButton";
 import { StateDot } from "./ui/state";
 import { useColorMode } from "./theme/colorMode";
 
@@ -333,6 +334,9 @@ function PythonPackages(props: { state: PackagesState | null; onChange: (s: Pack
           {state?.log && (
             <Collapsible trigger={<Text weight="medium">Install log</Text>} chevronPosition="start" isOpen={showLog} onOpenChange={setShowLog}>
               <VStack paddingBlock={2}>
+                <HStack hAlign="end">
+                  <CopyButton text={state.log} label="Copy log" />
+                </HStack>
                 <pre {...stylex.props(styles.output)}>{state.log}</pre>
               </VStack>
             </Collapsible>

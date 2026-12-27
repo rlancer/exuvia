@@ -4,7 +4,6 @@ import { colorVars, durationVars, fontWeightVars, radiusVars, shadowVars, spacin
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
@@ -26,6 +25,8 @@ import { IconChevronRight, IconCode, IconCollapse, IconContents, IconDoc, IconLa
 import { DocMarkdown, useDocs } from "./Doc";
 import { ContentsPanel, entryIds, foldKeys, README_ID, sectionId, stageFold, type Entry, type ReadmeFold } from "./Contents";
 import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
+import { CodeBlock } from "./ui/CodeBlock";
+import { CopyButton } from "./ui/CopyButton";
 import { Markdown } from "./ui/Markdown";
 import { StateDot, statusOf, statusText } from "./ui/state";
 import { nodeCard, StateCounts, stripeColor } from "./ui/nodeCard";
@@ -694,7 +695,13 @@ const NodeCell = memo(function NodeCell(props: {
             ))}
           </Text>
         )}
-        {problem && <Banner status="error" title={<Text type="code" wordBreak="break-word" maxLines={6} xstyle={styles.pre}>{problem}</Text>} />}
+        {problem && (
+          <Banner
+            status="error"
+            title={<Text type="code" wordBreak="break-word" maxLines={6} xstyle={styles.pre}>{problem}</Text>}
+            endContent={<CopyButton text={problem} label="Copy error" />}
+          />
+        )}
         <div>
           <Button
             size="sm"

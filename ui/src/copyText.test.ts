@@ -42,6 +42,35 @@ describe("copying text", () => {
     expect(modal.button.focus).toHaveBeenCalled();
   });
 
+  it("hands text still to be fetched to the browser during the click", async () => {
+    page({});
+    const written: string[] = [];
+    let isFetched = false;
+    let arrive!: (text: string) => void;
+    const text = new Promise<string>((resolve) => (arrive = resolve));
+    vi.stubGlobal("ClipboardItem", class { constructor(readonly parts: Record<string, Promise<Blob>>) {} });
+    vi.stubGlobal("navigator", {
+      clipboard: {
+        write: async ([item]: { parts: Record<string, Promise<Blob>> }[]) => {
+          expect(isFetched).toBe(false);
+          written.push(await (await item.parts["text/plain"]).text());
+        },
+      },
+    });
+    const done = copyText(text);
+    isFetched = true;
+    arrive("{}");
+    expect(await done).toBe(true);
+    expect(written).toEqual(["{}"]);
+  });
+
+  it("waits for the text where the browser takes no promise, and rejects when it could not be fetched", async () => {
+    const { put } = page({});
+    expect(await copyText(Promise.resolve("late"))).toBe(true);
+    expect(put).toEqual([{ where: "body", text: "late" }]);
+    await expect(copyText(Promise.reject(new Error("no manifest")))).rejects.toThrow("no manifest");
+  });
+
   it("says so when nothing was copied", async () => {
     page({ clipboard: () => Promise.reject(new Error("denied")), copies: false });
     expect(await copyText("a")).toBe(false);

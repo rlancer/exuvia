@@ -31,7 +31,7 @@ import {
   type ManifestDraft,
   type PluginSource,
 } from "./IntegrationSetup";
-import { useCopyToast } from "./toast";
+import { CopyButton } from "./ui/CopyButton";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
 import { ago } from "./util";
@@ -349,19 +349,18 @@ function ManageDialog({
   onRemoved: (items: AdminIntegration[]) => void;
   onClose: () => void;
 }) {
-  const copyText = useCopyToast();
-  const [busy, setBusy] = useState<"manifest" | "delete" | null>(null);
+  const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<{ title: string; message: string } | null>(null);
-  const act = async (what: "manifest" | "delete", title: string, action: () => Promise<void>) => {
+  const act = async (title: string, action: () => Promise<void>) => {
     setProblem(null);
-    setBusy(what);
+    setBusy(true);
     try {
       await action();
     } catch (e) {
       setProblem({ title, message: (e as Error).message });
     }
-    setBusy(null);
+    setBusy(false);
   };
   const notes = typeof it.config.setup_notes === "string" ? it.config.setup_notes : "";
 
@@ -410,19 +409,20 @@ function ManageDialog({
           {notes && <PluginNotes text={notes} />}
         </VStack>
         <HStack gap={2} wrap="wrap">
-          {!it.managed && <Button label="Edit" isDisabled={!!busy} onClick={onEdit} />}
-          <Button
+          {!it.managed && <Button label="Edit" isDisabled={busy} onClick={onEdit} />}
+          <CopyButton
+            text={async () => {
+              setProblem(null);
+              return JSON.stringify(await integrationApi.manifest(it.id), null, 2);
+            }}
             label="Copy manifest"
+            hasLabel
+            size="md"
             tooltip="Its setup without the client ID and secret, to load on another hub"
-            isLoading={busy === "manifest"}
-            onClick={() =>
-              void act("manifest", `Could not export ${it.name}`, async () => {
-                await copyText(JSON.stringify(await integrationApi.manifest(it.id), null, 2), `${it.name} manifest`);
-              })
-            }
+            onError={(e) => setProblem({ title: `Could not export ${it.name}`, message: e.message })}
           />
-          {plugin && <Button label="Install a copy" isDisabled={!!busy} onClick={() => onCopy(plugin)} />}
-          {!it.managed && <Button label="Delete" variant="destructive" isLoading={busy === "delete"} onClick={() => setAsking(true)} />}
+          {plugin && <Button label="Install a copy" isDisabled={busy} onClick={() => onCopy(plugin)} />}
+          {!it.managed && <Button label="Delete" variant="destructive" isLoading={busy} onClick={() => setAsking(true)} />}
         </HStack>
       </VStack>
       {asking && (
@@ -439,7 +439,7 @@ function ManageDialog({
           onOpenChange={setAsking}
           onAction={() => {
             setAsking(false);
-            void act("delete", `Could not delete ${it.name}`, async () => onRemoved(await integrationApi.remove(it.id)));
+            void act(`Could not delete ${it.name}`, async () => onRemoved(await integrationApi.remove(it.id)));
           }}
         />
       )}

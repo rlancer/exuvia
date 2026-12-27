@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { borderVars, colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -18,6 +17,7 @@ import { ShownSince, shownStyles, useShown } from "./ShownSince";
 import { ShownView } from "./ShownView";
 import { rowsText } from "./shownWords";
 import { useColorMode } from "./theme/colorMode";
+import { CodeBlock } from "./ui/CodeBlock";
 
 /** The most rows drawn at once; a longer table draws those in view. */
 const DRAWN_ROWS = 200;

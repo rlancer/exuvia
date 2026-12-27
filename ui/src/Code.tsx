@@ -1,7 +1,6 @@
 import * as stylex from "@stylexjs/stylex";
 import { borderVars, colorVars, radiusVars, sizeVars, spacingVars, typeScaleVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
-import { Button } from "@astryxdesign/core/Button";
-import { useCopy } from "./ui/useCopy";
+import { CopyButton } from "./ui/CopyButton";
 
 const styles = stylex.create({
   // One block on the code ground: the text, and the button that copies it in its corner.
@@ -44,9 +43,8 @@ const styles = stylex.create({
   copy: { flexShrink: 0 },
 });
 
-/** A block of text to copy, with a button that copies it. */
-export function Code(props: { text: string; wrap?: boolean }) {
-  const [copied, copy] = useCopy();
+/** A block of text to copy, with a button that copies it; `label` names what it is ("Copy token") where it is not a command or code. */
+export function Code(props: { text: string; wrap?: boolean; label?: string }) {
   return (
     <div {...stylex.props(styles.block)}>
       <pre {...stylex.props(styles.text, props.wrap && styles.prose)}>
@@ -55,7 +53,7 @@ export function Code(props: { text: string; wrap?: boolean }) {
           : // Lines break only at spaces: a browser would also break after `-`, splitting `--url`.
             props.text.split(/( )/).map((part, i) => (part === " " ? " " : <span key={i} {...stylex.props(styles.tok)}>{part}</span>))}
       </pre>
-      <Button size="sm" label={copied ? "Copied" : "Copy"} onClick={() => copy(props.text)} xstyle={styles.copy} />
+      <CopyButton text={props.text} label={props.label ?? "Copy"} xstyle={styles.copy} />
     </div>
   );
 }

@@ -33,6 +33,7 @@ import { declined } from "./runGate";
 import { codeGroup, DownloadMenu, outputGroups } from "./Export";
 import { nodeExportUrl, saveUrl } from "./download";
 import { CodeEditor } from "./ui/CodeEditor";
+import { CopyButton } from "./ui/CopyButton";
 import { language } from "./lang";
 import { chartedPart, DatasetSummary, isTablePart, NodeChart, OutputPicker, useNodePreview, useOutputPart, useTableStats, type OutputPart } from "./NodeOutput";
 import { OutputChartPick, OutputRows, useOutputTable } from "./OutputTable";
@@ -423,9 +424,8 @@ export function Inspector(props: {
             onDismiss={() => setErr(null)}
             dismissLabel="Dismiss the error"
             endContent={
-              !err && ((canEdit && node.missing_package) || aiEnabled) ? (
-                <HStack gap={1.5}>
-                  {canEdit && node.missing_package && (
+                <HStack gap={1.5} vAlign="center">
+                  {!err && canEdit && node.missing_package && (
                     <Button
                       size="sm"
                       label={installing ? "Installing…" : `Install ${node.missing_package.package}`}
@@ -434,7 +434,7 @@ export function Inspector(props: {
                       onClick={() => onInstall(node.missing_package!.package).catch((e) => setErr((e as Error).message))}
                     />
                   )}
-                  {aiEnabled && (
+                  {!err && aiEnabled && (
                     <Button
                       size="sm"
                       label="Fix with AI"
@@ -442,8 +442,8 @@ export function Inspector(props: {
                       onClick={() => onAskAI(`Fix \`${node.name}\` — it's failing. Read the error, fix the code, and re-run it.`)}
                     />
                   )}
+                  <CopyButton text={shownErr} label="Copy error" />
                 </HStack>
-              ) : undefined
             }
           />
         </div>
@@ -745,6 +745,7 @@ function RunsTab({
     );
   const live = sel ? logs[sel] : undefined;
   const isLive = detail && (detail.status === "running" || detail.status === "queued");
+  const log = isLive ? live : detail?.log;
   const detailProgress = detail ? resolveRunProgress(detail, runProgress) : null;
   return (
     <div {...stylex.props(styles.fill)}>
@@ -808,6 +809,7 @@ function RunsTab({
               </Text>
             )}
             <span {...stylex.props(styles.grow)} />
+            {log && <CopyButton text={log} label="Copy log" />}
             {detail.status === "success" && detail.artifact_id && node.output_kind && node.output_kind !== "none" && (
               <DownloadMenu
                 small
@@ -818,7 +820,7 @@ function RunsTab({
             )}
           </div>
           <pre {...stylex.props(styles.scroll, styles.mono, styles.log)}>
-            {(isLive ? live : detail.log) || (isLive ? "waiting for output…" : "(no output)")}
+            {log || (isLive ? "waiting for output…" : "(no output)")}
           </pre>
         </>
       )}

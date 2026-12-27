@@ -12,8 +12,8 @@ import type { MarkdownComponents, MarkdownProps } from "@astryxdesign/core/Markd
  */
 const AstryxMarkdown = lazy(() => import("@astryxdesign/core/Markdown").then((m) => ({ default: m.Markdown })));
 
-/** Its code block, which comes with it. */
-const LazyCode = lazy(() => import("@astryxdesign/core/CodeBlock").then((m) => ({ default: m.CodeBlock })));
+/** The app's code block, which comes with it. */
+const LazyCode = lazy(() => import("./CodeBlock").then((m) => ({ default: m.CodeBlock })));
 
 /** KaTeX, fetched only once a text actually has maths in it. */
 const LazyMath = lazy(() => import("./Math"));

@@ -27,7 +27,7 @@ import { HelpMenu } from "./Help";
 import { HostHome } from "./HostLinks";
 import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMenuOpen } from "./hubCommands";
 import { HubNav } from "./HubNav";
-import { IconCopy, IconExpand, IconMoon, IconPlay, IconRerun, IconShare, IconSliders, IconSpark, IconSun } from "./icons";
+import { IconExpand, IconMoon, IconPlay, IconRerun, IconShare, IconSliders, IconSpark, IconSun } from "./icons";
 import { SignedInAs } from "./Me";
 import { appUpdateMode, pollIntervalMs } from "./appRefresh";
 import { SearchField } from "./SearchField";
@@ -35,7 +35,7 @@ import { useColorMode } from "./theme/colorMode";
 import { openEvents } from "./snapshot";
 import { failed } from "./toast";
 import { StateDot, statusOf, statusText } from "./ui/state";
-import { useCopy } from "./ui/useCopy";
+import { CopyButton } from "./ui/CopyButton";
 import { useMe } from "./useMe";
 import type { FrameError, FrameStatus } from "./views/host";
 import type { Params } from "./views/protocol";
@@ -107,7 +107,6 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
       live = false;
     };
   }, [canRun]);
-  const [copied, copy] = useCopy();
   const firstLoad = useRef(true);
   const etagRef = useRef<{ paramsKey: string; tag: string | null }>({ paramsKey: "", tag: null });
   const appScopeParam = isAppReader || (acc?.link && !acc.user) ? name : null;
@@ -431,12 +430,11 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
           tooltip="Check for newer data now"
           clickAction={refreshNow}
         />
-        <Button
-          size="sm"
-          icon={<IconCopy />}
-          label={copied ? "Copied" : "Copy link"}
+        <CopyButton
+          text={appUrl(location.origin, HUB_PROJECT, name, overrides ?? {})}
+          label="Copy link"
+          hasLabel
           tooltip="This view as an app, with these parameters"
-          onClick={() => copy(appUrl(location.origin, HUB_PROJECT, name, overrides ?? {}))}
         />
         {canShare && (
           <Button

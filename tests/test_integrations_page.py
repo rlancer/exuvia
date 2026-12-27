@@ -105,8 +105,8 @@ def test_what_can_be_installed_is_on_the_page(page):
     # What needs an app at the provider first is told apart from what installs as it is.
     assert page.eval(f"!!{named('Set up Globex')} && !!{named('Install Initech')}")
     page.size(390, 844)
-    wait_for(page, "innerWidth === 390")
-    assert page.eval("document.documentElement.scrollWidth") == 390
+    # The width changes a moment before the page's media queries are answered again, and until then it is laid out for the old one.
+    wait_for(page, "innerWidth === 390 && document.documentElement.scrollWidth === 390")
     rows = page.eval("[...document.querySelectorAll('main li')].map((r) => r.getBoundingClientRect().height)")
     assert len(rows) >= 7 and max(rows) < 180, rows  # Globex's 350 characters among them
 
@@ -168,8 +168,7 @@ def test_agent_setup_instructions_for_bundled_and_custom_plugins(page):
     press(page, "Hand it to an agent")
     wait_for(page, f"{DIALOG}.includes('https://globex.example.com/apps') && {DIALOG}.includes('https://hub.example.com/api/integrations/globex/callback')")
     page.size(390, 844)
-    wait_for(page, "innerWidth === 390")
-    assert page.eval("document.documentElement.scrollWidth") == 390
+    wait_for(page, "innerWidth === 390 && document.documentElement.scrollWidth === 390")
     press(page, "Cancel")
 
 
@@ -190,6 +189,33 @@ def test_one_the_host_manages_is_read_only(page):
     press(page, "View Warehouse")
     wait_for(page, f"{DIALOG}.includes('Managed by the host')")
     assert page.eval(f"!!{named('Copy callback URL')} && !!{named('Copy manifest')} && !{named('Edit')} && !{named('Delete')}")
+
+
+# A page on plain http: no clipboard API, so the text goes through a selection. `window.copies` is whether the browser lets it.
+PLAIN_HTTP = """
+Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+window.copied = []; window.copies = true;
+document.execCommand = () => { if (window.copies) window.copied.push(document.activeElement.value); return window.copies; };
+"""
+
+
+def test_copying_works_on_plain_http_and_says_how_it_went(page):
+    """The callback URL and the manifest (fetched on the click) are copied without a clipboard API; a copy the browser
+    refuses is said, not passed over."""
+    page.eval(PLAIN_HTTP)
+    press(page, "View Warehouse")
+    press(page, "Copy callback URL")
+    wait_for(page, "window.copied.length === 1")
+    assert page.eval("window.copied[0]").endswith("/api/integrations/warehouse/callback")
+    press(page, "Copy manifest")
+    wait_for(page, "window.copied.length === 2")
+    assert json.loads(page.eval("window.copied[1]"))["id"] == "warehouse"
+    said = "[...document.querySelectorAll('[aria-live]')].some((e) => e.textContent.includes(%s))"
+    wait_for(page, said % json.dumps("Copied"))
+    page.eval("window.copies = false")
+    press(page, "Copy callback URL")
+    wait_for(page, said % json.dumps("Couldn't copy"))
+    assert page.eval("window.copied.length") == 2
 
 
 def test_why_a_load_failed_is_in_view_on_a_phone(page):

@@ -30,8 +30,8 @@ import {
   type StorageState,
   type StorageVerifyResult,
 } from "./api";
-import { IconChevronLeft, IconCopy, IconDisk } from "./icons";
-import { useCopy } from "./ui/useCopy";
+import { IconChevronLeft, IconDisk } from "./icons";
+import { CopyButton } from "./ui/CopyButton";
 import { ago, fmtBytes, fmtNum } from "./util";
 
 /** How long the page waits after a graph or run event before reading again. */
@@ -83,20 +83,6 @@ export function otherPlaces(s: StorageState): Place[] {
     ...p,
     hint: HINTS[p.key] ?? HINTS.other,
   }));
-}
-
-function CopyUriButton(props: { text: string; label: string; tooltip?: string }) {
-  const [copied, copy] = useCopy();
-  return (
-    <IconButton
-      size="sm"
-      variant="ghost"
-      label={props.label}
-      tooltip={copied ? "Copied" : (props.tooltip ?? props.label)}
-      icon={<IconCopy />}
-      onClick={() => void copy(props.text)}
-    />
-  );
 }
 
 function nodeStatusBadge(n: StorageNode, s3On: boolean) {
@@ -200,7 +186,7 @@ function PanelHead(props: { node: string; text: string; prefix: string | null })
           <Text type="supporting" xstyle={styles.path}>
             {props.prefix}
           </Text>
-          <CopyUriButton text={props.prefix} label={`Copy prefix for ${props.node}`} tooltip="Copy this prefix" />
+          <CopyButton text={props.prefix} label={`Copy prefix for ${props.node}`} tooltip="Copy this prefix" />
         </HStack>
       )}
     </HStack>
@@ -220,7 +206,7 @@ function NodeObjects(props: { node: StorageNode; narrow: boolean }) {
         <VStack gap={0.5}>
           <HStack gap={1} vAlign="center">
             <Text xstyle={styles.path}>{underPrefix(o.uri ?? o.file, node.prefix_uri)}</Text>
-            {o.uri && <CopyUriButton text={o.uri} label={`Copy URI for ${o.file}`} tooltip={`Copy ${o.uri}`} />}
+            {o.uri && <CopyButton text={o.uri} label={`Copy URI for ${o.file}`} tooltip={`Copy ${o.uri}`} />}
           </HStack>
           <Text type="supporting" color="secondary">
             {o.current ? "Current" : "Earlier run"}
@@ -236,7 +222,7 @@ function NodeObjects(props: { node: StorageNode; narrow: boolean }) {
                   <Text type="supporting" color="secondary" xstyle={styles.path}>
                     {pt.name} ({pt.kind}): {underPrefix(pt.uri, node.prefix_uri)}
                   </Text>
-                  <CopyUriButton text={pt.uri} label={`Copy URI for part ${pt.name}`} tooltip={`Copy ${pt.uri}`} />
+                  <CopyButton text={pt.uri} label={`Copy URI for part ${pt.name}`} tooltip={`Copy ${pt.uri}`} />
                 </HStack>
               ))}
             </VStack>
@@ -305,7 +291,7 @@ function PartitionFiles(props: { part: StoragePartitioned; prefix: string | null
         <VStack gap={0.5}>
           <HStack gap={1} vAlign="center">
             <Text xstyle={styles.path}>{underPrefix(cf.uri ?? cf.file, prefix)}</Text>
-            {cf.uri && <CopyUriButton text={cf.uri} label={`Copy URI for ${cf.file}`} tooltip={`Copy ${cf.uri}`} />}
+            {cf.uri && <CopyButton text={cf.uri} label={`Copy URI for ${cf.file}`} tooltip={`Copy ${cf.uri}`} />}
           </HStack>
           {narrow && (
             <Text type="supporting" color="secondary" maxLines={2}>
@@ -520,7 +506,7 @@ export function Storage(props: {
             {about(n)}
           </VStack>
           {!narrow && n.prefix_uri && n.objects.length > 0 && (
-            <CopyUriButton text={n.prefix_uri} label={`Copy S3 prefix for ${n.name}`} tooltip={`Copy ${n.prefix_uri}`} />
+            <CopyButton text={n.prefix_uri} label={`Copy S3 prefix for ${n.name}`} tooltip={`Copy ${n.prefix_uri}`} />
           )}
         </HStack>
       ),
@@ -960,7 +946,7 @@ export function Storage(props: {
                     renderCell: (it) => (
                       <HStack gap={1} vAlign="center">
                         <Text xstyle={styles.path}>{it.uri ?? it.file}</Text>
-                        {it.uri && <CopyUriButton text={it.uri} label={`Copy URI for ${it.file}`} />}
+                        {it.uri && <CopyButton text={it.uri} label={`Copy URI for ${it.file}`} />}
                       </HStack>
                     ),
                   },
@@ -1025,7 +1011,7 @@ export function Storage(props: {
                       <MetadataListItem label="Project prefix">
                         <HStack gap={1} vAlign="center">
                           <Text xstyle={styles.path}>{data.remote.prefix_uri}</Text>
-                          <CopyUriButton
+                          <CopyButton
                             text={data.remote.prefix_uri}
                             label="Copy project S3 prefix"
                             tooltip={`Copy ${data.remote.prefix_uri}`}

@@ -36,6 +36,7 @@ import { ASSET_ACCEPT, assetName, assetProblem, assetUse, isAsset, readAsset } f
 import { holdUnsaved } from "./unsaved";
 import { AssetPreview } from "./ui/AssetPreview";
 import { CodeEditor } from "./ui/CodeEditor";
+import { CopyButton } from "./ui/CopyButton";
 import { StateDot, statusOf, statusText } from "./ui/state";
 
 /** What the main pane shows for the selected view: the rendered view, its files or their history. */
@@ -593,6 +594,13 @@ ${addErr}`}
             onClick={add}
           />
         )}
+        <CopyButton
+          // A stack begins with its error, except one from Safari.
+          text={!e.stack ? e.error : e.stack.includes(e.error) ? e.stack : `${e.error}\n${e.stack}`}
+          label="Copy error"
+          tooltip={e.stack ? "Copy the error and its stack" : undefined}
+          xstyle={styles.fixed}
+        />
       </div>
       {open && e.stack && (
         <Text type="code" color="secondary" display="block" xstyle={styles.stack}>

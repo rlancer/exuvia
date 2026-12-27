@@ -27,6 +27,7 @@ import { nextSort, type Sort } from "./tableQuery";
 import { acceptQueries, dataTables, findTable, firstRows, isTableNode, jsonParts, newQuery, shownValue, withQuery, type DataTable, type SavedQuery } from "./dataQueries";
 import { CodeEditor } from "./ui/CodeEditor";
 import { AppDialog } from "./ui/AppDialog";
+import { CopyButton } from "./ui/CopyButton";
 import { StateDot } from "./ui/state";
 import { oneOf, usePersisted } from "./ui/usePersisted";
 import { ago, fmtBytes, fmtNum } from "./util";
@@ -374,6 +375,7 @@ function QueryPane(props: {
               {asked.error}
             </Text>
           }
+          endContent={<CopyButton text={asked.error} label="Copy error" />}
         />
       )}
       {answer ? (

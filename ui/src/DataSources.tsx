@@ -31,10 +31,12 @@ import {
   type ProjectIntegration,
 } from "./api";
 import { datasetsOf, findDatasets, has, setUpUrl, topicsOf, type Dataset, type Find } from "./dataCatalog";
-import { IconChevronLeft, IconCopy, IconPlug, IconPlus } from "./icons";
+import { IconChevronLeft, IconPlug, IconPlus } from "./icons";
 import { runIntegrationConnect } from "./integrationRunner";
 import { DataTable } from "./NodeOutput";
-import { failed, useCopyToast } from "./toast";
+import { failed } from "./toast";
+import { Code as CopyBlock } from "./Code";
+import { CopyButton } from "./ui/CopyButton";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
 
@@ -710,7 +712,6 @@ export function SourceExplorerPane({
   onNodeMade: (name: string) => void;
 }) {
   const allowConnect = canConnect ?? canEdit;
-  const copy = useCopyToast();
   const showToast = useToast();
   const catalog = source.catalog;
   const integration = source.integration;
@@ -832,7 +833,12 @@ export function SourceExplorerPane({
             <Heading level={3} accessibilityLevel={1}>
               {source.name}
             </Heading>
-            {catalog && <Code>{catalog.attach_line}</Code>}
+            {catalog && (
+              <HStack gap={1} vAlign="center">
+                <Code>{catalog.attach_line}</Code>
+                <CopyButton text={catalog.attach_line} label="Copy attach line" />
+              </HStack>
+            )}
             {!catalog && integration && <Code>{`os.environ["${integration.env_var}"]`}</Code>}
           </HStack>
           {source.description && (
@@ -859,15 +865,6 @@ export function SourceExplorerPane({
               label="Disconnect"
               isDisabled={connecting !== null}
               onClick={() => setConfirmDisconnect(true)}
-            />
-          )}
-          {catalog && (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<IconCopy />}
-              label="Copy attach"
-              onClick={() => copy(catalog.attach_line, "Attach header")}
             />
           )}
           {canEdit && catalog?.removable && (
@@ -1071,11 +1068,11 @@ export function SourceExplorerPane({
                                 ) : undefined
                               }
                               endContent={
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
+                                <CopyButton
+                                  text={`${catalog.attach_line}\n-- store: view\nselect * from ${call} limit 20`}
                                   label="Copy SQL"
-                                  onClick={() => copy(`${catalog.attach_line}\n-- store: view\nselect * from ${call} limit 20`, `${tm.name} query`)}
+                                  hasLabel
+                                  variant="ghost"
                                 />
                               }
                             />
@@ -1106,11 +1103,11 @@ export function SourceExplorerPane({
                             {!browse.needs_config && (
                               <Button size="sm" variant="primary" label="Preview" onClick={() => setTable(t.name)} />
                             )}
-                            <Button
-                              size="sm"
-                              variant="ghost"
+                            <CopyButton
+                              text={`${catalog.attach_line}\n${browse.stored ? "" : "-- store: view\n"}select * from ${t.qualified}\n`}
                               label="Copy SQL"
-                              onClick={() => copy(`${catalog.attach_line}\n${browse.stored ? "" : "-- store: view\n"}select * from ${t.qualified}\n`, `${t.name} SQL`)}
+                              hasLabel
+                              variant="ghost"
                             />
                           </HStack>
                         }
@@ -1156,12 +1153,7 @@ export function SourceExplorerPane({
                         )}
                         <HStack gap={2} vAlign="center">
                           {activeSql && (
-                            <Button
-                              variant="secondary"
-                              icon={<IconCopy />}
-                              label="Copy SQL"
-                              onClick={() => copy(activeSql, "SQL query")}
-                            />
+                            <CopyButton text={activeSql} label="Copy SQL" hasLabel size="md" />
                           )}
                           {canEdit && activeSql && (
                             <Button
@@ -1197,16 +1189,7 @@ export function SourceExplorerPane({
                 title="Shared with all editors of this project"
                 description={`Tokens saved here are encrypted at rest, redacted from logs, and exposed as os.environ["${integration.env_var}"] to every node and schedule in this project. Expired credentials are withheld from runs until reconnected.`}
               />
-              <HStack gap={2} vAlign="center" hAlign="between" wrap="wrap">
-                <Code>{`import os\ntoken = os.environ["${integration.env_var}"]`}</Code>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<IconCopy />}
-                  label="Copy Python"
-                  onClick={() => copy(`import os\ntoken = os.environ["${integration.env_var}"]\n`, "Python snippet")}
-                />
-              </HStack>
+              <CopyBlock text={`import os\ntoken = os.environ["${integration.env_var}"]`} label="Copy Python" />
             </VStack>
           )}
 
