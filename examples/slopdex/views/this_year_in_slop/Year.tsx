@@ -26,7 +26,7 @@ function kindOf(list: Specimen[], stars: number): Summary["kind"] {
   if (list.length >= 5) return { name: "The Whole Herd", why: `${count(list.length)} projects, all of them out at once.` };
   if (busiest.first_month >= 1000) return { name: "The Night Shift", why: `${count(busiest.first_month)} commits in one project’s first month.` };
   if (quickest < 1) return { name: "The Early Bird", why: "A first release within a day." };
-  if (turns >= 30) return { name: "The Good Listener", why: `Took turns with its agent ${count(turns)} times in 100 commits.` };
+  if (turns >= 30) return { name: "The Good Listener", why: `Mark status changed ${count(turns)} times across recent eligible commits.` };
   return { name: "The Steady Grazer", why: "Unhurried, content, and still shipping." };
 }
 
@@ -143,7 +143,7 @@ function Result({ year }: { year: Summary }) {
             </button>
             <Share label="Share the link" text={`${year.owner}’s Year in Slop: ${kind.name}`} url={`${siteUrl()}${hashOf({ at: "year", owner: year.owner })}`} />
           </p>
-          <p className="note">Projects created in {YEAR} with 50 stars or more and an agent’s mark on at least half their recent commits. The commits are everybody’s who worked on them.</p>
+          <p className="note">Projects created in {YEAR} with 50 stars or more and an agent’s mark on at least half their recent eligible commits. The commits are everybody’s who worked on them.</p>
         </div>
       </div>
       <Cards list={year.projects} />

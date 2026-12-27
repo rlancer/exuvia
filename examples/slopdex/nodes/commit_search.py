@@ -1,8 +1,7 @@
 """What a search of all public commits says: how many Claude signs, what they say, and who is new.
 
 One node, because GitHub allows 30 of these searches a minute between them
-all; it takes about five minutes. `incomplete` means GitHub ran out of time
-counting, so that number is rough. Agents that don't sign are in none of it.
+all. Incomplete counts are flagged and withheld from the highlights.
 
 - `days`: the second Tuesday of every month, one ordinary working day.
 - `sayings`: a few things people and agents say, in the first two weeks of
@@ -33,6 +32,23 @@ def tuesday(year: int, month: int, nth: int) -> date:
     return first + timedelta(days=(1 - first.weekday()) % 7 + 7 * (nth - 1))
 
 
+def day_count(github, day, phrase=""):
+    """Retry an incomplete day in four disjoint UTC windows. Never add partial counts."""
+    def search(when):
+        return github.search("commits", f"{phrase} committer-date:{when}".strip())
+
+    result = search(day)
+    if not result["incomplete_results"]:
+        return result["total_count"]
+    total = 0
+    for hour in range(0, 24, 6):
+        part = search(f"{day}T{hour:02}:00:00Z..{day}T{hour+5:02}:59:59Z")
+        if part["incomplete_results"]:
+            return None
+        total += part["total_count"]
+    return total
+
+
 def days(github, today: date) -> pd.DataFrame:
     # Every month since agents began to sign, and two older ones to compare with.
     months = [(2023, 12), (2024, 12)] + [(y, m) for y in range(2025, today.year + 1) for m in range(1, 13)]
@@ -40,9 +56,15 @@ def days(github, today: date) -> pd.DataFrame:
     for day in (tuesday(y, m, 2) for y, m in months):
         if day >= today:
             break
-        commits = github.search("commits", f"committer-date:{day}")["total_count"]
-        signed = github.search("commits", f"{CLAUDE} committer-date:{day}") if day.year >= 2025 else {"total_count": 0, "incomplete_results": False}
-        rows.append({"day": day, "commits": commits, "signed_by_claude": signed["total_count"], "signed_pct": round(100 * signed["total_count"] / commits, 2), "incomplete": signed["incomplete_results"]})
+        commits = day_count(github, day)
+        signed = day_count(github, day, CLAUDE)
+        valid = commits and signed is not None and signed <= commits
+        rows.append({
+            "day": day, "commits": commits, "signed_by_claude": signed,
+            "signed_pct": round(100 * signed / commits, 2) if valid else None,
+            "total_incomplete": commits is None, "signed_incomplete": signed is None,
+            "incomplete": not valid,
+        })
     return pd.DataFrame(rows)
 
 
@@ -61,7 +83,10 @@ def builders(github, last: int, seed: int) -> pd.DataFrame:
         for _ in range(MOMENTS):
             at = datetime(day.year, day.month, day.day) + timedelta(seconds=rng.randrange(86400 - seconds))
             when = f"committer-date:{at:%Y-%m-%dT%H:%M:%SZ}..{at + timedelta(seconds=seconds):%Y-%m-%dT%H:%M:%SZ}"
-            for c in github.search("commits", f"{signature} {when}".strip(), 100)["items"]:
+            result = github.search("commits", f"{signature} {when}".strip(), 100)
+            if result["incomplete_results"]:
+                continue
+            for c in result["items"]:
                 author = c.get("author") or {}
                 if author.get("type") == "User":
                     found.add(author["login"])
@@ -84,8 +109,9 @@ def builders(github, last: int, seed: int) -> pd.DataFrame:
             row = {"year": year, "commits": who, "people": len(years), "account_from_this_year": sum(y == year for y in years), "asked": 0, "first_signed_this_year": 0}
             if signature and year == last:
                 some = rng.sample(logins, min(ASKED, len(logins)))
-                before = [github.search("commits", f"{CLAUDE} author:{login} committer-date:<{year}-01-01")["total_count"] for login in some]
-                row |= {"asked": len(some), "first_signed_this_year": sum(n == 0 for n in before)}
+                before = [github.search("commits", f"{CLAUDE} author:{login} committer-date:<{year}-01-01") for login in some]
+                complete = [answer["total_count"] for answer in before if not answer["incomplete_results"]]
+                row |= {"asked": len(complete), "first_signed_this_year": sum(n == 0 for n in complete)}
             rows.append(row)
     return pd.DataFrame(rows)
 

@@ -6,7 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
-from lib.marks import kind, marks, signatures
+from lib.evidence import PR_FIELDS, workflow
+from lib.marks import classify, models, signatures
 
 PER_CALL = 10
 # Files that set an agent up: a sign of AI in a project whose commits say nothing.
@@ -18,6 +19,16 @@ AGENT_FILES = {
     "cursorrules": ".cursorrules",
     "copilot_md": ".github/copilot-instructions.md",
     "gemini_md": "GEMINI.md",
+    "cline_rules": ".clinerules",
+    "roo_rules": ".roorules",
+    "roo_dir": ".roo",
+    "openhands_dir": ".openhands",
+    "windsurf_dir": ".windsurf",
+    "windsurf_rules": ".windsurfrules",
+    "kiro_dir": ".kiro",
+    "codex_dir": ".codex",
+    "opencode_config": "opencode.json",
+    "aider_config": ".aider.conf.yml",
 }
 QUERY = (
     """query($ids: [ID!]!) {
@@ -29,12 +40,13 @@ QUERY = (
     repositoryTopics(first: 10) { nodes { topic { name } } }
     releases(first: 1, orderBy: {field: CREATED_AT, direction: ASC}) { totalCount nodes { publishedAt } }
     """
+    + PR_FIELDS
     + "\n    ".join(f'{key}: object(expression: "HEAD:{path}") {{ oid }}' for key, path in AGENT_FILES.items())
     + """
     started: defaultBranchRef { target { ... on Commit { history(first: 1, until: "2025-01-01T00:00:00Z") { totalCount } } } }
     defaultBranchRef { target { ... on Commit { history(first: 100) {
       totalCount
-      nodes { oid committedDate message author { name email user { login } } }
+      nodes { parents { totalCount } oid committedDate message author { name email user { login } } }
     } } } }
   } }
 }"""
@@ -63,10 +75,8 @@ def read(github, ids: list[str]) -> tuple[list[dict], list[dict]]:
         log = ((n["defaultBranchRef"] or {}).get("target") or {}).get("history") or {"totalCount": 0, "nodes": []}
         people = set()
         for i, c in enumerate(log["nodes"]):
-            author = c["author"] or {}
-            who = (c["message"], author.get("name"), author.get("email"), (author.get("user") or {}).get("login"))
-            what, agents = kind(*who), marks(*who)
-            if what != "bot" and "author" not in agents.values():
+            who, what, agents = classify(c)
+            if what in ("agent", "unmarked") and "author" not in agents.values() and (who[3] or who[2]):
                 people.add(who[3] or who[2])
             commits.append(
                 {
@@ -76,6 +86,8 @@ def read(github, ids: list[str]) -> tuple[list[dict], list[dict]]:
                     "committed_at": pd.Timestamp(c["committedDate"]),
                     "kind": what,
                     "agents": sorted(agents),
+                    "agent_sources": [agents[a] for a in sorted(agents)],
+                    "model_credits": models(c["message"]),
                     "marked_in": ", ".join(sorted(set(agents.values()))) or None,
                     "signed_as": signatures(*who),
                     "subject": c["message"].partition("\n")[0][:100],
@@ -86,6 +98,7 @@ def read(github, ids: list[str]) -> tuple[list[dict], list[dict]]:
         repos.append(
             {
                 "repo_id": n["id"],
+                **workflow(n),
                 "description": n["description"],
                 "homepage": n["homepageUrl"] or None,
                 "language": (n["primaryLanguage"] or {}).get("name"),
@@ -96,7 +109,7 @@ def read(github, ids: list[str]) -> tuple[list[dict], list[dict]]:
                 "pushed_at": pd.Timestamp(n["pushedAt"]) if n["pushedAt"] else pd.NaT,
                 "releases": n["releases"]["totalCount"],
                 "first_release_at": pd.Timestamp(release[0]["publishedAt"]) if release and release[0]["publishedAt"] else pd.NaT,
-                "agent_files": [path for key, path in AGENT_FILES.items() if n[key]],
+                "agent_files": [path for key, path in AGENT_FILES.items() if n.get(key)],
                 "commits_total": log["totalCount"],
                 "commits_before_2025": older["totalCount"],
                 "people": len(people),

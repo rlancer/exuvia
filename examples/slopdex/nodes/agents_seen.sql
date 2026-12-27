@@ -4,9 +4,9 @@ select
   agent,
   count(distinct repo_id) as projects,
   count(*) as commits,
-  count(*) filter (marked_in like '%author%') as as_author,
-  count(*) filter (marked_in like '%trailer%') as in_trailer,
-  count(*) filter (marked_in like '%message%') as in_message
-from (select repo_id, marked_in, unnest(agents) as agent from history.commits where kind = 'agent')
+  count(*) filter (source = 'author') as as_author,
+  count(*) filter (source = 'trailer') as in_trailer,
+  count(*) filter (source = 'message') as in_message
+from (select repo_id, unnest(agent_sources) as source, unnest(agents) as agent from history.commits where kind = 'agent')
 group by agent
 order by projects desc, agent

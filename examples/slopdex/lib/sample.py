@@ -20,7 +20,7 @@ def draw(github, start, end, stars: str, want: int, rng: random.Random) -> tuple
     """How many repositories there are, how many were in the windows, and ``want`` of them."""
 
     def search(opens, closes, after=None):
-        q = f"created:{opens:%Y-%m-%dT%H:%M:%SZ}..{closes:%Y-%m-%dT%H:%M:%SZ} stars:{stars} fork:false sort:stars"
+        q = f"created:{opens:%Y-%m-%dT%H:%M:%SZ}..{closes:%Y-%m-%dT%H:%M:%SZ} stars:{stars} fork:false is:public sort:stars"
         return github.query(SEARCH, q=q, after=after)["search"]
 
     def everything(opens, closes):
@@ -40,6 +40,6 @@ def draw(github, start, end, stars: str, want: int, rng: random.Random) -> tuple
     for i in range(WINDOWS):  # one window in each tenth of the time, so none overlap
         opens = start + slot * i + (slot - length) * rng.random()
         for n in everything(opens, opens + length - second):
-            found[n["id"]] = n
+            found[n["id"]] = n | {"window_id": i}
     drawn = rng.sample(sorted(found.values(), key=lambda n: n["id"]), min(want, len(found)))
     return population, len(found), drawn

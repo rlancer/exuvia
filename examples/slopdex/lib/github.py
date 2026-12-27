@@ -54,7 +54,12 @@ class GitHub:
                 body = {"message": f"the answer does not parse: {e}"}
                 print(f"Asking again: {body['message']}", flush=True)
             data = body.get("data")
-            if r.status_code == 200 and data:
+            # Missing linked users are common. Keep the commit's name/email
+            # fallback, but do not turn a failed history or PR query into zero.
+            errors = [e for e in body.get("errors", []) if not (
+                e.get("type") == "NOT_FOUND" and e.get("path", [])[-1:] == ["user"]
+            )]
+            if r.status_code == 200 and data and not errors:
                 rate = data.pop("rateLimit", None) or {}
                 with self.lock:
                     self.calls += 1

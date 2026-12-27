@@ -1,18 +1,18 @@
-import { count, dateOf } from "./data";
+import { count, dateOf, type Platform } from "./data";
 import { SOURCE } from "./Exuvia";
 
 const LABELS = [
-  ["AI-built", "An agent’s mark on 80% or more of its recent commits"],
-  ["AI-heavy", "On 50% to 79%"],
+  ["AI-built", "Marks on 80% or more of recent eligible commits"],
+  ["AI-heavy", "On at least 50% and under 80%"],
   ["Some AI", "On fewer"],
   ["No marks", "On none"],
   ["Too few commits", "Fewer than 10, too few to say"],
-  ["Older project", "Has commits from before 2025, and moved to a new repository"],
+  ["Older project", "Has history from before 2025"],
   ["Suspected malware", "Goes by its install page, and not by its commits"],
 ];
 
 /** What the numbers stand on, and what they can't say. */
-export function How({ projects, readOn }: { projects: number; readOn: string }) {
+export function How({ projects, readOn, coverage }: { projects: number; readOn: string; coverage: Platform[] }) {
   return (
     <section className="how">
       <h1>How we know</h1>
@@ -22,7 +22,7 @@ export function How({ projects, readOn }: { projects: number; readOn: string }) 
 
       <h2>What we read</h2>
       <p>
-        Every public GitHub repository created since 1 January 2025 with 50 stars or more, on {dateOf(readOn)}. Of each we read its description, its releases and its newest 100 commits. Of the AI-built and AI-heavy ones with 1,000 stars we also read the day of every star.
+        We searched public non-fork GitHub repositories created since January 2025 with at least 50 stars. The latest observations are from {dateOf(readOn)}. Deleted, private, opted-out or unavailable projects can be missing. Newer projects have had less time to earn stars.
       </p>
 
       <h2>What a mark is</h2>
@@ -31,7 +31,7 @@ export function How({ projects, readOn }: { projects: number; readOn: string }) 
         <li>The message names an agent as co-author, or says it assisted.</li>
         <li>The message has a line that an agent adds, such as “Generated with Claude Code”.</li>
       </ul>
-      <p>A person called Claude is not a mark. Merges, and routine bots such as Dependabot, are not counted at all.</p>
+      <p>We start with up to 100 recent default-branch commits, then remove likely merges and recognized routine bots. At least ten remaining commits are needed for a mark label. We count each commit once even when it credits several agents.</p>
 
       <h2>What the labels mean</h2>
       <table>
@@ -45,10 +45,26 @@ export function How({ projects, readOn }: { projects: number; readOn: string }) 
         </tbody>
       </table>
 
+      <h2>Where we saw each signal</h2>
+      <p>Each row counts repositories across the full catalogue, including short and older histories. A project can appear in several rows. Signing defaults and missing credits make comparisons of usage unreliable.</p>
+      {coverage.length > 0 && (
+        <>
+          <p>{coverage[0].pr_checked
+            ? `We also checked up to 20 recently updated merged pull requests in each of ${count(coverage[0].pr_checked)} repositories. “PR only” means a bot author or task link without a matching recent commit credit for that agent. These clues can refer to reviews. Branch prefixes, PRs and configuration files never change the label. A dash means the signal is unavailable for that tool.`
+            : "This snapshot predates pull request checks. It uses older matching rules that could credit a platform from a model name. Dashes indicate unavailable data."}</p>
+          <table className="coverage">
+            <thead><tr><th>Agent</th><th>Commit mark</th><th>PR only</th></tr></thead>
+            <tbody>{coverage.map((p) => (
+              <tr key={p.agent}><th scope="row">{p.agent}</th><td>{count(p.repositories)}</td><td>{p.pr_without_mark == null ? "—" : count(p.pr_without_mark)}</td></tr>
+            ))}</tbody>
+          </table>
+        </>
+      )}
+
       <h2>What it can’t say</h2>
       <ul>
         <li>
-          <b>That no person was there.</b> A mark says an agent took part. Somebody asked it to.
+          <b>That no person was there.</b> A credit can be added manually. It cannot measure how much code an agent wrote.
         </li>
         <li>
           <b>That a project without marks was written by hand.</b> Many agents never sign, and signing can be turned off.
@@ -69,7 +85,7 @@ export function How({ projects, readOn }: { projects: number; readOn: string }) 
 
       <h2>Suspected malware</h2>
       <p>
-        A project is <a href="#suspects">on that list</a> when its install page hides an address that researchers reported for malware, or is scrambled and 20 or more accounts have a project with the same files. We ran none of it. It is a suspicion and not proof, and nothing there has an agent’s mark.
+        We screen projects with at most two forks. The <a href="#suspects">public list</a> only names pages referencing a domain reported for malware. Counts also include related-domain references and a script pattern combined with matching top-level filenames across at least 20 owners. Those checks can make mistakes. We ran no project code.
       </p>
 
       <h2>Leave me out</h2>

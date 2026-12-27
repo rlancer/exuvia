@@ -22,7 +22,7 @@ from exuvia.workspace import Workspace
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "slopdex"
 
-CATALOGUE = {"catalogue", "star_history", "catalogue_summary", "rewrites_found", "awards"} | {
+CATALOGUE = {"catalogue", "platform_coverage", "star_history", "catalogue_summary", "rewrites_found", "awards"} | {
     "arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens", "star_curves",
 }
 
@@ -54,7 +54,7 @@ class GitHub:
             asked = re.findall(r'(r\\d+): node\\(id: "(.*?)"', query)
             made = {alias: self.repo(id) for alias, id in asked}
             for n in made.values():
-                n |= {"nameWithOwner": n["id"], "stargazerCount": 1500, "createdAt": "2026-12-20T00:00:00Z", "month1": n["defaultBranchRef"], "description": "A rewrite of it in Rust"}
+                n |= {"nameWithOwner": n["id"], "stargazerCount": 1500, "createdAt": "2026-12-20T00:00:00Z", "month1": n["defaultBranchRef"], "pullRequests": {"nodes": [{"author": None, "headRefName": "cursor/task", "body": "https://chatgpt.com/codex/tasks/task_example"}]}, "description": "A rewrite of it in Rust"}
             return made
         if "r0: node" in query:
             created = re.findall(r'(r\\d+): node.*?since: "(.*?)"', query)
@@ -151,7 +151,7 @@ def test_project_structure():
     assert set(nodes) == {
         "pool", "history", "projects", "pilot_results", "agents_seen", "hand_check",
         "highlights", "by_month", "commit_search", "pace", "rewrites", "rewrites_by_year",
-        "catalogue", "star_history", "catalogue_summary", "rewrites_found", "awards",
+        "catalogue", "platform_coverage", "star_history", "catalogue_summary", "rewrites_found", "awards",
         "arrivals", "first_month", "star_race", "fast_starts", "recompiled", "language_shift", "fakes", "suspect_list", "specimens", "star_curves",
     }
     # The catalogue is built without the pilot: a column named after one of its nodes would run it.
@@ -180,7 +180,7 @@ def test_labels_and_report(tmp_path):
                     "select distinct median_commits, over_100_commits_pct, released_pct from pace",
                     "select commits, people, account_from_this_year, asked, first_signed_this_year from commit_search.builders order by year desc, commits limit 2",
                     "select distinct language, commits_read, commits_marked, older from rewrites.projects order by 2, 3, 4",
-                    "select this_year, last_year, change from highlights where fact like 'New Rust%' or fact like '%first month' or fact like '%new to Claude%' order by fact",
+                    "select this_year, last_year, change from highlights where fact like 'New Rust%' or fact like '%first month' or fact like '%earlier public Claude%' order by fact",
                     "select count(*) from by_month where new_repos <> 310",
                 )
             ]
@@ -222,7 +222,7 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
         return done.stdout
 
     tool("collect.py", "--sample", "40")
-    files = sorted((root / "catalogue").iterdir())
+    files = sorted((root / "catalogue").glob("*.parquet"))
     assert len(files) == 2 and {f.suffix for f in files} == {".parquet"}
     # What is there is not read again.
     before = [f.stat().st_mtime_ns for f in files]
@@ -241,6 +241,9 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
         try:
             ws.bus.bind(asyncio.get_running_loop())
             await ws.run(sorted(CATALOGUE))
+            assert ws.query("select distinct early_read, early_marked, agent_counts from catalogue where label = 'AI-built'")["rows"] == [[10, 9, [9, 1]]]
+            assert ws.query("select repositories, pr_checked, pr_repos, pr_without_mark from platform_coverage where agent = 'Codex'")["rows"] == [[0, 8, 8, 8]]
+            assert ws.query("select count(*) from platform_coverage where repositories > 0")["rows"] == [[2]]
             return (
                 ws.query("select distinct split_part(repo, '-', 1) as how, label, commits_read, commits_marked, people, commits_first_30_days from catalogue order by 1")["rows"],
                 ws.query("select bool_and(suspected like '%file-installer.cc%'), bool_and(url is null), (select count(*) from catalogue where label <> 'Suspected malware' and (suspected is not null or url is null)) from catalogue where label = 'Suspected malware'")["rows"],
@@ -281,6 +284,8 @@ def test_catalogue_from_collecting_to_the_release(tmp_path):
     notes = (root / "release" / "notes.md").read_text(encoding="utf-8")
     assert "| AI-built |" in notes and "are suspected malware" in notes and "{" not in notes
     assert (root / "release" / "slopdex.parquet").exists() and (root / "release" / "awards.csv").exists()
+    assert (root / "release/platforms.csv").exists()
+    assert json.loads((root / "release/manifest.json").read_text())["repositories"] == 8
     assert "## Candidates for the awards" in tool("report.py", "--catalogue")
 
 
@@ -401,7 +406,7 @@ def test_who_is_suspected_of_malware():
     crowd = {f"Bait{i}/app": look(f"Bait{i}", scrambled, f"https://bait{i}.github.io/app") for i in range(20)}
     why = suspects.reasons(looks | crowd)
     assert set(why) == {"reported/app", "kit/app", *crowd}
-    assert "file-installer.cc" in why["reported/app"] and "same files" in why["Bait0/app"]
+    assert "file-installer.cc" in why["reported/app"] and "same top-level filenames" in why["Bait0/app"]
     # A few accounts with the same files are no campaign.
     assert set(suspects.reasons(dict(list(crowd.items())[:19]))) == set()
 
@@ -419,3 +424,80 @@ def test_a_projects_page_shows_a_strangers_words_as_text():
     assert not pages.NAME.fullmatch('a/b"c') and not pages.NAME.fullmatch("a/../b")
     # The view leads to these pages for the same projects.
     assert f"OWN_PAGE = {pages.STARS};" in (EXAMPLE / "views" / "this_year_in_slop" / "data.ts").read_text(encoding="utf-8")
+
+
+def test_platform_credit_and_model_only_signals(marks):
+    person = ("Kiro Smith", "person@example.org", "smith")
+    for message in ("Fix startup", 'Document how to disable "Generated with Claude Code"', "Co-authored-by: GPT-5 <dev@example.org>", "Co-authored-by: Claude Sonnet 4"):
+        assert not marks.marks(message, *person)
+    assert not marks.marks("Fix", "Ada", "my-gemini-cli@example.org", "copilot-swe-agent-fan")
+    assert marks.models("Co-authored-by: GPT-5 <dev@example.org>") == ["GPT"]
+    for name in ("OpenHands", "Cline", "Roo Code", "Codex"):
+        assert marks.marks(f"Assisted-by: {name}", *person) == {name: "trailer"}
+    assert marks.marks("Fix\n\nCo-authored-by: Cline (AI coding agent) <noreply@cline.bot>", *person) == {"Cline": "trailer"}
+    assert marks.marks("Fix\n\nCo-authored-by: cline-cloud[bot] <276134852+cline-cloud[bot]@users.noreply.github.com>", *person) == {"Cline": "trailer"}
+    assert marks.marks("Docs", "openhands", "openhands@all-hands.dev", "openhands-agent") == {"OpenHands": "author"}
+    assert marks.signatures("x\n\nAssisted-by: Claude:claude-opus-4 [tool]", *person) == ["Claude:claude-opus-4 [tool]"]
+    assert marks.marks("Fix\n\nGenerated with GitHub Copilot", *person) == {"Copilot": "message"}
+    assert marks.kind("Integrate work", *person, parents=2) == "merge"
+    assert marks.kind("Merge branch logic", *person, parents=1) == "unmarked"
+    # Claude Code Action commits often resolve to github-actions[bot] via the 41898282 noreply ID.
+    assert marks.kind("Fix bug", "claude[bot]", "41898282+claude[bot]@users.noreply.github.com", "github-actions[bot]", parents=1) == "agent"
+    assert marks.kind("Merge", "claude[bot]", "41898282+claude[bot]@users.noreply.github.com", "github-actions[bot]", parents=2) == "merge"
+    assert marks.kind("Rebuild docs", "github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com", "github-actions[bot]", parents=1) == "bot"
+
+
+def test_workflow_evidence_is_independent():
+    spec = importlib.util.spec_from_file_location("slopdex_evidence", EXAMPLE / "lib" / "evidence.py")
+    evidence = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(evidence)
+    assert evidence.workflow({})["prs_read"] is None
+    prs = [
+        {"author": None, "body": "https://chatgpt.com/codex/tasks/task_123", "headRefName": "fix/docs"},
+        {"author": {"__typename": "Bot", "login": "copilot-swe-agent"}, "body": "", "headRefName": "cursor/feature"},
+        {"author": {"__typename": "Bot", "login": "factory-droid"}, "body": None, "headRefName": None},
+        {"author": {"__typename": "User", "login": "claude"}, "body": "https://example.org/chatgpt.com/codex/tasks/a", "headRefName": "codexish/idea"},
+        None,
+    ]
+    assert evidence.workflow({"pullRequests": {"nodes": prs}}) == {
+        "prs_read": 4, "pr_agents": ["Codex", "Copilot", "Factory Droid"], "branch_agents": ["Cursor"],
+    }
+
+
+def test_partial_search_is_never_zero():
+    spec = importlib.util.spec_from_file_location("slopdex_search", EXAMPLE / "nodes" / "commit_search.py")
+    search = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(search)
+
+    class Search:
+        def search(self, what, query):
+            return {"total_count": 2, "incomplete_results": ".." not in query or "Claude" in query}
+
+    result = search.days(Search(), date(2025, 1, 20))
+    assert result.commits.tolist() == [8, 8, 8]
+    assert result.signed_pct.isna().all() and result.incomplete.all()
+    assert result.signed_incomplete.all() and not result.total_incomplete.any()
+
+
+def test_recompilations_and_release_ranking():
+    import duckdb
+
+    db = duckdb.connect()
+    db.sql("set timezone='UTC'")
+    db.sql("""create table catalogue as
+        select repo, label, commits_marked, 'Game decompilation' as description, null::varchar as suspected,
+        timestamptz '2026-12-18 12:00:00+00' as created_at, created_at + interval 40 day as read_at,
+        created_at + delay * interval 1 second as first_release_at, round(delay / 86400.0, 2) as days_to_release,
+        600 as stars, 1 as people, 50 as commits_read, 42 as commits_first_30_days, 1 as handoffs,
+        ['Codex'] as agents, false as archived, 0 as forks, 1 as releases, null as license, null as homepage,
+        1 as active_days, read_at as pushed_at, 0.8 as marked_share, 'C' as language, '' as url
+        from (values ('a','AI-built',40,9),('b','AI-built',40,500),('c','Older project',2,0),
+                     ('d','Too few commits',1,0),('e','No marks',0,0)) as r(repo,label,commits_marked,delay)""")
+    db.sql("create table star_history(repo varchar, day date, total bigint, stars bigint)")
+    db.sql("create table rewrites_found(repo varchar)")
+    for node in ("awards", "recompiled"):
+        db.sql(f"create table {node} as " + (EXAMPLE / "nodes" / f"{node}.sql").read_text())
+    assert db.sql("select how_many, marked from recompiled").fetchall() == [(5, 4)]
+    assert db.sql("select repo, score, unit from awards where award='Fastest first release' order by rank").fetchall() == [
+        ("a", 9, "seconds"), ("b", 500, "seconds")
+    ]

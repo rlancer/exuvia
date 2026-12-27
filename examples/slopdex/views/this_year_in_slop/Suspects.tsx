@@ -17,7 +17,7 @@ export function Suspects({ all }: { all: Suspect[] | null }) {
     <section className="suspects">
       <h1>Suspected malware</h1>
       <p>
-        These projects pose as something people look for, and their install page either hides an address reported for malware or is a scrambled copy that 20 or more accounts share. We ran none of them, so this is a suspicion and not proof. Do not install them. They are not linked to, on purpose.
+        These pages reference a domain reported for malware. The reference can be visible or encoded. We withheld names for weaker signals, so this list is smaller than the total flagged. We ran no project code. Flags can be wrong. Do not install flagged projects.
       </p>
       <p>
         Is one of them yours, and honest? <a href="https://github.com/rlancer/exuvia/issues/new?title=Slopdex%3A%20wrongly%20suspected">Tell us</a>.
