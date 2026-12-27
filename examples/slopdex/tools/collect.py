@@ -5,7 +5,7 @@
 A month that has its file is not read again, so a run that stops carries on
 where it was; delete catalogue/ to read everything afresh. It takes about
 four hours for all of it, most of them waiting for GitHub's hourly limit.
-`--sample 40` reads 40 projects, from the first day of two months, to try it.
+`--sample 40` reads 40 projects, from a day of two months, to try it.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def main() -> int:
     out = opted_out(PROJECT / "data" / "opt_out.txt")
     wanted = months(datetime.now(timezone.utc).replace(microsecond=0))
     if args.sample:
-        wanted = [(start, start + timedelta(days=1)) for start, _ in (wanted[5], wanted[-1])]
+        wanted = [(start, start + timedelta(days=1)) for start in (wanted[5][0], wanted[-1][1] - timedelta(days=2))]
     for start, end in reversed(wanted):
         path = args.out / f"projects-{start:%Y-%m}.parquet"
         if path.exists():
@@ -61,6 +61,7 @@ def main() -> int:
         if args.sample:
             found = found[: args.sample // 2]
         rows = pd.DataFrame(measure(github, found))
+        print(f"{start:%Y-%m}: {len(rows)} read, {github.usage}, {(time.monotonic() - began) / 60:.1f} min", flush=True)
         fast = rows[rows["label"].isin(AI) & (rows["stars"] >= 1000)]["repo"]
         with ThreadPoolExecutor(2) as threads:
             at = dict(zip(fast, threads.map(github.thousandth_star, fast), strict=True))
