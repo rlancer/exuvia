@@ -54,6 +54,15 @@
         "rewrites_found",
         "awards"
       ]
+    },
+    "app": {
+      "title": "The web app",
+      "description": "What the page This Year in Slop shows, packed small",
+      "nodes": [
+        "arrivals",
+        "first_month",
+        "specimens"
+      ]
     }
   }
 }
