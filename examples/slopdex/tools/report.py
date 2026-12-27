@@ -49,7 +49,7 @@ TABLES = {
 }
 
 CATALOGUE = {
-    "The catalogue": "select * from catalogue_summary order by year, projects desc",
+    "The catalogue": "select * from catalogue_summary order by year, how_many desc",
     "Candidates for the awards": "select award, rank, repo, score, unit, stars, forks, label, agents, language, created, description from awards where rank <= 6 order by place, rank",
     "Agents, in projects made this year": """select agent, count(*) as projects from (select unnest(agents) as agent from catalogue where year(created_at) = (select max(year(created_at)) from catalogue))
         group by agent order by projects desc, agent""",

@@ -145,6 +145,8 @@ def test_project_structure():
         "highlights", "by_month", "commit_search", "pace", "rewrites", "rewrites_by_year",
         "catalogue", "catalogue_summary", "rewrites_found", "awards",
     }
+    # The catalogue is built without the pilot: a column named after one of its nodes would run it.
+    assert all(set(nodes[name]["deps"]) <= CATALOGUE for name in CATALOGUE)
 
 
 def test_labels_and_report(tmp_path):

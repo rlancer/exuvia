@@ -2,7 +2,7 @@
 select
   year(created_at) as year,
   label,
-  count(*) as projects,
+  count(*) as how_many,
   round(100 * count(*) / sum(count(*)) over (partition by year(created_at)), 1) as pct_of_year,
   median(stars)::int as median_stars,
   median(commits_first_30_days)::int as median_commits_first_30_days,
@@ -11,4 +11,4 @@ select
   round(100 * avg((people <= 1)::int), 1) as solo_pct
 from catalogue
 group by all
-order by year, projects desc
+order by year, how_many desc
