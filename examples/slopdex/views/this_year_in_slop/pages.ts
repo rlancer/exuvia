@@ -27,7 +27,7 @@ export function hashOf(page: Page): string {
     case "slopdex":
       return toHash(page.ask);
     case "project":
-      return `#project=${encodeURIComponent(page.repo).replace("%2F", "/")}`;
+      return `#project=${page.repo.split("/").map(encodeURIComponent).join("/")}`;
     case "year":
       return page.owner ? `#year=${encodeURIComponent(page.owner)}` : "#year";
     default:
