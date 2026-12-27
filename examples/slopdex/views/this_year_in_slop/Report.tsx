@@ -23,8 +23,10 @@ export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse
   const cohort = (year: string) => {
     const total = months.filter((m) => m.month.startsWith(year)).reduce((n, m) => n + m.how_many, 0);
     const marked = inYear(months, year);
-    return `${count(marked)} of ${count(total)} (${((100 * marked) / total).toFixed(2)}%)`;
+    return { marked: count(marked), total: count(total), pct: ((100 * marked) / total).toFixed(1) };
   };
+  const c2026 = cohort("2026");
+  const c2025 = cohort("2025");
   const span = `January to ${monthName(is.through_month)}`;
   return (
     <>
@@ -34,10 +36,10 @@ export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse
             They called it slop. <span>It shipped.</span>
           </h1>
           <p>
-            Among public non-fork repositories we found with at least 50 stars, <b>{cohort("2026")}</b> created in 2026 had agent credit on at least half their recent eligible commits. For 2025 it was {cohort("2025")}.
+            GitHub gained <b>{c2026.marked}</b> projects in 2026 (of {c2026.total} with 50 stars or more, {c2026.pct}%) with an agent’s mark on at least half their recent commits. In 2025 it was {c2025.marked} of {c2025.total} ({c2025.pct}%). We went to observe them where they live.
           </p>
           <p className="note">
-            Snapshot through {dateOf(months[0].read_on)}. We check up to 100 recent commits per project. Credits can change over time. <a href="#how">See platform coverage and limits</a>.
+            Public non-fork repositories through {dateOf(months[0].read_on)}, judged by up to 100 recent commits (merges and routine bots excluded). Marks can change over time — <a href="#how">see how we know and where signing falls short</a>.
           </p>
           <p className="buttons">
             <a className="button dark" href="#arrivals">
@@ -77,18 +79,18 @@ export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse
           <Pair title="put out a release within 30 days" was={was.released_pct} is={is.released_pct} />
         </div>
         <p className="note">
-          Across {count(was.how_many + is.how_many)} repositories created {span} in the two years, excluding pre-2025 histories and flagged pages. Activity includes merges and automation. These comparisons cannot establish an effect of AI.
+          All {count(was.how_many + is.how_many)} projects created {span} in each year, excluding pre-2025 histories and suspected malware. First-month commits include merges and automation, and this comparison shows pace, not a proven effect of AI.
         </p>
       </section>
       <section className="running">
         <div className="words">
           <h2>Observe the stampede</h2>
           <p>
-            Stars, week by week. Of the AI-built and AI-heavy projects created in 2025, {count(starts[0].within_a_week)} reached 1,000 retained stars by calendar day 7. Of those created in 2026, {count(starts[1].within_a_week)}.
+            Stars, week by week. Of the AI-built and AI-heavy projects created in 2025, {count(starts[0].within_a_week)} reached 1,000 stars by calendar day 7. Of those created in 2026, {count(starts[1].within_a_week)}.
           </p>
         </div>
         <Race racers={racers} />
-        <p className="note">Creation is day 0. Daily buckets may differ from UTC and cannot resolve an exact 168 hours. Only projects still above the threshold at collection qualify. Stars can be bought, and we can’t tell which were. The labels go by each project’s newest commits, so an early leader may have been written by hand at the time.</p>
+        <p className="note">Stars each project still had at collection (creation is day 0; daily buckets aren’t an exact 168-hour window). Stars can be bought, and we can’t tell which were. Labels go by each project’s newest commits, so an early leader may have been written by hand at the time.</p>
       </section>
       <Games months={facts.games} />
       <Languages shifts={facts.shifts} onLanguage={onBrowse} />
@@ -253,9 +255,9 @@ function Languages({ shifts, onLanguage }: { shifts: Shift[]; onLanguage: (langu
   return (
     <section className="languages">
       <div className="words">
-        <h2>The language mix is changing</h2>
+        <h2>It is learning the difficult ones</h2>
         <p>
-          Python and TypeScript lead among projects with frequent marks.{" "}
+          Python and TypeScript still lead the marked projects.{" "}
           {cpp && c && `But C++ went from ${Math.round(cpp.pct_2025)}% of its projects to ${Math.round(cpp.pct_2026)}%, and C from ${Math.round(c.pct_2025)}% to ${Math.round(c.pct_2026)}%.`} Pick a language to meet its speakers.
         </p>
       </div>
@@ -309,11 +311,11 @@ function Impostors({ fakes, onSuspects }: { fakes: Fakes; onSuspects: () => void
         <Impostor />
         <h2>Beware of imitations</h2>
         <p>
-          Of the projects created in {month} with 50 stars or more, {count(fakes.suspects)} triggered a page screening rule. {count(fakes.without_forks)} of the {count(fakes.suspects_all)} we suspect in all have no forks.
+          Not everything with a snout is a pig. Of the projects created in {month} with 50 stars or more, {count(fakes.suspects)} triggered our malware-page screen: bait that poses as a popular app, with stars to match. {count(fakes.without_forks)} of the {count(fakes.suspects_all)} flagged in all have no forks.
         </p>
-        <p>Only projects with at most two forks were screened. The percentages show flags among all collected repositories in each group. The true malware rate is unknown.</p>
+        <p>Only projects with at most two forks were screened. The percentages show flags among all collected repositories in each group; flags are a suspicion, not proof, and the true malware rate is unknown.</p>
         <button className="button" onClick={onSuspects}>
-          See reported-domain matches
+          See the suspects
         </button>
       </div>
       <div className="hundreds">

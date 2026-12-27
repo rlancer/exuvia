@@ -428,12 +428,28 @@ def test_a_projects_page_shows_a_strangers_words_as_text():
 
 def test_platform_credit_and_model_only_signals(marks):
     person = ("Kiro Smith", "person@example.org", "smith")
-    for message in ("Fix startup", 'Document how to disable "Generated with Claude Code"', "Co-authored-by: GPT-5 <dev@example.org>", "Co-authored-by: Claude Sonnet 4"):
+    for message in ("Fix startup", 'Document how to disable "Generated with Claude Code"', "Co-authored-by: GPT-5 <dev@example.org>", "Co-authored-by: Claude Sonnet 4", "Assisted-by: claude-opus-5.6"):
         assert not marks.marks(message, *person)
     assert not marks.marks("Fix", "Ada", "my-gemini-cli@example.org", "copilot-swe-agent-fan")
+    assert not marks.marks("Update snapshot", "copilot-sdk-bot[bot]", "copilot-sdk-bot[bot]@users.noreply.github.com", "copilot-sdk-bot[bot]")
+    assert not marks.marks("Docs", "Kiro 有点Yes", "sdyckjq@gmail.com", "sdyckjq-lab")
+    assert not marks.marks("Fix\n\nCo-authored-by: Devin <devin@example.com>", *person)
+    # Explicit model-only trailers count toward commit marks without guessing a platform.
     assert marks.models("Co-authored-by: GPT-5 <dev@example.org>") == ["GPT"]
+    assert marks.kind("Fix\n\nCo-authored-by: GPT-5 <dev@example.org>", *person) == "agent"
+    assert marks.kind("Fix\n\nAssisted-by: claude-opus-5.6", *person) == "agent"
+    assert marks.signatures("Fix\n\nAssisted-by: claude-opus-5.6", *person) == ["claude-opus-5.6"]
     for name in ("OpenHands", "Cline", "Roo Code", "Codex"):
         assert marks.marks(f"Assisted-by: {name}", *person) == {name: "trailer"}
+    # Real-world Assisted-by / Co-authored-by trailer forms with notes, models, and "via <tool>".
+    assert marks.marks("Fix\n\nAssisted-by: OpenAI Codex (model: GPT-6, autonomous)", *person) == {"Codex": "trailer"}
+    assert marks.marks("Fix\n\nAssisted-by: Devin (model: unknown, autonomous)", *person) == {"Devin": "trailer"}
+    assert marks.marks("Fix\n\nAssisted-by: OpenAI Codex. Codex traced the dependency.", *person) == {"Codex": "trailer"}
+    assert marks.signatures("Fix\n\nAssisted-by: OpenAI Codex. Codex traced the dependency.", *person) == ["OpenAI Codex"]
+    assert marks.marks("Fix\n\nAssisted-by: GPT-6 via Codex", *person) == {"Codex": "trailer"}
+    assert marks.marks("Fix\n\nAssisted-by: Claude Opus 5.5 via Claude Code", *person) == {"Claude": "trailer"}
+    assert marks.marks("Fix\n\nCo-authored-by: Roo Code (DeepSeek via AICredits) <roo-code@example.com>", *person) == {"Roo Code": "trailer"}
+    assert marks.marks("Fix\n\nAssisted-by: bolt.new", *person) == {"Bolt": "trailer"}
     assert marks.marks("Fix\n\nCo-authored-by: Cline (AI coding agent) <noreply@cline.bot>", *person) == {"Cline": "trailer"}
     assert marks.marks("Fix\n\nCo-authored-by: cline-cloud[bot] <276134852+cline-cloud[bot]@users.noreply.github.com>", *person) == {"Cline": "trailer"}
     assert marks.marks("Docs", "openhands", "openhands@all-hands.dev", "openhands-agent") == {"OpenHands": "author"}

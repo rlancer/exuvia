@@ -46,18 +46,40 @@ export function How({ projects, readOn, coverage }: { projects: number; readOn: 
       </table>
 
       <h2>Where we saw each signal</h2>
-      <p>Each row counts repositories across the full catalogue, including short and older histories. A project can appear in several rows. Signing defaults and missing credits make comparisons of usage unreliable.</p>
+      <p>
+        Each row counts repositories across the full catalogue, including short and older histories, and a project can appear in several rows. Some tools sign almost every commit and others almost never do, so this table is not a usage ranking.
+      </p>
       {coverage.length > 0 && (
         <>
-          <p>{coverage[0].pr_checked
-            ? `We also checked up to 20 recently updated merged pull requests in each of ${count(coverage[0].pr_checked)} repositories. “PR only” means a bot author or task link without a matching recent commit credit for that agent. These clues can refer to reviews. Branch prefixes, PRs and configuration files never change the label. A dash means the signal is unavailable for that tool.`
-            : "This snapshot predates pull request checks. It uses older matching rules that could credit a platform from a model name. Dashes indicate unavailable data."}</p>
-          <table className="coverage">
-            <thead><tr><th>Agent</th><th>Commit mark</th><th>PR only</th></tr></thead>
-            <tbody>{coverage.map((p) => (
-              <tr key={p.agent}><th scope="row">{p.agent}</th><td>{count(p.repositories)}</td><td>{p.pr_without_mark == null ? "—" : count(p.pr_without_mark)}</td></tr>
-            ))}</tbody>
-          </table>
+          <p>
+            {coverage[0].pr_checked
+              ? `Alongside commit credits, we checked up to 20 recently updated merged pull requests and setup files across ${count(coverage[0].pr_checked)} repositories. “PR only” counts bot authors or task links without a recent commit credit for that tool (which can include automated reviews); “Branch” counts merged branch prefixes; “Config” counts tool-specific setup files (shared AGENTS.md is excluded). None of those changes a project’s label. A dash means not tracked for that tool; tools with zero sightings across all columns are omitted.`
+              : "This snapshot predates pull request checks. Dashes mean unavailable data."}
+          </p>
+          <div className="table-wrap">
+            <table className="coverage">
+              <thead>
+                <tr>
+                  <th>Agent</th>
+                  <th>Commit mark</th>
+                  <th>PR only</th>
+                  <th>Branch</th>
+                  <th>Config</th>
+                </tr>
+              </thead>
+              <tbody>
+                {coverage.map((p) => (
+                  <tr key={p.agent}>
+                    <th scope="row">{p.agent}</th>
+                    <td>{count(p.repositories)}</td>
+                    <td>{p.pr_without_mark == null ? "—" : count(p.pr_without_mark)}</td>
+                    <td>{p.branch_repos == null ? "—" : count(p.branch_repos)}</td>
+                    <td>{p.config_repos == null ? "—" : count(p.config_repos)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
 

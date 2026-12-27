@@ -18,7 +18,9 @@ import "./styles.css";
 const OPT_OUT = "https://github.com/rlancer/exuvia/issues/new?title=Slopdex%3A%20leave%20out%20owner%2Fname";
 
 export default function App() {
-  const coverageQ = useQuery(`select agent, repositories, pr_checked, pr_without_mark from platform_coverage order by agent`);
+  const coverageQ = useQuery(
+    `select agent, repositories, pr_checked, pr_without_mark, branch_repos, config_repos from platform_coverage where repositories > 0 or coalesce(pr_without_mark, 0) > 0 or coalesce(branch_repos, 0) > 0 or coalesce(config_repos, 0) > 0 order by agent`,
+  );
   const monthsQ = useQuery(`select month, ai_built, ai_heavy, how_many, read_on from arrivals order by month`);
   const paceQ = useQuery(`select year, through_month, how_many, over_100_commits_pct, released_pct, over_1000_commits from first_month order by year`);
   const racersQ = useQuery(`select repo, built, totals, first_day, last_day from star_race`);

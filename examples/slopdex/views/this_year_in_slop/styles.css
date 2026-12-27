@@ -1251,6 +1251,9 @@ section.dark .note {
 .how th {
   white-space: nowrap;
 }
+.how .table-wrap {
+  overflow-x: auto;
+}
 .how .coverage th {
   white-space: normal;
 }

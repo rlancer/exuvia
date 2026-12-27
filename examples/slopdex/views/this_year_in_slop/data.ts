@@ -18,6 +18,8 @@ export interface Platform {
   repositories: number;
   pr_checked: number;
   pr_without_mark: number | null;
+  branch_repos: number | null;
+  config_repos: number | null;
 }
 export interface Specimen {
   commits_read: number;
