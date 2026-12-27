@@ -47,7 +47,9 @@ jobs:
         with:
           # Pushes to main need git history for the before..sha diff; PRs,
           # schedules and manual dispatches only need the checked-out tree.
-          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
+          # Keep the truthy branch (`1`) before `|| 0` because `0` is falsy in
+          # GitHub Actions expressions (`true && 0 || 1` evaluates to `1`).
+          fetch-depth: ${{ github.event_name != 'push' && 1 || 0 }}
 
       - id: diff
         env:

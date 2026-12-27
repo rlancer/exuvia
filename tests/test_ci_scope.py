@@ -321,3 +321,8 @@ def test_codeql_workflow_structure() -> None:
                 _, ref = uses.split("@", 1)
                 assert len(ref) == 40 and all(c in "0123456789abcdef" for c in ref), uses
 
+    # `0` is falsy in GitHub Actions expressions (`cond && 0 || 1` is always `1`),
+    # so the truthy branch must be `1` for non-push events and `0` after `||`.
+    checkout = jobs["changes"]["steps"][0]
+    assert checkout["with"]["fetch-depth"] == "${{ github.event_name != 'push' && 1 || 0 }}"
+
