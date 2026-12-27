@@ -238,6 +238,17 @@ def test_example_view_renders(chrome, tmp_path, monkeypatch):  # noqa: F811
     (root / "nodes" / "prices.py").write_text(SYNTHETIC_PRICES, encoding="utf-8")
 
     app = create_app(root)
+
+    # The summary comes after the series, whichever way round the server would have them: the chart's
+    # box is only on the page once both are here, and the chart has to be drawn then.
+    @app.middleware("http")
+    async def summary_last(request, call_next):
+        if request.url.path.endswith("/data/performance_summary"):
+            held.append(request.url.path)
+            await asyncio.sleep(1)
+        return await call_next(request)
+
+    held: list[str] = []
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -280,6 +291,7 @@ def test_example_view_renders(chrome, tmp_path, monkeypatch):  # noqa: F811
                     b.pump(0.2)
                     found = [t for t in page.frame_eval(probe) if isinstance(t, str)]
                     state = json.loads(found[0]) if found else None
+                assert held, "the summary was not held back: has its address changed?"
                 assert state is not None, "the alpaca performance view did not render its chart"
                 assert "error" not in state, state
                 assert state["h1"] == "SPY / 50-day trend"
