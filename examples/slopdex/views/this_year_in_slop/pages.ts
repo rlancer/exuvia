@@ -1,5 +1,6 @@
 import type { Ask } from "./data";
 import { fromHash, toHash } from "./data";
+import { picks } from "./picks";
 
 /** What is open. Each has an address, so that it can be linked to. */
 export type Page = { at: "report" } | { at: "suspects" } | { at: "how" } | { at: "slopdex"; ask: Ask } | { at: "project"; repo: string } | { at: "year"; owner: string };
@@ -25,7 +26,7 @@ export function titleOf(page: Page): string {
   const names = { slopdex: "The Slopdex", suspects: "Suspected malware", how: "How we know" };
   switch (page.at) {
     case "report":
-      return "The Sloppies";
+      return `The Sloppies ${picks.year}`;
     case "project":
       return `${page.repo} · The Slopdex`;
     case "year":
