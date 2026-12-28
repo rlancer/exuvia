@@ -387,6 +387,9 @@ function NextStepsDialog(props: AddingTo & { folder: string; said: string; steps
   );
 }
 
+/** Run a table just made, before its page is opened: opened first, the page says that there is no table yet. */
+const startRun = (name: string) => api.run(name).catch((e: unknown) => notifyError(`Couldn't run ${name}`, e));
+
 /** Make a folder's text a table of its own (exuvia/folders.py `make_text`), run it, and show it. */
 export function useMakeText(props: Pick<AddingTo, "nodes" | "onOpen"> & { onClose?: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -397,9 +400,9 @@ export function useMakeText(props: Pick<AddingTo, "nodes" | "onOpen"> & { onClos
       setBusy(true);
       try {
         const { node } = await api.folderText(folder, freeName(`${folder}_text`, nodes.map((n) => n.name)));
+        await startRun(node);
         onClose?.();
         onOpen(node);
-        await api.run(node);
       } catch (e) {
         notifyError("Couldn't make them searchable", e);
       } finally {
@@ -444,9 +447,9 @@ export function TableDialog(props: Pick<AddingTo, "nodes" | "onOpen"> & { folder
       setBusy(false);
       return setErr((e as Error).message);
     }
+    await startRun(name);
     props.onClose();
     props.onOpen(name);
-    api.run(name).catch((e) => notifyError(`Couldn't run ${name}`, e));
   };
   return (
     <AppDialog

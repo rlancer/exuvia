@@ -1074,7 +1074,11 @@ export function Workbench() {
                     canConnect={canRun}
                     canPrompt={agent.ask}
                     onAskAI={askAI}
-                    onTable={(t) => setMode("data", t)}
+                    onTable={(t) => {
+                      // One made a moment ago is not in the graph this page has: read again first, or it is shown as missing.
+                      if (t && !nodes.some((n) => n.name === splitKey(t).folder)) void refresh().then(() => setMode("data", t));
+                      else setMode("data", t);
+                    }}
                     onSource={openSource}
                     onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
                     onEnvChanged={() => void refreshEnv()}
