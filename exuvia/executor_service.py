@@ -283,7 +283,7 @@ def create_executor_app() -> FastAPI:
     @app.post("/v1/runs/{run_id}/input-files/{file_id}/failed", dependencies=[Depends(auth)])
     async def input_file_failed(run_id: str, file_id: str, request: Request) -> dict[str, Any]:
         """A file the node asked for can't be had: why."""
-        if not RUN_ID.match(run_id):
+        if not RUN_ID.fullmatch(run_id):
             raise HTTPException(400, "bad run id")
         body = await request.json()
         if FILE_ID.fullmatch(file_id) and isinstance(body, dict):
