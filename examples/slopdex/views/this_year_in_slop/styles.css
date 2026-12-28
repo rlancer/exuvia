@@ -633,6 +633,86 @@ section.dark .note {
   font: 400 clamp(40px, 5vw, 68px)/1 "Bowlby", "Arial Black", sans-serif;
 }
 
+.awards h3,
+.awards h4,
+.awards article p {
+  margin: 0;
+}
+.awards h3 {
+  font: 400 24px/1.15 "Bowlby", "Arial Black", sans-serif;
+  color: var(--screen);
+}
+.awards h4 {
+  font-size: 16px;
+  color: #dcb9cf;
+}
+.awards a {
+  font-weight: 700;
+  text-underline-offset: 4px;
+}
+.awards .winner {
+  font: 400 clamp(24px, 2.6vw, 36px)/1.15 "Bowlby", "Arial Black", sans-serif;
+  overflow-wrap: anywhere;
+}
+.awards .winner a {
+  font-weight: 400;
+}
+.awards .winner + p {
+  max-width: 34em;
+  margin-top: 10px;
+}
+.awards article .by {
+  margin-top: 8px;
+  font-size: 16px;
+  color: #dcb9cf;
+}
+.diamond {
+  margin-top: 40px;
+  padding: clamp(24px, 4vw, 52px);
+  border-radius: 28px;
+  background: var(--screen);
+  color: var(--ink);
+}
+.awards .diamond h3,
+.awards .diamond .by {
+  color: var(--ink);
+}
+.awards .diamond .winner {
+  margin-top: 10px;
+  font-size: clamp(44px, 8vw, 116px);
+  line-height: 1;
+}
+.awards .diamond .winner + p {
+  margin-top: 18px;
+  font-size: 21px;
+}
+.awards .diamond :focus-visible {
+  outline-color: var(--ink);
+}
+.categories article {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) minmax(0, 4fr);
+  gap: 20px clamp(24px, 4vw, 64px);
+  padding: 36px 0;
+  border-bottom: 1px solid #5b3350;
+}
+.categories header p {
+  color: #dcb9cf;
+}
+.runners ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 17px;
+}
+.runners li {
+  margin-top: 8px;
+}
+.award {
+  margin: 0 0 10px;
+  font-weight: 700;
+}
+
 .onward {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -945,6 +1025,7 @@ section.dark .note {
   }
   .pairs,
   .impostors,
+  .categories article,
   .onward {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -517,3 +518,14 @@ def test_recompilations_and_release_ranking():
     assert db.sql("select repo, score, unit from awards where award='Fastest first release' order by rank").fetchall() == [
         ("a", 9, "seconds"), ("b", 500, "seconds")
     ]
+
+
+def test_the_picked_winners_are_apart_from_the_candidates():
+    view = EXAMPLE / "views" / "this_year_in_slop"
+    picks = json.loads((view / "awards.json").read_text(encoding="utf-8"))
+    named = [picks["top"], *(p for c in picks["categories"] for p in (c["winner"], *c["runners"]))]
+    repos = [p["repo"] for p in named]
+    assert len(repos) == len(set(repos)) and all(re.fullmatch(r"[\w.-]+/[\w.-]+", r) for r in repos)
+    assert all(p["name"] and p["why"] for p in named)
+    # The candidates stay out of what the site serves.
+    assert "awards" not in json.loads((view / "view.json").read_text(encoding="utf-8"))["reads"]

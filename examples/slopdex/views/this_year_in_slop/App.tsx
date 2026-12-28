@@ -130,7 +130,7 @@ export default function App() {
         <How coverage={coverageQ.data ? rows<Platform>(coverageQ.data) : []} projects={projects} readOn={facts.months[0].read_on} />
       ) : facts ? (
         <>
-          <Report facts={facts} onBrowse={(language = "") => browse({ ...ALL, language })} onSuspects={() => turnTo({ at: "suspects" })} />
+          <Report facts={facts} all={all} onBrowse={(language = "") => browse({ ...ALL, language })} onSuspects={() => turnTo({ at: "suspects" })} />
           <Made projects={count(projects)} />
         </>
       ) : (
