@@ -186,6 +186,7 @@ export function AddFiles(props: AddingTo & {
     stop.current = abort;
     const done: { chosen: Chosen; info: SourceFileInfo }[] = [];
     let folderName = to;
+    let workers: Promise<void>[] = [];
     try {
       if (to === NEW) {
         await api.createFolder(name);
@@ -209,7 +210,8 @@ export function AddFiles(props: AddingTo & {
         }
       };
       abort.signal.throwIfAborted(); // stopped while the folder was made
-      await Promise.all(Array.from({ length: Math.min(AT_ONCE, going.length) }, worker));
+      workers = Array.from({ length: Math.min(AT_ONCE, going.length) }, worker);
+      await Promise.all(workers);
       // In the order they were chosen, so that of two with one name the later is the newer.
       done.sort((a, b) => a.chosen.id - b.chosen.id);
       abort.signal.throwIfAborted();
@@ -230,9 +232,18 @@ export function AddFiles(props: AddingTo & {
       void showToast({ body: r.cascade.length ? `${said}. Running ${r.cascade.join(", ")}.` : `${said}.`, type: "info", isAutoHide: true, autoHideDuration: 5000 });
     } catch (e) {
       abort.abort(); // the others of its batch
+      await Promise.allSettled(workers);
       if (folderName && done.length) await api.discardFiles(folderName, done.map((d) => d.info.id)).catch(() => {});
       // A folder made for them goes again with nothing in it. Kept if it can't: the next try is then into it.
-      const back = to === NEW && folderName !== NEW && (await api.removeUnusedFolder(folderName).then(() => true, () => false));
+      let back = false;
+      if (to === NEW && folderName !== NEW) {
+        back = await api.removeUnusedFolder(folderName).then(() => true, () => false);
+        if (!back) {
+          // A just-aborted upload on the server may still be unwinding its staged file.
+          await new Promise((r) => setTimeout(r, 200));
+          back = await api.removeUnusedFolder(folderName).then(() => true, () => false);
+        }
+      }
       if (!back) setTo(folderName);
       if (!declined(e) && (e as Error).name !== "AbortError") setErr((e as Error).message);
     } finally {

@@ -573,3 +573,237 @@ def test_the_agent_reads_a_folder_and_its_files(hand):
     assert "probably a scan" in tool(folder="contracts", name="scan.pdf")
     assert "exuvia.read_table(contracts, 'r.csv')" in tool(folder="contracts", name="r.csv")
     assert "contracts" in tool(folder="nothing")
+
+
+# -- reliability and edge-case regressions --------------------------------------
+
+def test_staging_fails_when_bucket_refuses_put(live_s3, hand, monkeypatch):  # noqa: F811
+    from exuvia.artifacts import ArtifactStoreError
+
+    hand.make()
+
+    def refuse_put(key, local_path):
+        raise ArtifactStoreError("PutObject -> 403")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(artifact_store(), "put", refuse_put)
+        r = hand.c.post("/api/folders/contracts/files", params={"filename": "a.pdf"}, content=THIRTY)
+        assert r.status_code == 502 and "artifact store" in r.json()["detail"]
+        assert hand.stored() == []
+        assert hand.c.app.state.ws.store.folder_files("contracts") == []
+    got = hand.stage("a.pdf", THIRTY)
+    assert got["filename"] == "a.pdf"
+    assert any("/.files/" in k for k in live_s3.objects)
+
+
+def test_bucket_fetch_checks_sha256_of_folder_files(live_s3, hand):  # noqa: F811
+    from exuvia.artifacts import ArtifactStoreError, artifact_key
+
+    hand.make()
+    hand.add(("a.pdf", THIRTY))
+    fid = hand.folder()["files"][0]["file_id"]
+    rel = f"{folders.FILES_DIR}/{hashlib.sha256(THIRTY).hexdigest()}.pdf"
+    key = next(k for k in live_s3.objects if "/.files/" in k)
+    live_s3.objects[key] = b"corrupted-bytes"
+    for name in hand.stored():
+        (hand.root / folders.FILES_DIR / name).unlink()
+    with pytest.raises(ArtifactStoreError, match="does not hash to its name"):
+        artifact_store().fetch(artifact_key(hand.root.name, rel), hand.root / rel)
+    r = hand.c.get(f"/api/source-files/{fid}/download")
+    assert r.status_code >= 400
+
+
+def test_retention_does_not_delete_bytes_being_staged_concurrently(live_s3, hand):  # noqa: F811
+    from exuvia import retention
+
+    ws = hand.c.app.state.ws
+    hand.make("contracts")
+    hand.make("other")
+    hand.add(("a.pdf", THIRTY), folder="contracts")
+    hand.change("contracts", remove=["a.pdf"], cascade=False)
+    # Retention would expire the first run of contracts; staging the same bytes into another
+    # folder holds ws.files_lock so retention's post-expiration bytes_in_use check sees it.
+    hand.stage("copy.pdf", THIRTY, folder="other")
+    res = retention.apply_retention(ws, policy={"keep_versions": 1})
+    assert res["expired_runs"] >= 1
+    digest = hashlib.sha256(THIRTY).hexdigest()
+    assert f"{digest}.pdf" in hand.stored()
+    assert any(digest in k for k in live_s3.objects)
+
+
+def test_partial_erase_failure_marks_deleted_versions_erased(live_s3, hand, monkeypatch):  # noqa: F811
+    from exuvia.artifacts import ArtifactStoreError
+
+    hand.make()
+    hand.add(("a.pdf", THIRTY))
+    v1_id = hand.folder()["files"][0]["file_id"]
+    hand.add(("a.pdf", SIXTY))
+    v2_id = hand.folder()["files"][0]["file_id"]
+
+    real_delete = artifact_store().delete
+    seen: list[str] = []
+
+    def fail_second(key):
+        seen.append(key)
+        if len(seen) == 2:
+            raise ArtifactStoreError("DELETE -> 403")
+        return real_delete(key)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(artifact_store(), "delete", fail_second)
+        r = hand.c.post("/api/folders/contracts/erase", json={"name": "a.pdf"})
+        assert r.status_code == 400 and "could not be deleted" in r.json()["detail"]
+
+    # The version whose bytes were deleted is already marked erased (410), while the other is still retryable.
+    statuses = {
+        v1_id: hand.c.get(f"/api/source-files/{v1_id}/download").status_code,
+        v2_id: hand.c.get(f"/api/source-files/{v2_id}/download").status_code,
+    }
+    assert sorted(statuses.values()) == [200, 410]
+
+    # Retrying erase finishes the remaining version cleanly.
+    ok(hand.c.post("/api/folders/contracts/erase", json={"name": "a.pdf"}))
+    assert hand.c.get(f"/api/source-files/{v1_id}/download").status_code == 410
+    assert hand.c.get(f"/api/source-files/{v2_id}/download").status_code == 410
+    assert [k for k in live_s3.objects if "/.files/" in k] == []
+
+
+def test_make_text_skips_damaged_pdf_and_indexes_valid_ones(hand):
+    hand.make()
+    hand.add(("a.pdf", THIRTY), ("broken.pdf", b"%PDF-1.4 and then nothing"))
+    ok(hand.c.post("/api/folders/contracts/text", json={"name": "contracts_text"}))
+    run = hand.run("contracts_text")
+    assert run["ok"], run
+    hits = ok(hand.c.post("/api/nodes/contracts_text/search", json={"q": "invoice"}))["hits"]
+    assert len(hits) == 1 and "a.pdf" in str(hits[0])
+
+
+@pytest.mark.subprocess_runner
+def test_executors_fetch_from_bucket_when_local_copy_disappears_mid_run(live_s3, hand, executor_url, monkeypatch):  # noqa: F811
+    from exuvia.executor import RemoteExecutor
+
+    hand.make()
+    hand.add(("a.pdf", THIRTY))
+    rel = f"{folders.FILES_DIR}/{hashlib.sha256(THIRTY).hexdigest()}.pdf"
+    local_copy = hand.root / rel
+
+    # Local executor: delete local copy inside the node before calling read_file.
+    write(
+        hand.root,
+        "nodes/local_evict.py",
+        f"""
+        import os, exuvia
+
+        @exuvia.node()
+        def local_evict(contracts):
+            f = next(r for r in contracts.itertuples() if r.name == "a.pdf")
+            if os.path.exists({str(local_copy)!r}):
+                os.unlink({str(local_copy)!r})
+            return {{"bytes": len(exuvia.read_file(f.file_id))}}
+        """,
+    )
+    run = hand.run("local_evict")
+    assert run["ok"], run
+
+    # Remote executor: delete local copy right before _send_file serves it.
+    write(hand.root, "nodes/look.py", LOOK)
+    remote = RemoteExecutor(executor_url, TOKEN)
+    real_send = RemoteExecutor._send_file
+
+    def evict_then_send(self, req, fid):
+        if local_copy.is_file():
+            local_copy.unlink()
+        return real_send(self, req, fid)
+
+    monkeypatch.setattr(RemoteExecutor, "_send_file", evict_then_send)
+    monkeypatch.setattr(hand.c.app.state.ws, "executor", remote)
+    try:
+        run = hand.run("look")
+        assert run["ok"], run
+
+        # If both local copy and bucket object are gone, remote error is clean and omits hub filesystem paths.
+        monkeypatch.setattr(RemoteExecutor, "_send_file", real_send)
+        if local_copy.is_file():
+            local_copy.unlink()
+        live_s3.objects.clear()
+        failed = hand.run("look", force=True)
+        assert not failed["ok"]
+        err = ok(hand.c.get(f"/api/runs/{failed['run_id']}"))["error"]
+        assert "no longer available" in err
+        assert str(hand.root) not in err
+    finally:
+        remote.close()
+
+
+def test_sweep_temps_removes_orphaned_upload_files(hand):
+    ws = hand.c.app.state.ws
+    state = ws.project.state_dir
+    state.mkdir(parents=True, exist_ok=True)
+    up = state / "upload-deadbeef"
+    pq = state / "folder-deadbeef.parquet"
+    keep = state / "keep-me.txt"
+    for p in (up, pq, keep):
+        p.write_bytes(b"12345")
+
+    # Fresh temp files are spared by a 1-hour max_age_s sweep.
+    files, freed = folders.sweep_temps(ws, max_age_s=3600.0)
+    assert files == 0 and freed == 0 and up.is_file() and pq.is_file()
+
+    # Startup sweep (max_age_s=0) removes orphaned upload and folder parquet temps, not unrelated files.
+    files, freed = folders.sweep_temps(ws, max_age_s=0.0)
+    assert files == 2 and freed == 10
+    assert not up.exists() and not pq.exists() and keep.is_file()
+
+
+def test_clean_filename_preserves_extension_on_long_names():
+    from exuvia.source_files import clean_filename
+
+    for ext in (".pdf", ".xlsx", ".csv"):
+        got = clean_filename("a" * 300 + ext)
+        assert len(got) <= 240
+        assert got.endswith(ext)
+
+
+def test_spreadsheet_preview_reports_total_row_count_when_truncated():
+    from exuvia.source_files import extract_preview
+
+    csv_raw = ("col\n" + "\n".join(str(i) for i in range(599)) + "\n").encode()
+    csv_prev = extract_preview(csv_raw, "big.csv", "text/csv")
+    csv_sheet = csv_prev["sheets"][0]
+    assert csv_sheet["truncated"] is True
+    assert len(csv_sheet["rows"]) == 500
+    assert csv_sheet["row_count"] == 600
+
+    xlsx_raw = xlsx(Data=[["col"]] + [[i] for i in range(599)])
+    xlsx_prev = extract_preview(xlsx_raw, "big.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    xlsx_sheet = xlsx_prev["sheets"][0]
+    assert xlsx_sheet["truncated"] is True
+    assert len(xlsx_sheet["rows"]) == 500
+    assert xlsx_sheet["row_count"] == 600
+
+
+def test_agent_token_cannot_erase_folder_file(tmp_path, monkeypatch):
+    from exuvia.server import create_hub_app
+
+    for var in ("EXUVIA_API_TOKEN", "EXUVIA_DB", "EXUVIA_AUTH_TRUSTED_PROXIES", "EXUVIA_OIDC_ISSUER"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    alice = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
+
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        ok(hub.post("/api/projects", json={"id": "p1"}, headers=alice))
+        ok(hub.post("/p/p1/api/folders", json={"name": "contracts"}, headers=alice))
+        staged = ok(hub.post("/p/p1/api/folders/contracts/files", params={"filename": "a.pdf"}, content=THIRTY, headers=alice))
+        ok(hub.post("/p/p1/api/folders/contracts/change", json={"add": [{"id": staged["id"]}], "cascade": False}, headers=alice))
+
+        token = ok(hub.post("/api/me/tokens", json={"name": "agent"}, headers=alice))["token"]
+        r = hub.post(
+            "/p/p1/api/folders/contracts/erase",
+            json={"name": "a.pdf"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r.status_code == 403 and "agent token" in r.json()["detail"]
+
+        # The signed-in person can still erase the file.
+        ok(hub.post("/p/p1/api/folders/contracts/erase", json={"name": "a.pdf"}, headers=alice))
+

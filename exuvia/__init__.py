@@ -831,7 +831,9 @@ def _input_file(rt: dict[str, Any], fid: str) -> dict[str, Any]:
         raise FileNotFoundError(
             f"source file {fid!r} is not attached to any declared upstream input of node `{rt['node']}`"
         )
-    if entry.get("path"):
+    import os as _os
+
+    if entry.get("path") and _os.path.isfile(entry["path"]):
         return entry
     if not rt.get("fetch_dir"):
         raise FileNotFoundError(f"source file {fid!r} is not available to node `{rt['node']}`")

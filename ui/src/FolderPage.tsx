@@ -597,7 +597,10 @@ function Words({ preview }: { preview: SourceFilePreview }) {
         {s?.truncated && (
           <div {...stylex.props(styles.strip)}>
             <Text type="supporting" color="secondary">
-              Its first {s.rows.length} of {s.row_count.toLocaleString()} rows. Use it as a table to see them all.
+              {s.row_count > s.rows.length
+                ? `Its first ${s.rows.length} of ${s.row_count.toLocaleString()} rows.`
+                : `Its first ${s.rows.length} rows.`}{" "}
+              Use it as a table to see them all.
             </Text>
           </div>
         )}

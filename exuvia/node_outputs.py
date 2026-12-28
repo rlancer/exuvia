@@ -773,16 +773,19 @@ class NodeOutputsMixin:
 
     def trim_cache(self) -> tuple[int, int]:
         """Sweep uploaded local copies of outputs past ``CACHE_GRACE_S``
-        (artifacts.trim_cache) and stale staged download zips. Never runs
-        without a remote store and never deletes local-only or failed uploads.
-        (files, bytes) deleted. Blocking."""
+        (artifacts.trim_cache), stale staged download zips, and orphaned upload
+        temps. Never runs without a remote store and never deletes local-only or
+        failed uploads. (files, bytes) deleted. Blocking."""
         if artifact_store() is None:
             return 0, 0
+        from . import folders as _folders
+
         deleted, freed = trim_cache(self.project.root, self._evictable_stored_paths(), 0)
         z_deleted, z_freed = self._sweep_staged_zips()
+        t_deleted, t_freed = _folders.sweep_temps(self, max_age_s=3600.0)
         if deleted:
             outputs.invalidate_project(self.project.root.name)
-        return deleted + z_deleted, freed + z_freed
+        return deleted + z_deleted + t_deleted, freed + z_freed + t_freed
 
     async def _trim_cache_loop(self) -> None:
         while True:

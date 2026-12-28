@@ -173,6 +173,9 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       AWS_REGION: ${AWS_REGION:-}
+      EXUVIA_EXECUTOR_URL: ${EXUVIA_EXECUTOR_URL:-}
+      EXUVIA_EXECUTOR_TOKEN: ${EXUVIA_EXECUTOR_TOKEN:-}
+      EXUVIA_FILE_MAX_MB: ${EXUVIA_FILE_MAX_MB:-}
       # Pictures of views (and charts) in the emails nodes send, drawn by the
       # headless Chrome below: EXUVIA_RENDER_URL=http://browser:9222 in .env,
       # and `docker compose --profile browser up -d`. Without it, emails

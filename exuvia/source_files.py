@@ -106,6 +106,13 @@ def clean_filename(raw: str | None, default: str = "file.bin") -> str:
     base = _SAFE_FILENAME_CHARS.sub("_", base).strip(". ")
     if not base:
         return default
+    if len(base) <= 240:
+        return base
+    ext = Path(base).suffix
+    if ext and len(ext) <= 16 and len(ext) < len(base):
+        stem = base[: -len(ext)][: 240 - len(ext)].rstrip(". ")
+        if stem:
+            return f"{stem}{ext}"
     return base[:240]
 
 
@@ -400,11 +407,13 @@ def _preview_csv(raw: bytes, filename: str, media_type: str) -> dict[str, Any]:
     reader = csv.reader(io.StringIO(text), delimiter=delim)
     rows: list[list[str]] = []
     max_cols = 0
+    total_rows = 0
     truncated_rows = False
     for r in reader:
+        total_rows += 1
         if len(rows) >= MAX_PREVIEW_ROWS:
             truncated_rows = True
-            break
+            continue
         clipped = r[:MAX_PREVIEW_COLS]
         max_cols = max(max_cols, len(clipped))
         rows.append(clipped)
@@ -421,7 +430,7 @@ def _preview_csv(raw: bytes, filename: str, media_type: str) -> dict[str, Any]:
                 "name": filename,
                 "columns": columns,
                 "rows": rows,
-                "row_count": len(rows),
+                "row_count": total_rows,
                 "col_count": max_cols,
                 "truncated": truncated_rows,
             }
@@ -475,12 +484,16 @@ def _preview_xlsx(raw: bytes) -> dict[str, Any]:
             sroot = _safe_xml_root(zf.read(spath))
             grid: dict[int, dict[int, str]] = {}
             max_r = 0
+            total_max_r = 0
+            seen_rows = 0
             max_c = 0
             truncated = False
             for row_el in sroot.iter():
                 if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
                     continue
-                r_num = int(row_el.attrib.get("r", len(grid) + 1))
+                seen_rows += 1
+                r_num = int(row_el.attrib.get("r", seen_rows))
+                total_max_r = max(total_max_r, r_num)
                 if r_num > MAX_PREVIEW_ROWS:
                     truncated = True
                     continue
@@ -522,7 +535,7 @@ def _preview_xlsx(raw: bytes) -> dict[str, Any]:
                 "name": sname,
                 "columns": [_col_letters(i) for i in range(max_c)],
                 "rows": rows_out,
-                "row_count": len(rows_out),
+                "row_count": total_max_r,
                 "col_count": max_c,
                 "truncated": truncated,
             })

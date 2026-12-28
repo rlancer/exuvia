@@ -92,9 +92,10 @@ PARALLEL_PARTS = 4
 # (S3's 503 "slow down" among them), and the first wait before that, doubling.
 PART_RETRIES = 2
 PART_RETRY_DELAY = 0.25
-# An output's file name: the first 16 hex digits of its SHA-256, then the extension
+# An output's file name: the first 16 hex digits of its SHA-256, or the full
+# 64-hex SHA-256 (uploaded folder files under ``.files/``), then the extension
 # (including compound extensions like ``.manifest.json``).
-CONTENT_NAME = re.compile(r"^([0-9a-f]{16})\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*$")
+CONTENT_NAME = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{16})\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*$")
 # Small objects kept in the in-memory cache (JSON outputs and multi-output manifests).
 MEMORY_CACHE_DEFAULT_MB = 16.0
 MEMORY_CACHE_ENTRY_MAX = 2 * 1024 * 1024
@@ -633,10 +634,13 @@ class S3Store:
                     raise ArtifactStoreError(f"GET {key}: got {len(data)} bytes, expected {expected_len}")
                 if verify_hash:
                     named = CONTENT_NAME.match(key.rsplit("/", 1)[-1])
-                    if named and hashlib.sha256(data).hexdigest()[:16] != named.group(1):
-                        raise ArtifactStoreError(
-                            f"GET {key}: the download does not hash to its name ({hashlib.sha256(data).hexdigest()[:16]})"
-                        )
+                    if named:
+                        want = named.group(1)
+                        got = hashlib.sha256(data).hexdigest()[:len(want)]
+                        if got != want:
+                            raise ArtifactStoreError(
+                                f"GET {key}: the download does not hash to its name ({got})"
+                            )
                 return data
         raise AssertionError("unreachable")
 
@@ -659,8 +663,11 @@ class S3Store:
         try:
             named = CONTENT_NAME.match(key.rsplit("/", 1)[-1])
             digest = self._parts(key, url, size, Path(tmp), hashed=named is not None)
-            if named and digest.hexdigest()[:16] != named.group(1):
-                raise ArtifactStoreError(f"GET {key}: the download does not hash to its name ({digest.hexdigest()[:16]})")
+            if named:
+                want = named.group(1)
+                got = digest.hexdigest()[:len(want)]
+                if got != want:
+                    raise ArtifactStoreError(f"GET {key}: the download does not hash to its name ({got})")
             os.replace(tmp, dest)
             return True
         finally:
