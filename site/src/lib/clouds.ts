@@ -1,5 +1,6 @@
-// The dots of the hero (components/Hero.astro): one field of them that takes
-// the shape of one live app after another. tools/clouds.py makes the clouds
+// The dots of the hero (components/Hero.astro) and of /examples/
+// (components/AppCloud.astro): one field of them that takes the shape of one
+// live app after another. tools/clouds.py makes the clouds
 // from the data the apps publish and says how the files are laid out.
 //
 // Everything is drawn in stage units: the stage is a circle of radius 1 around
@@ -9,9 +10,10 @@ import satellites from "../assets/clouds/satellites.bin?url";
 import climate from "../assets/clouds/climate.bin?url";
 import soccer from "../assets/clouds/soccer.bin?url";
 import taxi from "../assets/clouds/taxi.bin?url";
+import sloppies from "../assets/clouds/sloppies.bin?url";
 
 export type CloudName = keyof typeof facts;
-const FILES: Record<CloudName, string> = { satellites, climate, soccer, taxi };
+const FILES: Record<CloudName, string> = { satellites, climate, soccer, taxi, sloppies };
 
 type RGB = [number, number, number];
 /** How a cloud stands on the stage. Angles are in radians. */
@@ -34,6 +36,7 @@ const POSES: Record<CloudName, Pose> = {
   climate: { scale: 0.47, tilt: 0.44, yaw: -0.6, spin: 0.07, lift: 0, globe: 0.985, glow: [0.95, 0.3, 0.1] },
   soccer: { scale: 0.4, tilt: 0.8, yaw: -0.1, sway: 0.13, lift: 0.02, globe: 0, glow: [0, 0, 0] },
   taxi: { scale: 0.47, tilt: 0.76, yaw: -0.12, sway: 0.3, lift: -0.14, globe: 0, glow: [0, 0, 0] },
+  sloppies: { scale: 0.68, tilt: 0.1, yaw: -0.14, sway: 0.28, lift: -0.1, globe: 0.985, glow: [1, 0.3, 0.58] },
 };
 const AWAY = 6;
 /** Seconds for one cloud to turn into the next. */
