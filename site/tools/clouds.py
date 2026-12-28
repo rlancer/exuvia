@@ -2,11 +2,11 @@
 # requires-python = ">=3.12"
 # dependencies = ["numpy==2.3.5", "pillow==12.0.0", "shapely==2.1.2"]
 # ///
-"""The dots of the home page's hero, from the data the live apps publish.
+"""The dots of the home page's hero and of /examples/, from the data the live apps publish.
 
     uv run site/tools/clouds.py [https://exuvia.run]
 
-Reads each app under /demos/ the way its own page does (manifest.json and the
+Reads each app under /demos/ (the Sloppies' address forwards to their own) the way its own page does (manifest.json and the
 files it names) and writes one cloud of DOTS dots per app to
 src/assets/clouds/, with what the page needs to draw them in clouds.json.
 src/lib/clouds.ts reads both. The same data gives the same files. The site's
@@ -128,7 +128,7 @@ def anchor(text: str, x: float, y: float, z: float) -> dict:
     return {"text": text, "at": [round(float(v), 3) for v in (x, y, z)]}
 
 
-# -- the four clouds --------------------------------------------------------------
+# -- the clouds -------------------------------------------------------------------
 
 
 def satellites(app: App, land: shapely.Geometry) -> dict:
@@ -375,13 +375,89 @@ def taxi(app: App) -> dict:
     )
 
 
+def sloppies(app: App) -> dict:
+    """The judge of the Sloppies: a pig's head, looking at the viewer. Every project of the catalogue is in it."""
+    months = app.query("from arrivals")
+    projects, built, heavy = (sum(months[k]) for k in ("how_many", "ai_built", "ai_heavy"))
+    per = int(np.ceil(projects / (DOTS * 0.91)))  # projects to a dot; the dots left over draw the eyes and the mouth
+    lit = np.repeat([1, 2], [round(built / per), round(heavy / per)])  # AI-built, AI-heavy
+    plain, chalk = round(projects / per) - len(lit), DOTS - round(projects / per)
+
+    def disc(count: int, rx: float, ry: float, holes: list[tuple[float, float, float, float]] = []) -> np.ndarray:  # noqa: B006
+        """Points evenly over an ellipse, with none in its holes (x, y, and half as wide and as high)."""
+        r, a = np.sqrt(rng.uniform(0, 1, count * 4)), rng.uniform(0, TAU, count * 4)
+        x, y = rx * r * np.cos(a), ry * r * np.sin(a)
+        clear = np.all([((x - hx) / hw) ** 2 + ((y - hy) / hh) ** 2 > 1 for hx, hy, hw, hh in holes] or [x < 9], axis=0)
+        return np.stack([x[clear], y[clear]], axis=1)[:count]
+
+    def on_face(x: np.ndarray, y: np.ndarray, r: float = 1.01) -> np.ndarray:
+        """The place on the front of the head behind a point of the picture."""
+        return np.stack([x, y, np.sqrt(np.maximum(0, r * r - x * x - y * y))], axis=1)
+
+    # The snout: its front is where the projects made with agents are.
+    low, wide, high, front = -0.2, 0.43, 0.31, 1.3
+    nose = disc(len(lit), wide, high, [(side * 0.155, 0, 0.075, 0.125) for side in (-1, 1)])
+    nose = np.stack([nose[:, 0], nose[:, 1] + low, np.full(len(nose), front)], axis=1)
+    around = rng.uniform(0, TAU, round(plain * 0.12))
+    rim = rng.random(len(around)) < 0.45
+    deep = np.where(rim, front, rng.uniform(0.82, front, len(around)))
+    side = np.stack([wide * np.cos(around), low + high * np.sin(around), deep], axis=1)
+
+    # Two ears: leaves that go up and out and flop over at the tip, a quarter of their dots along the edge.
+    ears = []
+    for left in (-1, 1):
+        count = round(plain * 0.11)
+        root, bend, tip = np.array([(0.54, 0.7, 0.12), (0.8, 1.42, 0.05), (1.2, 0.98, 0.5)])
+        t = 1 - np.sqrt(1 - rng.random(count) * 0.999)
+        across = np.where(rng.random(count) < 0.25, rng.choice([-1, 1], count), rng.uniform(-1, 1, count))
+        s = t[:, None]
+        ear = root * (1 - s) ** 2 + bend * 2 * s * (1 - s) + tip * s**2
+        ear += (across * 0.36 * (1 - t**2.4))[:, None] * np.array([0.86, -0.5, 0]) * (1 - 0.35 * s)
+        ear[:, 2] += 0.14 * across**2 * (1 - t)
+        ears.append(ear * [left, 1, 1])
+
+    # The head, all the way around, but not under the eyes and the snout.
+    eye_x, eye_y, eye = 0.37, 0.27, 0.185
+    lon, lat = spread(plain * 2)
+    head = on_globe(lon, lat)
+    ahead = head[:, 2] > 0
+    free = ~(ahead & (((head[:, 0] / wide) ** 2 + ((head[:, 1] - low) / high) ** 2) < 1.1))
+    for left in (-1, 1):
+        free &= ~(ahead & (np.hypot(head[:, 0] - left * eye_x, head[:, 1] - eye_y) < eye * 1.12))
+    head = head[rng.choice(np.flatnonzero(free), plain - len(side) - sum(map(len, ears)), replace=False)]
+
+    # The eyes, half closed, and the mouth.
+    marks = []
+    each = round(chalk * 0.42)
+    for left in (-1, 1):
+        white = disc(each * 4, eye, eye, [(-0.05, -0.05, 0.075, 0.075)])
+        white = white[white[:, 1] < 0.02][: each - each // 4]
+        lid = np.stack([rng.uniform(-1.12, 1.12, each - len(white)) * eye, rng.uniform(0.02, 0.05, each - len(white))], axis=1)
+        x, y = np.concatenate([white, lid]).T
+        marks.append(on_face(x + left * eye_x, y + eye_y))
+    smile = rng.uniform(-1, 1, chalk - 2 * each)
+    marks.append(on_face(smile * 0.24, -0.68 + 0.07 * smile**2 + rng.uniform(-0.012, 0.012, len(smile))))
+
+    return cloud(
+        "sloppies",
+        np.concatenate([nose, side, *ears, head, *marks]),
+        np.concatenate([rng.permutation(lit), np.zeros(plain, dtype=int), np.full(chalk, 3)]),
+        [[214, 84, 140, 0.95], [255, 120, 178, 1.3], [255, 172, 205, 1.3], [255, 236, 244, 1]],
+        projects=projects,
+        with_agents=built + heavy,
+        projects_per_dot=per,
+        through=max(months["read_on"]),
+        labels=[],
+    )
+
+
 def main() -> None:
-    with ThreadPoolExecutor(4) as pool:
-        sky, warm, ball, cab = pool.map(App, ["satellites", "climate-warming", "world-soccer", "nyc-taxi"])
+    with ThreadPoolExecutor(5) as pool:
+        sky, warm, ball, cab, pig = pool.map(App, ["satellites", "climate-warming", "world-soccer", "nyc-taxi", "slopdex"])
     countries = warm.query("ST_AsGeoJSON")["geom"]
     land = shapely.union_all([shapely.make_valid(shapely.from_geojson(g)) for g in countries if g])
     shapely.prepare(land)
-    clouds = {"satellites": satellites(sky, land), "climate": climate(warm, land), "soccer": soccer(ball), "taxi": taxi(cab)}
+    clouds = {"satellites": satellites(sky, land), "climate": climate(warm, land), "soccer": soccer(ball), "taxi": taxi(cab), "sloppies": sloppies(pig)}
     lines = ",\n".join(f"{json.dumps(name)}: {json.dumps(facts, separators=(',', ':'))}" for name, facts in clouds.items())
     FILES["clouds.json"] = f"{{\n{lines}\n}}\n".encode()
     # All of them or none: an app that has changed shape stops this before anything is written.

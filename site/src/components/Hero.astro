@@ -20,24 +20,28 @@ const apps = [
     name: "Satellites",
     about: `${number(facts.satellites.in_orbit)} things are in orbit right now. Satellites are blue, debris is orange.`,
     href: "/demos/satellites/",
+    open: "Open the satellites app",
+  },
+  {
+    cloud: "sloppies",
+    name: "The Sloppies",
+    about: `${number(facts.sloppies.projects)} GitHub projects, judged by a pig. On its snout: the ${number(facts.sloppies.with_agents)} that mostly credit AI in recent commits.`,
+    href: "https://slop.exuvia.run/",
+    open: "See the winners",
   },
   {
     cloud: "climate",
     name: "Climate",
     about: `${facts.climate.years} years of the planet’s temperature, one ring a year, from cold blue to hot orange.`,
     href: "/demos/climate-warming/",
+    open: "Open the climate app",
   },
   {
     cloud: "soccer",
     name: "Soccer",
     about: `${number(facts.soccer.matches)} men’s internationals. The better the team, the higher up the field. World Cups are gold.`,
     href: "/demos/world-soccer/",
-  },
-  {
-    cloud: "taxi",
-    name: "NYC taxis",
-    about: `${number(Math.round(facts.taxi.rides / 1e4) * 1e4)} cab rides on one Friday in 2010. The more that began on a corner, the taller it stands.`,
-    href: "/demos/nyc-taxi/",
+    open: "Open the soccer app",
   },
 ];
 ---
@@ -74,11 +78,11 @@ const apps = [
       <button type="button" class="pause" data-pause hidden>Pause</button>
     </div>
     <ul>
-      {apps.map(({ cloud, name, about, href }, i) => (
+      {apps.map(({ cloud, name, about, href, open }, i) => (
         <li data-app={cloud} data-on={i === 0 ? "" : undefined}>
           <button type="button" aria-pressed={i === 0 ? "true" : "false"}>{name}</button>
           <p>{about}</p>
-          <a href={url(href)}>Open the {name === "NYC taxis" ? "taxi" : name.toLowerCase()} app</a>
+          <a href={url(href)}>{open}</a>
         </li>
       ))}
     </ul>
@@ -525,7 +529,7 @@ const apps = [
     }
     ul {
       grid-template-columns: repeat(4, auto);
-      gap: 0 0.9rem;
+      gap: 0 min(0.9rem, 3vw);
       padding-bottom: 8.4rem;
       position: relative;
     }
@@ -537,7 +541,7 @@ const apps = [
     li button {
       position: relative;
       padding-block: 0.4rem;
-      font-size: 1.12rem;
+      font-size: min(1.12rem, 4vw);
       white-space: nowrap;
     }
     li button::after {
