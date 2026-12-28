@@ -114,43 +114,46 @@ export function Impostor() {
   );
 }
 
-/** The Sloppy: the pig in gold, holding up its terminal. */
-export function Trophy() {
-  const shade = "#e0a100";
+/** The Sloppy: the pig cast in gold, standing guard with a text cursor for a sword. */
+export function Trophy({ small = false }: { small?: boolean }) {
+  const [gold, light, shade, dark] = ["#ffc933", "#ffe69a", "#e0a100", "#b97900"];
   return (
-    <svg className="pig trophy" viewBox="0 0 560 600" role="img" aria-label="A golden trophy of a pig with half-closed eyes, holding a small computer terminal over its head">
-      {/* arms, up */}
-      <path d="M190 366C120 330 112 232 150 150M370 366c70-36 78-134 40-216" fill="none" stroke={INK} strokeWidth="50" strokeLinecap="round" />
-      <path d="M190 366C120 330 112 232 150 150M370 366c70-36 78-134 40-216" fill="none" stroke="#ffc933" strokeWidth="36" strokeLinecap="round" />
-      {/* body */}
-      <path d="M172 484c-8-104 26-168 108-168s116 64 108 168z" fill="#ffc933" {...line} />
-      <path d="M226 484c0-60 20-92 54-92s54 32 54 92z" fill="#ffe08a" />
-      {/* the terminal */}
-      <path d="M142 40q0-18 18-18h240q18 0 18 18v94q0 18-18 18H160q-18 0-18-18z" fill="#fff3c9" {...line} />
-      <path d="M166 58q0-12 12-12h204q12 0 12 12v58q0 12-12 12H178q-12 0-12-12z" fill={INK} />
-      <g className="screen" fill="#c6ff4a">
-        <rect x="184" y="64" width="12" height="10" />
-        <rect className="t1" x="204" y="64" width="128" height="10" />
-        <rect x="184" y="92" width="12" height="10" />
-        <rect className="cursor" x="204" y="88" width="14" height="18" />
-      </g>
-      <path d="M130 128l34-6 12 28-20 18-28-10zM430 128l-34-6-12 28 20 18 28-10z" fill={shade} {...line} strokeWidth={6} />
+    <svg className={small ? "trophy small" : "pig trophy"} viewBox="28 26 304 706" {...(small ? { "aria-hidden": true } : { role: "img", "aria-label": "A golden statuette of a pig with half-closed eyes, standing to attention with a giant text cursor held like a sword" })}>
+      <path d="M236 452c44 14 66-18 46-32-16-10-28 12-10 22 16 8 34 0 38-18" fill="none" stroke={INK} strokeWidth="20" strokeLinecap="round" />
+      <path d="M236 452c44 14 66-18 46-32-16-10-28 12-10 22 16 8 34 0 38-18" fill="none" stroke={shade} strokeWidth="8" strokeLinecap="round" />
+      {/* legs and body in one casting */}
+      <path d="M110 306C96 344 90 384 98 424c6 50 22 96 24 150h54l4-92 4 92h54c2-54 18-100 24-150 8-40 2-80-12-118-14-46-126-46-140 0z" fill={gold} {...line} />
+      <path d="M238 304c14 40 18 76 10 118-8 48-22 92-24 148h12c2-54 18-98 24-148 8-38 2-76-10-114z" fill={shade} />
+      <path d="M116 330c-10 32-12 62-6 92" fill="none" stroke={light} strokeWidth="9" strokeLinecap="round" />
+      <path d="M118 566h60v24h-66zM182 566h60l6 24h-66z" fill={dark} {...line} strokeWidth={6} />
+      {/* the cursor */}
+      <path d="M142 300h76M180 300v272M142 572h76" fill="none" stroke={INK} strokeWidth="28" strokeLinecap="square" />
+      <path d="M142 300h76M180 300v272M142 572h76" fill="none" stroke="#c6ff4a" strokeWidth="14" strokeLinecap="square" />
+      {/* arms */}
+      <path d="M116 312C62 344 72 412 154 402M244 312c54 32 44 100-38 90" fill="none" stroke={INK} strokeWidth="46" strokeLinecap="round" />
+      <path d="M116 312C62 344 72 412 154 402" fill="none" stroke={gold} strokeWidth="32" strokeLinecap="round" />
+      <path d="M244 312c54 32 44 100-38 90" fill="none" stroke={shade} strokeWidth="32" strokeLinecap="round" />
+      <path d="M146 380l30 4 8 20-10 20-30-2zM214 380l-30 4-8 20 10 20 30-2z" fill={dark} {...line} strokeWidth={6} />
       {/* head */}
-      <path d="M200 228c-22-34-22-62-10-66 18-6 48 14 60 40zM360 228c22-34 22-62 10-66-18-6-48 14-60 40z" fill={shade} {...line} />
-      <path d="M172 284c0-62 44-98 108-98s108 36 108 98-46 96-108 96-108-34-108-96z" fill="#ffd454" {...line} />
-      <circle cx="236" cy="258" r="19" fill="#fff" {...line} strokeWidth={6} />
-      <circle cx="324" cy="258" r="19" fill="#fff" {...line} strokeWidth={6} />
-      <circle cx="236" cy="265" r="7" fill={INK} />
-      <circle cx="324" cy="265" r="7" fill={INK} />
-      <path d="M217 256a19 19 0 0 1 38 0zM305 256a19 19 0 0 1 38 0z" fill={shade} {...line} strokeWidth={6} />
-      <ellipse cx="280" cy="308" rx="46" ry="32" fill={shade} {...line} />
-      <ellipse cx="264" cy="307" rx="7" ry="11" fill={INK} />
-      <ellipse cx="296" cy="307" rx="7" ry="11" fill={INK} />
-      <path d="M258 354c14 6 30 6 44 0" fill="none" {...line} strokeWidth={6} />
-      {/* plinth */}
-      <path d="M146 484h268l18 36H128z" fill={shade} {...line} />
-      <path d="M112 520h336v66H112z" fill={INK} {...line} />
-      <text x="280" y="566" textAnchor="middle" fontFamily="Bowlby, Arial Black, sans-serif" fontSize="34" fill="#c6ff4a">
+      <path d="M106 118C84 82 84 54 96 50c18-6 46 14 58 40zM254 118c22-36 22-64 10-68-18-6-46 14-58 40z" fill={shade} {...line} />
+      <path d="M74 176c0-60 44-96 106-96s106 36 106 96-46 94-106 94-106-34-106-94z" fill={gold} {...line} />
+      <path d="M244 100c24 16 38 42 38 76 0 52-34 82-82 90 36-14 58-44 58-90 0-30-4-54-14-76z" fill={shade} />
+      <path d="M94 158c4-26 18-44 40-54" fill="none" stroke={light} strokeWidth="11" strokeLinecap="round" />
+      <circle cx="136" cy="150" r="19" fill="#fff" {...line} strokeWidth={6} />
+      <circle cx="224" cy="150" r="19" fill="#fff" {...line} strokeWidth={6} />
+      <circle cx="136" cy="157" r="7" fill={INK} />
+      <circle cx="224" cy="157" r="7" fill={INK} />
+      <path d="M117 148a19 19 0 0 1 38 0zM205 148a19 19 0 0 1 38 0z" fill={shade} {...line} strokeWidth={6} />
+      <ellipse cx="180" cy="198" rx="45" ry="31" fill={shade} {...line} />
+      <ellipse cx="164" cy="197" rx="7" ry="11" fill={INK} />
+      <ellipse cx="196" cy="197" rx="7" ry="11" fill={INK} />
+      <path d="M160 244c13 5 27 5 40 0" fill="none" {...line} strokeWidth={6} />
+      {/* the base, turned like a chess piece */}
+      <path d="M92 592h176q8 0 8 9t-8 9H92q-8 0-8-9t8-9z" fill={gold} {...line} strokeWidth={6} />
+      <path d="M98 610h164l10 78H88z" fill="#4a1a3c" {...line} />
+      <path d="M74 688h212q10 0 10 10v20H64v-20q0-10 10-10z" fill="#4a1a3c" {...line} />
+      <path d="M110 628h140v42H110z" fill={gold} {...line} strokeWidth={5} />
+      <text x="180" y="659" textAnchor="middle" fontFamily="Bowlby, Arial Black, sans-serif" fontSize="26" fill={INK}>
         SLOPPY
       </text>
     </svg>
