@@ -46,8 +46,11 @@ const lit = (x: number, y: number, size: number, fill: string, s: string, anchor
 const plain = (x: number, y: number, size: number, fill: string, s: string, more = mid) => `<text class="h" x="${x}" y="${y}" font-size="${size}" fill="${fill}" font-weight="500" ${more}>${s}</text>`;
 /** Something arriving with a bounce, at second `when`. */
 const arrive = (t: number, when: number, x: number, y: number, what: string, r = 0) => { const k = pop((t - when) / 0.45); return k ? at(x, y, k, what, r) : ""; };
-/** The camera: what is at x, y in the middle of the picture, `z` times larger. */
-const cam = (x: number, y: number, z: number, what: string) => `<g transform="translate(960 540) scale(${z}) translate(${-x} ${-y})">${what}</g>`;
+/** The camera: what is at x, y in the middle of the picture, `z` times larger. Closer in, it can't look past the edge of the set. */
+function cam(x: number, y: number, z: number, what: string) {
+  if (z >= 1) [x, y] = [clamp(x, 960 / z, 1920 - 960 / z), clamp(y, 540 / z, 1080 - 540 / z)];
+  return `<g transform="translate(960 540) scale(${z}) translate(${-x} ${-y})">${what}</g>`;
+}
 const L = 'stroke-linecap="round" stroke-linejoin="round"';
 
 const microphone = `<g transform="translate(6 176) rotate(180)"><path d="M-9 0h18l-4 78h-10z" fill="#3a1531" stroke="${INK}" stroke-width="6"/><circle cy="94" r="25" fill="${GOLD}" stroke="${INK}" stroke-width="6"/><path d="M-22 88h44M-20 102h40" stroke="#b97900" stroke-width="4"/></g>`;
