@@ -218,6 +218,31 @@ def test_an_upload_given_up_leaves_nothing(hand):
     assert r.status_code == 400 and "choose it again" in r.json()["detail"]
 
 
+def test_a_folder_nothing_was_added_to_can_be_taken_back_and_no_other(hand):
+    hand.make("stopped")
+    ok(hand.c.delete("/api/folders/stopped"))
+    assert hand.c.get("/api/folders/stopped").status_code == 404
+    hand.make("stopped")  # its name is free again
+
+    waiting = hand.stage("a.pdf", THIRTY, "stopped")
+    assert hand.c.delete("/api/folders/stopped").status_code == 400  # someone is adding to it
+    ok(hand.c.post("/api/folders/stopped/discard", json={"ids": [waiting["id"]]}))
+    write(hand.root, "nodes/reader.py", """
+        import exuvia
+
+        @exuvia.node
+        def reader(stopped):
+            return stopped
+    """)
+    r = hand.c.delete("/api/folders/stopped")
+    assert r.status_code == 400 and "reader" in r.text
+
+    hand.make("kept")
+    hand.add(("a.pdf", THIRTY), folder="kept")
+    hand.change("kept", remove=["a.pdf"])
+    assert hand.c.delete("/api/folders/kept").status_code == 400  # its earlier run has the file
+
+
 def test_discard_never_takes_a_file_that_was_added(hand):
     hand.make()
     fid = hand.add(("a.pdf", THIRTY))["files"][0]["file_id"]

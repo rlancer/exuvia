@@ -43,6 +43,16 @@ export function freeName(text: string, taken: Iterable<string>): string {
 /** The table a spreadsheet is made into: named by the file, without what follows its last dot. */
 export const tableName = (file: string, taken: Iterable<string>) => freeName(file.replace(/\.[^.]*$/, ""), taken);
 
+/**
+ * Where files go unless the person says otherwise: into the folder that has
+ * the name of the one they dropped, else into the project's first. `name` is
+ * what a new folder would be called.
+ */
+export function whereTo(dropped: string | null, folders: string[], taken: string[]): { to: string | null; name: string } {
+  const own = dropped && /[a-z]/i.test(dropped) ? freeName(dropped, []) : null;
+  return { to: own && folders.includes(own) ? own : (folders[0] ?? null), name: freeName(own ?? FIRST_FOLDER, taken) };
+}
+
 /** Ask for files with the browser's own dialog. */
 export function pickFiles(onFiles: (files: File[]) => void) {
   const input = document.createElement("input");
@@ -75,13 +85,14 @@ async function inside(entry: FileSystemEntry): Promise<File[]> {
   return out;
 }
 
-/** The files of a drop, those inside dropped folders too. */
-export async function droppedFiles(data: DataTransfer): Promise<File[]> {
+/** The files of a drop, those inside dropped folders too, and the folder's name when one folder is all that was dropped. */
+export async function droppedFiles(data: DataTransfer): Promise<{ files: File[]; folder: string | null }> {
   // Taken before the first await: the browser empties the drop once its event is over.
   const entries = [...data.items].filter((i) => i.kind === "file").map((i) => i.webkitGetAsEntry?.() ?? null);
   const plain = [...data.files];
-  if (entries.some((e) => e === null)) return plain.filter((f) => !isLitter(f.name));
-  return (await Promise.all((entries as FileSystemEntry[]).sort(inOrder).map(inside))).flat();
+  if (entries.some((e) => e === null)) return { files: plain.filter((f) => !isLitter(f.name)), folder: null };
+  const folder = entries.length === 1 && entries[0]!.isDirectory ? entries[0]!.name : null;
+  return { files: (await Promise.all((entries as FileSystemEntry[]).sort(inOrder).map(inside))).flat(), folder };
 }
 
 /** A file's SHA-256, or null where the page can't make one (plain http) or the file is too big to hold. */

@@ -536,9 +536,9 @@ export function Workbench() {
   // The tables the graph builds, for the Data tab's count.
   const tableCount = useMemo(() => dataTables(nodes).length, [nodes]);
   // Files on their way in: chosen or dropped, to the folder open, else to the one asked for; `agent` when they were dropped on its panel.
-  const [adding, setAdding] = useState<{ files: File[]; folder: string | null; agent: boolean; seq: number } | null>(null);
+  const [adding, setAdding] = useState<{ files: File[]; folder: string | null; agent: boolean; dropped: string | null; seq: number } | null>(null);
   const addSeq = useRef(0);
-  const addFiles = useCallback((files: File[], folder: string | null, agent = false) => setAdding({ files, folder, agent, seq: ++addSeq.current }), []);
+  const addFiles = useCallback((files: File[], folder: string | null, agent = false, dropped: string | null = null) => setAdding({ files, folder, agent, dropped, seq: ++addSeq.current }), []);
   const openName = mode === "data" && dataTable ? splitKey(dataTable).folder : null;
   const openFolder = nodes.some((n) => n.files && n.name === openName) ? openName : null;
   // Where the code is managed elsewhere, an editor adds to the folders it has (exuvia/locks.py).
@@ -1308,13 +1308,14 @@ export function Workbench() {
         </div>
       </div>
 
-      <DropFiles on={canAddFiles && !!project && mode !== "views" && !adding} folder={openFolder} agent={agent.ask} onDrop={(files, toAgent) => addFiles(files, toAgent ? null : openFolder, toAgent)} />
+      <DropFiles on={canAddFiles && !!project && mode !== "views" && !adding} folder={openFolder} agent={agent.ask} onDrop={(files, toAgent, dropped) => addFiles(files, toAgent ? null : openFolder, toAgent, dropped)} />
       <Suspense fallback={null}>
         {adding && project && (
           <AddFiles
             key={adding.seq}
             files={adding.files}
             folder={adding.folder}
+            dropped={adding.dropped}
             maxBytes={cfg?.file_max_bytes}
             canEdit={canEdit}
             nodes={nodes}

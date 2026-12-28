@@ -129,14 +129,12 @@ async function take(s, { first, later }) {
     await s.wait(1.4);
   });
   await s.beat("text", async () => {
-    await s.click(folder);
-    await s.click(button("More for this folder"), { on: "make" });
-    await s.pause(250);
-    await s.click(app.getByRole("menuitem", { name: "Make the files searchable" }));
+    await s.click(dialog.getByText("Make them searchable"), { on: "make" }); // the list of steps is back
     await app.getByText("Osterlund Cold Chain.pdf").first().waitFor();
     await s.wait(0.9);
   });
   await s.beat("search", async () => {
+    await s.click(button("Done")); // asking the agent for fields is still on the list
     await s.click(folder);
     await s.click(search);
     await s.type(PHRASE, { cps: 20 });

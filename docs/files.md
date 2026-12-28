@@ -25,6 +25,10 @@ dropped, are both kept: the second becomes `README (2).md`.
 is built on it. All the files of one drop are one change: one new version of
 the folder, and one run of what follows.
 
+A folder dropped whole goes to the project's folder of that name, or offers its
+name for a new one. If you stop the upload a new folder was made for, the empty
+folder goes too.
+
 Files dropped on the agent's panel are added first, and the prompt then names
 them, so the next thing you type can be a question about them.
 
@@ -36,7 +40,8 @@ One file may be up to 500 MB (`EXUVIA_FILE_MAX_MB`) and a folder holds up to
 
 ## What to do with them
 
-After a drop, exuvia offers what the files are good for:
+After a drop, exuvia offers what the files are good for. The list comes back
+after each choice, until you close it:
 
 - **Use a spreadsheet as a table.** Pick the sheet, see its first rows and the
   type of each column, and give it a name. That makes a node, so SQL, views and

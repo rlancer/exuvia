@@ -1287,6 +1287,8 @@ function stageFile(folder: string, file: File, onSent: (bytes: number) => void, 
 export const api = {
   folder: (name: string) => req<Folder>("GET", folderUrl(name)),
   createFolder: (name: string, description = "") => req<Folder>("POST", "/api/folders", { name, description }),
+  /** Take back a folder nothing was ever added to; refused for any other. */
+  removeUnusedFolder: (name: string) => req<{ ok: boolean }>("DELETE", folderUrl(name)),
   checkFiles: (folder: string, files: { name: string; size: number; sha256: string | null }[]) =>
     req<{ files: FileCheck[]; read_by: string[]; max_bytes: number }>("POST", folderUrl(folder, "/check"), { files }),
   stageFile,

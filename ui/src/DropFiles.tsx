@@ -22,7 +22,7 @@ const overAgent = (e: DragEvent) => e.target instanceof Element && !!e.target.cl
  * any: they are refused then, as a browser left to itself opens a dropped file
  * in place of the page, and what was on it is lost.
  */
-export function DropFiles(props: { on: boolean; folder: string | null; agent: boolean; onDrop: (files: File[], agent: boolean) => void }) {
+export function DropFiles(props: { on: boolean; folder: string | null; agent: boolean; onDrop: (files: File[], agent: boolean, dropped: string | null) => void }) {
   const [over, setOver] = useState<"project" | "agent" | null>(null);
   const now = useRef(props);
   now.current = props;
@@ -58,7 +58,7 @@ export function DropFiles(props: { on: boolean; folder: string | null; agent: bo
       setOver(null);
       const agent = now.current.agent && overAgent(e);
       droppedFiles(e.dataTransfer!).then(
-        (files) => (files.length ? now.current.onDrop(files, agent) : notifyError("There is no file in what you dropped")),
+        ({ files, folder }) => (files.length ? now.current.onDrop(files, agent, folder) : notifyError("There is no file in what you dropped")),
         (err) => notifyError("Couldn't read what was dropped", err),
       );
     };

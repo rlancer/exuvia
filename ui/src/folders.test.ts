@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileCheck, SourceFileInfo } from "./api";
-import { addedText, amongThem, droppedFiles, freeName, isDocument, isSpreadsheet, nextSteps, pagesText, sha256, splitKey, tableName, toSend, type Chosen } from "./folders";
+import { addedText, amongThem, droppedFiles, freeName, isDocument, isSpreadsheet, nextSteps, pagesText, sha256, splitKey, tableName, toSend, whereTo, type Chosen } from "./folders";
 
 const chosen = (id: number, name: string, size: number, check: FileCheck | null): Chosen => ({ id, file: { name, size } as File, sha: null, check, keepBoth: false });
 const info = (id: string, filename: string, more: Partial<SourceFileInfo> = {}): SourceFileInfo => ({ id, filename, size: 1, pages: null, has_text: null, status: "new", ...more });
@@ -12,6 +12,14 @@ describe("names", () => {
     expect(tableName("2027.csv", [])).toBe("table");
     expect(tableName("предложение.xlsx", ["table"])).toBe("table_2");
     expect(freeName("contracts_text", ["contracts"])).toBe("contracts_text");
+  });
+
+  it("puts a dropped folder in the one of its name, or offers its name for a new one", () => {
+    expect(whereTo("Supplier Contracts", [], [])).toEqual({ to: null, name: "supplier_contracts" });
+    expect(whereTo("Contracts", ["archive", "contracts"], ["archive", "contracts"]).to).toBe("contracts");
+    expect(whereTo("Invoices", ["archive"], ["archive", "invoices"])).toEqual({ to: "archive", name: "invoices_2" });
+    expect(whereTo("договоры", [], []).name).toBe("uploads");
+    expect(whereTo(null, [], ["uploads"])).toEqual({ to: null, name: "uploads_2" });
   });
 
   it("reads a folder and a file from an address, whatever the file is called", () => {
@@ -90,11 +98,13 @@ describe("a drop", () => {
 
   it("goes through folders to their end, and leaves out what the system keeps in them", async () => {
     const got = await droppedFiles(drop(file("a.pdf"), dir("contracts", [[file("b.pdf"), file(".DS_Store")], [file("~$c.xlsx"), dir("2027", [[file("d.pdf")]])]])));
-    expect(got.map((f) => f.name)).toEqual(["a.pdf", "b.pdf", "d.pdf"]);
+    expect(got.files.map((f) => f.name)).toEqual(["a.pdf", "b.pdf", "d.pdf"]);
+    expect(got.folder).toBe(null); // a file came beside it: neither names what was dropped
   });
 
   it("gives a folder's files by name, its own before those of the folders in it", async () => {
     const got = await droppedFiles(drop(dir("invoices", [[dir("2026", [[file("a.pdf")]]), file("no 10.pdf"), file("no 9.pdf")]])));
-    expect(got.map((f) => f.name)).toEqual(["no 9.pdf", "no 10.pdf", "a.pdf"]);
+    expect(got.files.map((f) => f.name)).toEqual(["no 9.pdf", "no 10.pdf", "a.pdf"]);
+    expect(got.folder).toBe("invoices");
   });
 });

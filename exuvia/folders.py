@@ -124,6 +124,20 @@ def create(ws: Workspace, name: str, description: str = "") -> None:
     _new_node(ws, name, SOURCE.format(name=name, description=said))
 
 
+def remove_unused(ws: Workspace, name: str) -> None:
+    """Take back a folder nothing was ever added to, such as one made for an
+    upload that was then stopped. FolderError when it has or had a file, or
+    anything uses it."""
+    with ws.editing():
+        folder(ws, name)
+        if ws.store.last_success(name, "", include_log=False) or ws.store.folder_files(name):
+            raise FolderError(f"{name} has files")
+        if used := readers(ws, name):
+            raise FolderError(f"{name} is read by {', '.join(used)}")
+        ws.project.delete_node(name)
+        ws.reload()
+
+
 def make_table(ws: Workspace, name: str, file: str, sheet: str | None, new: str) -> None:
     """A node ``new`` that is the table in one spreadsheet of the folder."""
     folder(ws, name)

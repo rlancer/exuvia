@@ -120,7 +120,7 @@ def test_allowed_paths():
     for method, rest in [("PUT", "/nodes/x"), ("POST", "/nodes"), ("DELETE", "/nodes/x"), ("PATCH", "/project"),
                          ("POST", "/nodes/x/schedule"), ("POST", "/code/tags"), ("POST", "/nodes/x/restore"),
                          ("PUT", "/views/v/files/a.tsx"), ("POST", "/npm"), ("PUT", "/packages/manifest"),
-                         ("POST", "/folders"), ("POST", "/folders/f/table"), ("POST", "/folders/f/text")]:
+                         ("POST", "/folders"), ("DELETE", "/folders/f"), ("POST", "/folders/f/table"), ("POST", "/folders/f/text")]:
         assert not locks.allows(method, rest), (method, rest)
 
 

@@ -98,6 +98,13 @@ def folder_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         with _asked():
             return {**folders.detail(ctx.ws, name), "max_bytes": upload_max_bytes()}
 
+    @r.delete("/folders/{name}")
+    def remove_unused(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Take back a folder nothing was ever added to; 400 for any other."""
+        with _asked():
+            folders.remove_unused(ctx.ws, name)
+        return {"ok": True}
+
     @r.post("/folders/{name}/check")
     def check(name: str, body: CheckReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """What adding these files would do, before any is sent: for each a

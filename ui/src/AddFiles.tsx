@@ -14,7 +14,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type FileCheck, type GraphNode, type SheetPreview, type SourceFileInfo } from "./api";
-import { addedText, amongThem, fieldsPrompt, FIRST_FOLDER, filesText, folderNodes, freeName, MAX_FILES, nextSteps, sha256, tableName, toSend, type Chosen, type NextSteps } from "./folders";
+import { addedText, amongThem, fieldsPrompt, filesText, folderNodes, freeName, MAX_FILES, nextSteps, sha256, tableName, toSend, whereTo, type Chosen, type NextSteps } from "./folders";
 import { IconClose, IconFile, IconSearch, IconSpark, IconTable } from "./icons";
 import { DataTable } from "./NodeOutput";
 import { declined } from "./runGate";
@@ -83,6 +83,8 @@ export function AddFiles(props: AddingTo & {
   files: File[];
   /** The folder they were dropped on; null: it is asked. */
   folder: string | null;
+  /** The name of the folder they came in, when one was dropped whole. */
+  dropped?: string | null;
   /** The biggest file the server takes. */
   maxBytes?: number;
   onClose: () => void;
@@ -93,8 +95,9 @@ export function AddFiles(props: AddingTo & {
   const showToast = useToast();
   const folders = useMemo(() => folderNodes(nodes).map((n) => n.name), [nodes]);
   const taken = useMemo(() => nodes.map((n) => n.name), [nodes]);
-  const [to, setTo] = useState<string>(folder ?? folders[0] ?? NEW);
-  const [name, setName] = useState(() => freeName(FIRST_FOLDER, taken));
+  const [start] = useState(() => whereTo(props.dropped ?? null, folders, taken));
+  const [to, setTo] = useState<string>(folder ?? start.to ?? NEW);
+  const [name, setName] = useState(start.name);
   const [chosen, setFiles] = useState<Chosen[]>(() => props.files.map((file, id) => ({ id, file, sha: null, check: null, keepBoth: false })));
   const files = useMemo(() => amongThem(chosen), [chosen]);
   const tooMany = files.length > MAX_FILES;
@@ -227,8 +230,10 @@ export function AddFiles(props: AddingTo & {
       void showToast({ body: r.cascade.length ? `${said}. Running ${r.cascade.join(", ")}.` : `${said}.`, type: "info", isAutoHide: true, autoHideDuration: 5000 });
     } catch (e) {
       abort.abort(); // the others of its batch
-      setTo(folderName); // the folder made for them stays: the next try is into it
-      if (done.length) api.discardFiles(folderName, done.map((d) => d.info.id)).catch(() => {});
+      if (folderName && done.length) await api.discardFiles(folderName, done.map((d) => d.info.id)).catch(() => {});
+      // A folder made for them goes again with nothing in it. Kept if it can't: the next try is then into it.
+      const back = to === NEW && folderName !== NEW && (await api.removeUnusedFolder(folderName).then(() => true, () => false));
+      if (!back) setTo(folderName);
       if (!declined(e) && (e as Error).name !== "AbortError") setErr((e as Error).message);
     } finally {
       stop.current = null;
@@ -343,25 +348,50 @@ export function AddFiles(props: AddingTo & {
   );
 }
 
-/** After an upload: what the files are good for, each a step that is one click. */
+/**
+ * After an upload: what the files are good for, each a step that is one click.
+ * It comes back after each with what is left, over the page of what was made,
+ * until it is closed or nothing is left. Asking the agent closes it: its answer
+ * is in the panel behind.
+ */
 function NextStepsDialog(props: AddingTo & { folder: string; said: string; steps: NextSteps; onClose: () => void }) {
-  const { folder, steps } = props;
+  const { folder, steps, onClose } = props;
   const [table, setTable] = useState(false);
-  const text = useMakeText(props);
-  if (table) return <TableDialog {...props} files={steps.spreadsheets} />;
+  // What was made of them so far: the files that are tables now, and whether their text is one.
+  const [made, setMade] = useState<{ tables: string[]; text: boolean; said: string | null }>({ tables: [], text: false, said: null });
+  const spreadsheets = steps.spreadsheets.filter((f) => !made.tables.includes(f));
+  const searchable = steps.documents > 0 && !made.text;
+  const fields = steps.documents > 0 && props.canPrompt;
+  const offers = spreadsheets.length > 0 || searchable || fields;
+  const { scans } = steps;
+  const over = made.said !== null && !offers;
+  useEffect(() => {
+    if (over) onClose();
+  }, [over, onClose]);
+  const text = useMakeText({ nodes: props.nodes, onOpen: props.onOpen, onMade: () => setMade((m) => ({ ...m, text: true, said: "The files are searchable" })) });
+  if (over) return null;
+  if (table)
+    return (
+      <TableDialog
+        nodes={props.nodes}
+        onOpen={props.onOpen}
+        folder={folder}
+        files={spreadsheets}
+        onMade={(file) => setMade((m) => ({ ...m, tables: [...m.tables, file], said: `${file} is a table` }))}
+        onClose={() => setTable(false)}
+      />
+    );
   const step = (icon: ReactNode, label: string, description: string, onClick: () => void) => <ListItem startContent={icon} label={label} description={<Text type="supporting" color="secondary">{description}</Text>} onClick={onClick} />;
-  const { spreadsheets, documents, scans } = steps;
-  const offers = spreadsheets.length > 0 || documents > 0;
   return (
     <AppDialog
-      title={props.said}
-      subtitle={offers ? "What would you like to do with them?" : undefined}
+      title={made.said ?? props.said}
+      subtitle={made.said ? "What else would you like to do with them?" : offers ? "What would you like to do with them?" : undefined}
       width={520}
       onClose={props.onClose}
-      footer={<Button label={offers ? "Just keep them" : "Done"} onClick={props.onClose} />}
+      footer={<Button label={offers && !made.said ? "Just keep them" : "Done"} onClick={props.onClose} />}
     >
       <VStack gap={4}>
-        {scans.length > 0 && (
+        {scans.length > 0 && !made.said && (
           <Banner
             status="warning"
             title={scans.length === 1 ? `${scans[0]} has no text to read` : `${filesText(scans.length)} have no text to read`}
@@ -372,9 +402,8 @@ function NextStepsDialog(props: AddingTo & { folder: string; said: string; steps
           <List hasDividers>
             {spreadsheets.length > 0 &&
               step(<IconTable />, spreadsheets.length === 1 ? `Use ${spreadsheets[0]} as a table` : "Use a spreadsheet as a table", "See its rows, and read it from SQL, views and other nodes", () => setTable(true))}
-            {documents > 0 && step(<IconSearch />, "Make them searchable", "A table of their text, a row for each page, with search over it", () => void text.make(folder))}
-            {documents > 0 &&
-              props.canPrompt &&
+            {searchable && step(<IconSearch />, "Make them searchable", "A table of their text, a row for each page, with search over it", () => void text.make(folder))}
+            {fields &&
               step(<IconSpark />, "Pull out key fields", "The agent reads some and suggests the fields. Their text goes to your model's provider.", () => {
                 props.onClose();
                 props.onAskAI(fieldsPrompt(folder));
@@ -391,9 +420,9 @@ function NextStepsDialog(props: AddingTo & { folder: string; said: string; steps
 const startRun = (name: string) => api.run(name).catch((e: unknown) => notifyError(`Couldn't run ${name}`, e));
 
 /** Make a folder's text a table of its own (exuvia/folders.py `make_text`), run it, and show it. */
-export function useMakeText(props: Pick<AddingTo, "nodes" | "onOpen"> & { onClose?: () => void }) {
+export function useMakeText(props: Pick<AddingTo, "nodes" | "onOpen"> & { onMade?: () => void }) {
   const [busy, setBusy] = useState(false);
-  const { nodes, onOpen, onClose } = props;
+  const { nodes, onOpen, onMade } = props;
   const make = useCallback(
     async (folder: string) => {
       if (busy) return;
@@ -401,7 +430,7 @@ export function useMakeText(props: Pick<AddingTo, "nodes" | "onOpen"> & { onClos
       try {
         const { node } = await api.folderText(folder, freeName(`${folder}_text`, nodes.map((n) => n.name)));
         await startRun(node);
-        onClose?.();
+        onMade?.();
         onOpen(node);
       } catch (e) {
         notifyError("Couldn't make them searchable", e);
@@ -409,13 +438,13 @@ export function useMakeText(props: Pick<AddingTo, "nodes" | "onOpen"> & { onClos
         setBusy(false);
       }
     },
-    [busy, nodes, onOpen, onClose],
+    [busy, nodes, onOpen, onMade],
   );
   return { busy, make };
 }
 
 /** A spreadsheet of a folder made a table: which sheet, how it reads, and the node's name. */
-export function TableDialog(props: Pick<AddingTo, "nodes" | "onOpen"> & { folder: string; files: string[]; onClose: () => void }) {
+export function TableDialog(props: Pick<AddingTo, "nodes" | "onOpen"> & { folder: string; files: string[]; onClose: () => void; /** The file was made a table. */ onMade?: (file: string) => void }) {
   const { folder, files, nodes } = props;
   const taken = useMemo(() => nodes.map((n) => n.name), [nodes]);
   const [file, setFile] = useState(files[0]);
@@ -448,6 +477,7 @@ export function TableDialog(props: Pick<AddingTo, "nodes" | "onOpen"> & { folder
       return setErr((e as Error).message);
     }
     await startRun(name);
+    props.onMade?.(file);
     props.onClose();
     props.onOpen(name);
   };

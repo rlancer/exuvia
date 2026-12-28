@@ -61,6 +61,7 @@ NOT_AUDITED = {
     "PUT /p/{project}/api/nodes/{name}": CODE,
     "POST /p/{project}/api/nodes": CODE,
     "POST /p/{project}/api/folders": CODE,
+    "DELETE /p/{project}/api/folders/{name}": CODE,
     "POST /p/{project}/api/folders/{name}/table": CODE,
     "POST /p/{project}/api/folders/{name}/text": CODE,
     "POST /p/{project}/api/folders/{name}/check": "reads what the folder has",
