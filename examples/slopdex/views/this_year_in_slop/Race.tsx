@@ -71,7 +71,7 @@ export function Race({ racers }: { racers: Racer[] }) {
           return (
             <li key={r.repo} aria-hidden={!on} style={{ transform: `translateY(calc(${Math.min(place, LANES)} * var(--lane)))`, opacity: on ? 1 : 0 }}>
               <span>
-                {r.repo} <b>{count(n)}</b>
+                <em>{r.repo}</em> <b>{count(n)}</b>
               </span>
               <i className={r.built ? "built" : "heavy"} style={{ transform: `scaleX(${n / most})` }} />
             </li>

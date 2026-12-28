@@ -27,7 +27,7 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
   const cohort = (year: string) => {
     const total = months.filter((m) => m.month.startsWith(year)).reduce((n, m) => n + m.how_many, 0);
     const marked = inYear(months, year);
-    return { marked: count(marked), total: count(total), pct: ((100 * marked) / total).toFixed(1) };
+    return { marked: count(marked), pct: ((100 * marked) / total).toFixed(1) };
   };
   const c2026 = cohort("2026");
   const c2025 = cohort("2025");
@@ -45,13 +45,13 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             </a>
           </p>
           <p className="tagline">
-            They called it slop. <span>It shipped.</span>
+            Made with agents. <span>Judged by a pig.</span>
           </p>
           <p>
-            The awards for the year’s most wonderful projects by independent makers and their AI agents. One Diamond and five winners, chosen from the <b>{c2026.marked}</b> of 2026 in the Slopdex.
+            The awards for the year’s most wonderful projects by independent makers and their AI agents. One Diamond and five winners, from the <b>{c2026.marked}</b> projects of 2026 in the Slopdex.
           </p>
           <p className="note">
-            Public non-fork repositories through {dateOf(months[0].read_on)}, judged by up to 100 recent commits (merges and routine bots excluded). Marks can change over time — <a href="#how">see how we know and where signing falls short</a>.
+            Counted from public GitHub repositories on {dateOf(months[0].read_on)}. <a href="#how">How we know, and what we can’t say</a>.
           </p>
           <p className="buttons">
             <a className="button dark" href="#awards">
@@ -60,9 +60,6 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             <a className="button" href="#arrivals">
               Read the report
             </a>
-            <button className="button" onClick={() => onBrowse()}>
-              Browse the Slopdex
-            </button>
           </p>
         </div>
         <Ceremony />
@@ -95,18 +92,18 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
           <Pair title="put out a release within 30 days" was={was.released_pct} is={is.released_pct} />
         </div>
         <p className="note">
-          All {count(was.how_many + is.how_many)} projects created {span} in each year, excluding pre-2025 histories and suspected malware. First-month commits include merges and automation, and this comparison shows pace, not a proven effect of AI.
+          From all {count(was.how_many + is.how_many)} projects with 50 stars or more created {span} in either year, leaving out older histories and suspected malware. Commits include merges and automation. This shows the pace. It does not prove that AI set it.
         </p>
       </section>
       <section className="running">
         <div className="words">
           <h2>Observe the stampede</h2>
           <p>
-            Stars, week by week. Of the AI-built and AI-heavy projects created in 2025, {count(starts[0].within_a_week)} reached 1,000 stars by calendar day 7. Of those created in 2026, {count(starts[1].within_a_week)}.
+            Stars, week by week. Of the AI-built and AI-heavy projects created in 2025, {count(starts[0].within_a_week)} reached 1,000 stars within a week. Of those created in 2026, {count(starts[1].within_a_week)}.
           </p>
         </div>
         <Race racers={racers} />
-        <p className="note">Stars each project still had at collection (creation is day 0; daily buckets aren’t an exact 168-hour window). Stars can be bought, and we can’t tell which were. Labels go by each project’s newest commits, so an early leader may have been written by hand at the time.</p>
+        <p className="note">Counted from the stars each project still has. A week is the day it was created and the seven days after. Stars can be bought, and we can’t tell which were. Labels go by a project’s newest commits, so an early leader may have been written by hand at the time.</p>
       </section>
       <Games months={facts.games} />
       <Languages shifts={facts.shifts} onLanguage={onBrowse} />
@@ -123,7 +120,7 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             <a className="button" href="#year">
               See your own year
             </a>
-            <Share label="Share the Sloppies" text={`The Sloppies ${picks.year}. They called it slop. It shipped.`} url={siteUrl()} />
+            <Share label="Share the Sloppies" text={`The Sloppies ${picks.year}. Made with agents. Judged by a pig.`} url={siteUrl()} />
           </p>
         </div>
       </section>
@@ -204,7 +201,6 @@ function Months<M extends { month: string }>({ months, parts, step, reading, chi
 
 interface Cohort {
   marked: string;
-  total: string;
   pct: string;
 }
 
@@ -216,10 +212,10 @@ function Arrivals({ months, now, before }: { months: Month[]; now: Cohort; befor
       <div className="words">
         <h2>The population is growing</h2>
         <p>
-          In {monthOf(months[0].month)}, {count(total(months[0]))} of them were born. In {monthOf(top.month)}, {count(total(top))}. Nobody is quite sure what they eat.
+          In {monthOf(months[0].month)}, GitHub gained {count(total(months[0]))} projects with 50 stars or more and an agent’s mark on at least half their recent commits. In {monthOf(top.month)}, {count(total(top))}. Nobody is quite sure what they eat.
         </p>
         <p>
-          In all, GitHub gained <b>{now.marked}</b> projects in 2026 (of {now.total} with 50 stars or more, {now.pct}%) with an agent’s mark on at least half their recent commits. In 2025 it was {before.marked} of {before.total} ({before.pct}%). We went to observe them where they live.
+          That makes <b>{now.marked}</b> for 2026, or {now.pct}% of the new projects with that many stars. For 2025 it was {before.marked}, or {before.pct}%. We went to observe them where they live.
         </p>
       </div>
       <Months
@@ -231,7 +227,7 @@ function Arrivals({ months, now, before }: { months: Month[]; now: Cohort; befor
         ]}
         reading={(m) => `${count(m.ai_built)} AI-built, ${count(m.ai_heavy)} AI-heavy, of ${count(m.how_many)} new projects`}
       >
-        <span className="built">AI-built: 80% or more of recent eligible commits marked</span>
+        <span className="built">AI-built: a mark on 80% or more of recent commits</span>
         <span className="heavy">AI-heavy: 50% to under 80%</span>
       </Months>
       <p className="note">
@@ -251,9 +247,9 @@ function Games({ months }: { months: Recompiled[] }) {
       <div className="words">
         <h2>It has found the games cupboard</h2>
         <p>
-          Taking a finished program apart, so that it runs on a machine it was never made for, used to be a hobby for the very patient. In 2025, {count(sum(inYear("2025"), "how_many"))} new projects said they were doing it. In 2026, {count(all)}, and {count(top.how_many)} of those in {monthOf(top.month).split(" ")[0]} alone. The search includes games and other software.
+          Taking a finished program apart, so that it runs on a machine it was never made for, used to be a hobby for the very patient. In 2025, {count(sum(inYear("2025"), "how_many"))} new projects said they were doing it. In 2026, {count(all)}, and {count(top.how_many)} of those in {monthOf(top.month).split(" ")[0]} alone. Not all of them are games.
         </p>
-        <p>{Math.round((100 * sum(inYear("2026"), "marked")) / all)}% of this year’s have a mark in the recent commits we read.</p>
+        <p>{Math.round((100 * sum(inYear("2026"), "marked")) / all)}% of this year’s have an agent’s mark somewhere in their recent commits.</p>
       </div>
       <Months
         months={months}
@@ -336,9 +332,9 @@ function Impostors({ fakes, onSuspects }: { fakes: Fakes; onSuspects: () => void
         <Impostor />
         <h2>Beware of imitations</h2>
         <p>
-          Not everything with a snout is a pig. Of the projects created in {month} with 50 stars or more, {count(fakes.suspects)} triggered our malware-page screen: bait that poses as a popular app, with stars to match. {count(fakes.without_forks)} of the {count(fakes.suspects_all)} flagged in all have no forks.
+          Not everything with a snout is a pig. Of the projects created in {month} with 50 stars or more, {count(fakes.suspects)} set off our malware screen. The usual bait poses as a popular app, with stars to match. {count(fakes.without_forks)} of the {count(fakes.suspects_all)} flagged in all have no forks.
         </p>
-        <p>Only projects with at most two forks were screened. The percentages show flags among all collected repositories in each group; flags are a suspicion, not proof, and the true malware rate is unknown.</p>
+        <p>A flag is a suspicion, not proof. We only screened projects with at most two forks, and the percentages are of all the new projects we collected, so nobody knows the true rate.</p>
         <button className="button" onClick={onSuspects}>
           See the suspects
         </button>

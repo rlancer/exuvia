@@ -20,6 +20,21 @@ export function pageOf(hash: string): Page {
   return named[1] === "project" ? { at: "project", repo: value } : { at: "year", owner: value };
 }
 
+/** What the browser's tab says. */
+export function titleOf(page: Page): string {
+  const names = { slopdex: "The Slopdex", suspects: "Suspected malware", how: "How we know" };
+  switch (page.at) {
+    case "report":
+      return "The Sloppies";
+    case "project":
+      return `${page.repo} · The Slopdex`;
+    case "year":
+      return `${page.owner ? `${page.owner}’s` : "Your"} Year in Slop · The Sloppies`;
+    default:
+      return `${names[page.at]} · The Sloppies`;
+  }
+}
+
 export function hashOf(page: Page): string {
   switch (page.at) {
     case "report":

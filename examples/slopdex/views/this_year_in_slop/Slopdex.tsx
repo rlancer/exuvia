@@ -56,7 +56,7 @@ export function Slopdex({ all, ask, onAsk }: { all: Specimen[] | null; ask: Ask;
     <section className="slopdex">
       <div className="top">
         <h1>The Slopdex</h1>
-        <p>Projects with 50 stars or more, created since 2025, with agent credit on at least half their recent eligible commits.</p>
+        <p>Every project we found that was created since 2025, has 50 stars or more, and carries an agent’s mark on at least half its recent commits.</p>
       </div>
       <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
         <label className="find">
