@@ -17,7 +17,7 @@ JSON output downloads as `.json`.
   view's header. A view can add its own buttons with `download()` (see
   "Rendering a view").
 - **Code, as a .zip:** the whole project (**Download code** in the project's
-  menu, the chevron beside its name, or the button beside the Files tab's filter), one node with the `lib/`
+  menu, the chevron beside its name, or the button beside the Code tab's filter), one node with the `lib/`
   helpers it imports (the node's header), or one view (the view's header).
   The archive holds the nodes, helpers, views and documents (`docs/`) with `exuvia.json`,
   `pyproject.toml`, `uv.lock`, `package.json`, `AGENTS.md` and `README.md` when present;

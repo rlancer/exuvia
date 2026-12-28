@@ -24,6 +24,10 @@
  *   uv run exuvia init /tmp/my-research && uv run exuvia serve /tmp/my-research --port 7433
  *   node tools/capture.mjs tutorial http://127.0.0.1:7433      -> tutorial-graph, tutorial-view
  *
+ *   # an empty project: a folder of made-up contracts, dropped on it as a person would
+ *   mkdir /tmp/audit && uv run exuvia serve /tmp/audit --port 7435
+ *   node tools/capture.mjs files http://127.0.0.1:7435         -> folder
+ *
  *   # a scratch copy of the soccer example, run, with an agent key set: what the product pages show close up
  *   cp -r ../examples/world_soccer /tmp/soccer && uv run exuvia run /tmp/soccer && uv run exuvia serve /tmp/soccer --port 7434
  *   node tools/capture.mjs showcase http://127.0.0.1:7434
@@ -65,8 +69,8 @@ const option = (name, fallback) => (flags.includes(`--${name}`) ? flags[flags.in
 // per CSS pixel: 2 by default (2880x1800), 3 for 4320x2700. The layout is the same 1440x900 either way.
 const SHOTS = path.resolve(option("out", path.join(SITE, "src/assets/shots")));
 const SCALE = +option("scale", 2);
-if (!["app", "hub", "tutorial", "showcase", "loops", "cards"].includes(mode) || !address) {
-  console.error("usage: node tools/capture.mjs app <exuvia url> [--no-agent] | hub <hub url> | tutorial <exuvia url> | showcase <exuvia url> [--no-agent] | loops <site url> | cards <site url>");
+if (!["app", "hub", "tutorial", "files", "showcase", "loops", "cards"].includes(mode) || !address) {
+  console.error("usage: node tools/capture.mjs app <exuvia url> [--no-agent] | hub <hub url> | tutorial <exuvia url> | files <exuvia url> | showcase <exuvia url> [--no-agent] | loops <site url> | cards <site url>");
   process.exit(2);
 }
 const base = address.replace(/\/+$/, "");
@@ -223,7 +227,7 @@ async function app() {
   await page.keyboard.press("Escape");
 
   // Files: every node, helper and view file in one tree, with a helper open.
-  await tab(page, "Files").click();
+  await tab(page, "Code").click();
   await page.getByText("stats.py", { exact: true }).click();
   await page.getByText("annualized_vol").first().waitFor();
   await shot(page, "files");
@@ -234,7 +238,7 @@ async function app() {
   await page.frameLocator("iframe").locator("body *").first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(1500);
   await shot(page, "views");
-  await page.getByRole("tab", { name: /^Code/ }).click();
+  await page.getByRole("tab", { name: /^Code/ }).first().click(); // the view's, before the side panel's
   await page.getByRole("button", { name: "App.tsx" }).click();
   await shot(page, "view-code");
 
@@ -596,6 +600,49 @@ async function tutorial() {
   await shot(page, "tutorial-view");
 }
 
+// -- a folder of files -----------------------------------------------------------
+
+async function files() {
+  const page = await workbench();
+  const paper = await (await browser.newContext()).newPage();
+  const pdf = async (name, ...pages) => {
+    await paper.setContent(pages.map((p) => `<div style="font: 13pt/1.6 sans-serif; break-after: page">${p}</div>`).join(""));
+    return { name, mimeType: "application/pdf", buffer: await paper.pdf({ format: "A4" }) };
+  };
+  const rates = ["lane,carrier,rate_eur,valid_from", ...["Oslo", "Gothenburg", "Aarhus", "Tallinn"].flatMap((to, i) => ["Northwind", "Halden"].map((c, j) => `Hamburg to ${to},${c},${410 + i * 55 + j * 18},2027-01-01`))].join("\n");
+  const first = [
+    await pdf("Northwind terms.pdf", "<h1>Northwind Freight</h1><p>Payment is due thirty days from the date of the invoice.</p>", "<p>Either party may end this agreement with sixty days of notice.</p>"),
+    await pdf("Halden terms.pdf", "<h1>Halden Shipping</h1><p>Payment is due forty five days from the date of the invoice.</p>", "<p>This agreement renews each year unless either party objects.</p>"),
+    await pdf("Insurance certificate.pdf", "<h1>Cargo insurance</h1><p>Covers goods in transit to EUR 2,000,000.</p>"),
+    { name: "Freight rates.csv", mimeType: "text/csv", buffer: Buffer.from(rates) },
+    { name: "Meeting notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Supplier review\n\nAsk Halden why their invoices fall due later than the others.") },
+  ];
+  const amended = await pdf("Northwind terms.pdf", "<h1>Northwind Freight</h1><p>Payment is due forty days from the date of the invoice, as amended.</p>", "<p>Either party may end this agreement with sixty days of notice.</p>");
+  const add = async (button, given, confirm) => {
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: button }).first().click();
+    await (await chooser).setFiles(given);
+    await confirm();
+  };
+  await page.goto(base);
+  await add("Add files", first, async () => {
+    await page.getByRole("textbox", { name: "Folder" }).fill("contracts");
+    await page.getByRole("button", { name: "Add 5 files" }).click();
+    await page.getByRole("button", { name: "Just keep them" }).click();
+  });
+  await api("POST", "/api/folders/contracts/table", { file: "Freight rates.csv", name: "freight_rates" });
+  await api("POST", "/api/folders/contracts/text", { name: "contracts_text" });
+  await runStale();
+  await page.goto(`${base}/#data/contracts`);
+  await add("Add files", [amended], () => page.getByRole("dialog").getByRole("button", { name: "Add 1 file" }).click());
+  await page.getByText("version 2", { exact: false }).first().waitFor();
+  await runStale();
+  await page.reload();
+  await page.getByRole("textbox", { name: "Search in the files" }).waitFor();
+  await page.mouse.move(700, 880);
+  await shot(page, "folder");
+}
+
 // -- showcase: a real project, close up ----------------------------------------------
 
 /** A node that posts to the timeline, so there is something on it. */
@@ -865,7 +912,7 @@ async function cards() {
 // Last, so every constant above is defined before a mode runs.
 const browser = await launch();
 try {
-  await { app, hub, tutorial, showcase, loops, cards }[mode]();
+  await { app, hub, tutorial, files, showcase, loops, cards }[mode]();
 } finally {
   await browser.close();
 }

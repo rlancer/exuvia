@@ -103,7 +103,8 @@ const styles = stylex.create({
   a page of its own (Schedule and Storage, which lead back to Settings).
 - **A project with nothing in it** (no node, no view) shows
   `src/StartPanel.tsx` in place of the canvas and the inspector: one
-  question, the agent's box, and the two ways to start by hand. What needs a
+  question, the agent's box, and the ways to start by hand (files, a step, a
+  source). What needs a
   node (New node in the bar, the query, the runs) and the side panel wait
   for the first one. Don't add to it what can wait too.
 - **One primary action per region** (`variant="primary"`): Run stale in the

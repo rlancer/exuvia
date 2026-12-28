@@ -21,7 +21,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { api, type Folder, type FolderFile, type GraphNode } from "./api";
 import { TableDialog, useMakeText } from "./AddFiles";
 import { saveUrl } from "./download";
-import { fileKey, filesText, isDocument, isSpreadsheet, pagesText, pickFiles } from "./folders";
+import { fieldsPrompt, fileKey, filesText, isDocument, isSpreadsheet, pagesText, pickFiles } from "./folders";
 import { IconChevronLeft, IconDownload, IconFile, IconFolder, IconSearch, IconUpload, IconWindow } from "./icons";
 import { DataTable } from "./NodeOutput";
 import { notifyError } from "./toast";
@@ -142,7 +142,7 @@ function ReadBy({ names, nodes, onOpen, onOpenNode }: { names: string[] } & Pick
 }
 
 /** A folder of files: what is in it, how to add to it, and what is made of it. */
-export function FolderPane(props: Goes & { onQuery: () => void }) {
+export function FolderPane(props: Goes & { onQuery: () => void; /** Ask the agent; undefined when it is off for this person. */ onAskAI?: (prompt: string) => void }) {
   const { node, nodes, canEdit } = props;
   const { folder, error, reload } = useFolder(node);
   const [find, setFind] = useState("");
@@ -248,7 +248,8 @@ export function FolderPane(props: Goes & { onQuery: () => void }) {
             alignment="end"
             items={[
               ...(canEdit && sheets.length ? [{ id: "table", label: "Use a spreadsheet as a table", onClick: () => setTable(sheets) }] : []),
-              ...(canEdit && documents ? [{ id: "text", label: "Make the files searchable", onClick: () => void text.make(node.name) }] : []),
+              ...(canEdit && documents && !folder?.searched_by ? [{ id: "text", label: "Make the files searchable", onClick: () => void text.make(node.name) }] : []),
+              ...(canEdit && documents && props.onAskAI ? [{ id: "fields", label: "Pull out key fields", onClick: () => props.onAskAI?.(fieldsPrompt(node.name)) }] : []),
               { id: "query", label: "Query the list of files", onClick: props.onQuery },
             ]}
           />

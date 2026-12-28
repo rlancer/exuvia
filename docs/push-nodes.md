@@ -220,6 +220,8 @@ none is, it starts nothing and names no nodes, as a push on its own does.
 
 ## Uploading versioned source files
 
+For files a person adds by hand, use a folder: see [Files](files.md).
+
 Push nodes and scoped publishers can attach untouched source files (PDF,
 DOCX, XLSX, CSV, PPTX, EML, MSG, images, or any binary) to a push run via
 `exuvia.push_file(...)` or `POST /api/nodes/{name}/files`. Pass `?stage=true`

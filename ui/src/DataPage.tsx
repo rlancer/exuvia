@@ -59,6 +59,7 @@ export default function DataPage(props: {
   canEdit: boolean;
   canConnect?: boolean;
   canPrompt: boolean;
+  onAskAI: (prompt: string) => void;
   onTable: (table: string | null) => void;
   onSource: (source: string | null) => void;
   onEnvironment: (name?: string) => void;
@@ -306,7 +307,7 @@ export default function DataPage(props: {
             return place.file ? (
               <FilePane key={table} file={place.file} {...goes} />
             ) : (
-              <FolderPane key={folder.name} {...goes} onQuery={() => addQuery(firstRows(folder.name), folder.name)} />
+              <FolderPane key={folder.name} {...goes} onAskAI={props.canPrompt ? props.onAskAI : undefined} onQuery={() => addQuery(firstRows(folder.name), folder.name)} />
             );
           })()
         ) : table ? (

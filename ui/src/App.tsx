@@ -1071,6 +1071,7 @@ export function Workbench() {
                     canEdit={canEdit}
                     canConnect={canRun}
                     canPrompt={agent.ask}
+                    onAskAI={askAI}
                     onTable={(t) => setMode("data", t)}
                     onSource={openSource}
                     onEnvironment={(name) => setEnvOpen(name ? { name } : {})}

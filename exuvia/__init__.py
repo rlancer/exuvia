@@ -108,7 +108,7 @@ def node(
             ``added_at``). A node reading it opens one with
             :func:`exuvia.open_file`, reads a spreadsheet with
             :func:`exuvia.read_table` and its text with
-            :func:`exuvia.read_text`; :func:`exuvia.changed_files` gives only
+            :func:`exuvia.read_pages`; :func:`exuvia.changed_files` gives only
             those it has not read yet. Like a push node it is never run.
         runs_on: the label of the runners that run this node, instead of the
             project's executor: ``exuvia runner --label <label>`` on a

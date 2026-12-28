@@ -305,7 +305,7 @@ export function AddFiles(props: AddingTo & {
             And {filesText(left)} more
           </Text>
         )}
-        {readBy.length > 0 && (
+        {readBy.length > 0 && (going.length > 0 || waiting) && (
           <CheckboxInput label="Run what reads this folder" description={`${readBy.join(", ")}, and what follows from ${readBy.length === 1 ? "it" : "them"}`} value={runs} isDisabled={sending} onChange={setRuns} />
         )}
         {sending && <ProgressBar label={sent < total ? `Sending: ${fmtBytes(sent)} of ${fmtBytes(total)}` : "Adding them to the folder"} value={sent} max={total || 1} isIndeterminate={sent >= total} />}

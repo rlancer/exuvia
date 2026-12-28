@@ -53,6 +53,7 @@ ORDER: tuple[str, ...] = (
     "keys.md",
     "state.md",
     "progress.md",
+    "files.md",
     "data-sources.md",
     "attach.md",
     "push-nodes.md",
