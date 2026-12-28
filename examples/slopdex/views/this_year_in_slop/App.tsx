@@ -107,12 +107,12 @@ export default function App() {
     <main className="slop" onClick={onLink}>
       <Site onMade={toMade} />
       <nav>
-        <button className="name" onClick={() => turnTo({ at: "report" })} aria-label="Slopdex">
-          <Snout /> <span>Slopdex</span>
+        <button className="name" onClick={() => turnTo({ at: "report" })} aria-label="The Sloppies">
+          <Snout /> <span>The Sloppies</span>
         </button>
         <span>
-          {tab("report", "This Year in Slop", { at: "report" })}
-          {tab("slopdex", "Browse", { at: "slopdex", ask: ALL })}
+          {tab("report", "Winners", { at: "report" })}
+          {tab("slopdex", "The Slopdex", { at: "slopdex", ask: ALL })}
           {tab("year", "Your year", { at: "year", owner: "" })}
         </span>
       </nav>

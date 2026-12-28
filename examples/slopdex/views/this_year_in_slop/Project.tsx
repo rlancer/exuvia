@@ -1,13 +1,17 @@
 import { useMemo, useState } from "react";
-import { awardOf } from "./Awards";
 import type { Curve, Specimen } from "./data";
 import { agentsOf, count, dateOf, firstRelease, labelOf, monthOf, ownerOf, projectUrl, siteUrl, some } from "./data";
 import { hashOf } from "./pages";
+import { awardOf, picks } from "./picks";
 import { Share } from "./Share";
 import built from "./ai-built.svg";
 import heavy from "./ai-heavy.svg";
+import diamond from "./sloppy-diamond.svg";
+import runnerUp from "./sloppy-runner-up.svg";
+import winner from "./sloppy-winner.svg";
 
 const DAY = 86_400_000;
+const WON = { diamond, winner, "runner-up": runnerUp };
 const pageHref = (repo: string) => hashOf({ at: "project", repo });
 
 function GitHub({ repo, children }: { repo: string; children: string }) {
@@ -113,7 +117,7 @@ export function Project({ all, curves, repo }: { all: Specimen[] | null; curves:
       <div className="specimen">
         {award && (
           <p className="award">
-            {award}, This Year in Slop 2026
+            {award.title}, The Sloppies {picks.year}
           </p>
         )}
         <h1>
@@ -146,7 +150,7 @@ export function Project({ all, curves, repo }: { all: Specimen[] | null; curves:
           <a className="button dark" href={`https://github.com/${p.repo}`} target="_blank" rel="noopener noreferrer">
             Open on GitHub
           </a>
-          <Share label="Share this specimen" text={`${p.repo} is in the Slopdex`} url={projectUrl(p)} />
+          <Share label="Share this specimen" text={award ? `${p.repo}: ${award.title}, The Sloppies ${picks.year}` : `${p.repo} is in the Slopdex`} url={projectUrl(p)} />
         </p>
         <p className="note">Authors are distinct recent identities after agent accounts are excluded. “Mark changes” counts how often a commit with an agent’s mark followed one without, or the other way round, in the newest 100.</p>
       </div>
@@ -211,12 +215,15 @@ function Stars({ curve }: { curve: Curve }) {
 
 function Badge({ p }: { p: Specimen }) {
   const [said, setSaid] = useState("");
-  const code = `[![Slopdex: ${labelOf(p)}](${siteUrl()}badge/${labelOf(p).toLowerCase()}.svg)](${projectUrl(p)})`;
+  const award = awardOf(p.repo);
+  const name = award ? `The Sloppies ${picks.year}: ${award.title}` : `Slopdex: ${labelOf(p)}`;
+  const file = award ? `sloppy-${award.badge}` : labelOf(p).toLowerCase();
+  const code = `[![${name}](${siteUrl()}badge/${file}.svg)](${projectUrl(p)})`;
   return (
     <div className="badge">
       <h2>Is it yours?</h2>
-      <p>Wear it with pride. This goes in the README:</p>
-      <img src={p.built ? built : heavy} alt={`Slopdex: ${labelOf(p)}`} height="20" />
+      <p>{award ? "It won a badge. This goes in the README:" : "Wear it with pride. This goes in the README:"}</p>
+      <img src={award ? WON[award.badge] : p.built ? built : heavy} alt={name} height="20" />
       <code>{code}</code>
       <p className="buttons">
         <button

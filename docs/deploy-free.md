@@ -21,8 +21,8 @@ up around the Earth since 1957,
 taxi rides in a city drawn by their GPS spots,
 [What could go wrong](https://exuvia.run/demos/sec-research/), the risks 24 big
 companies have reported to investors since 2021, and
-[This Year in Slop](https://exuvia.run/demos/slopdex/), the projects AI agents
-built on GitHub.
+[The Sloppies](https://exuvia.run/demos/slopdex/), the awards for projects
+made with AI agents on GitHub.
 
 ## Set it up
 

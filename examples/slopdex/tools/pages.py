@@ -1,4 +1,4 @@
-"""Adds to a published Slopdex what a view can't make: a page with a picture for each project with 1,000 stars or more, and the README badges.
+"""Adds to a published Slopdex what a view can't make: a page with a picture for each project with 1,000 stars or more or an award, and the README badges.
 
     uv run --with pillow python examples/slopdex/tools/pages.py <project> <published folder> [address]
 
@@ -11,6 +11,7 @@ fetches that by its whole address.
 from __future__ import annotations
 
 import html
+import json
 import re
 import shutil
 import sys
@@ -20,7 +21,19 @@ from pathlib import Path
 VIEW = Path(__file__).resolve().parent.parent / "views" / "this_year_in_slop"
 STARS = 1000  # OWN_PAGE in the view's data.ts
 NAME = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
-INK, PIG, WHITE, SCREEN = "#2b0b22", "#ffaccd", "#ffffff", "#c6ff4a"
+INK, PIG, WHITE, SCREEN, GOLD = "#2b0b22", "#ffaccd", "#ffffff", "#c6ff4a", "#ffc933"
+BADGES = ("ai-built", "ai-heavy", "sloppy-diamond", "sloppy-winner", "sloppy-runner-up")
+
+
+def awards() -> dict[str, str]:
+    """What each project won at The Sloppies, from the view's awards.json."""
+    picks = json.loads((VIEW / "awards.json").read_text(encoding="utf-8"))
+    won = {picks["top"]["repo"]: picks["top"]["award"]}
+    for c in picks["categories"]:
+        won[c["winner"]["repo"]] = f"Winner, {c['name']}"
+        won |= {r["repo"]: f"Runner-up, {c['name']}" for r in c["runners"]}
+    return {repo: f"{award} · The Sloppies {picks['year']}" for repo, award in won.items()}
+
 
 PAGE = """<!doctype html>
 <html lang="en">
@@ -50,7 +63,7 @@ PICTURE = """<meta property="og:url" content="{address}">
 
 def page(p: dict, base: str | None) -> str:
     """The page of one project. Its description is a stranger's words, so everything is escaped."""
-    title = html.escape(f"{p['repo']} in the Slopdex")
+    title = html.escape(f"{p['repo']}: {p['award']}" if p.get("award") else f"{p['repo']} in the Slopdex")
     about = html.escape(p["about"] or f"{'AI-built' if p['built'] else 'AI-heavy'}, with {p['stars']:,} stars.")
     picture = PICTURE.format(address=html.escape(f"{base}p/{p['repo']}/"), title=title) if base else ""
     return PAGE.format(title=title, about=about, repo=html.escape(p["repo"]), picture=picture)
@@ -78,6 +91,10 @@ def card(p: dict, to: Path) -> None:
     for x in (78, 98):
         d.ellipse((x - 4, 60, x + 4, 76), fill=INK)
     d.text((132, 68), "Slopdex", font=fonts("bowlby", 34), fill=INK, anchor="lm")
+    if p.get("award"):
+        font = fonts("hanken", 30, 700)
+        d.rounded_rectangle((1140 - font.getlength(p["award"]) - 48, 42, 1140, 94), 26, fill=GOLD, outline=INK, width=4)
+        d.text((1116, 68), p["award"], font=font, fill=INK, anchor="rm")
     d.text((60, 176), f"{owner}/", font=fonts("hanken", 38, 600), fill=INK, anchor="ls")
     d.text((60, 268), name, font=fit(name, 92, 1080), fill=INK, anchor="ls")
     label = "AI-built" if p["built"] else "AI-heavy"
@@ -110,16 +127,17 @@ def main(project: Path, out: Path, base: str | None) -> None:
 
     ws = Workspace(project)
     try:
-        sql = f"select repo, built, stars, agents, marked_pct, first_month, created, about from specimens where stars >= {STARS}"
+        sql = "select repo, built, stars, agents, marked_pct, first_month, created, about from specimens"
         projects = pa.ipc.open_stream(b"".join(ws.query_arrow(sql))).read_all().to_pylist()
     finally:
         ws.store.close()
-    projects = [p for p in projects if NAME.fullmatch(p["repo"])]
+    won = awards()
+    projects = [p | {"award": won.get(p["repo"])} for p in projects if NAME.fullmatch(p["repo"]) and (p["stars"] >= STARS or p["repo"] in won)]
     shutil.rmtree(out / "p", ignore_errors=True)
     with ProcessPoolExecutor() as pool:
         list(pool.map(make, [(p, out, base) for p in projects], chunksize=20))
     (out / "badge").mkdir(exist_ok=True)
-    for label in ("ai-built", "ai-heavy"):
+    for label in BADGES:
         shutil.copyfile(VIEW / f"{label}.svg", out / "badge" / f"{label}.svg")
     print(f"{len(projects)} projects with a page of their own, and the badges")
 

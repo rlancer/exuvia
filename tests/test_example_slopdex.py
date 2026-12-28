@@ -527,5 +527,10 @@ def test_the_picked_winners_are_apart_from_the_candidates():
     repos = [p["repo"] for p in named]
     assert len(repos) == len(set(repos)) and all(re.fullmatch(r"[\w.-]+/[\w.-]+", r) for r in repos)
     assert all(p["name"] and p["why"] for p in named)
+    # Each award has a badge, and a name on the picture of the project's page.
+    spec = importlib.util.spec_from_file_location("slopdex_pages", EXAMPLE / "tools" / "pages.py")
+    pages = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pages)
+    assert set(pages.awards()) == set(repos) and all((view / f"{b}.svg").exists() for b in pages.BADGES)
     # The candidates stay out of what the site serves.
     assert "awards" not in json.loads((view / "view.json").read_text(encoding="utf-8"))["reads"]

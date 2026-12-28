@@ -1,8 +1,8 @@
 # Slopdex
 
 Slopdex measures public agent credits in recent GitHub commits and describes
-how active repositories were in their first month. *This Year in Slop* is its
-yearly report. The name is a joke. Nobody’s work is scored.
+how active repositories were in their first month. *The Sloppies* are its
+yearly awards and report. The name is a joke. Nobody’s work is scored.
 
 The [catalogue](https://github.com/rlancer/exuvia/releases/tag/slopdex-data)
 covers public non-fork repositories created since January 2025 with at least
@@ -101,13 +101,14 @@ and their share of the catalogue cannot estimate malware prevalence.
 ## The web app
 
 It is live at [exuvia.run/demos/slopdex](https://exuvia.run/demos/slopdex/).
-`views/this_year_in_slop` is the yearly report, *This Year in Slop*, the
+`views/this_year_in_slop` is *The Sloppies*, the yearly awards and report, the
 catalogue itself, to search and sort, and the list of suspected malware, whose
 names are text and never links.
 
 The winners in the report are picked by hand and kept in
 `views/this_year_in_slop/awards.json`. They are favourites, not the top of the
-`awards` node, and one that leaves the catalogue leaves the page.
+`awards` node, and one that leaves the catalogue leaves the page. Say “Sloppy
+winner”, never “sloppy project”.
 
 | Node | What it is for |
 |---|---|
@@ -129,7 +130,7 @@ uvx exuvia serve .
 Every project has a page (`#project=owner/name`), and every owner a *Year in
 Slop* (`#year=owner`) with a picture to save. A link to one of them shows the
 report's picture where it is shared. `tools/pages.py` gives the projects with
-1,000 stars or more a page with a picture of their own, and makes the README
+1,000 stars or more, and the winners, a page with a picture of their own, and makes the README
 badges. It runs after `exuvia publish-view`, on the folder that made:
 
 ```bash

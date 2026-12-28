@@ -2,7 +2,9 @@ import { useState, type ReactNode } from "react";
 import { Awards } from "./Awards";
 import type { Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen } from "./data";
 import { count, dateOf, monthName, monthOf, siteUrl } from "./data";
-import { Impostor, PigAtTerminal } from "./Pig";
+import { Mark } from "./Exuvia";
+import { Impostor, PigAtTerminal, Trophy } from "./Pig";
+import { picks } from "./picks";
 import { Race } from "./Race";
 import { Share } from "./Share";
 
@@ -33,30 +35,39 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
     <>
       <section className="hero">
         <div className="words">
-          <h1>
+          <h1>The Sloppies {picks.year}</h1>
+          <p className="presented">
+            Presented by{" "}
+            <a href="https://exuvia.run/">
+              <Mark />
+              exuvia
+            </a>
+          </p>
+          <p className="tagline">
             They called it slop. <span>It shipped.</span>
-          </h1>
+          </p>
           <p>
-            GitHub gained <b>{c2026.marked}</b> projects in 2026 (of {c2026.total} with 50 stars or more, {c2026.pct}%) with an agent’s mark on at least half their recent commits. In 2025 it was {c2025.marked} of {c2025.total} ({c2025.pct}%). We went to observe them where they live.
+            The awards for the year’s most wonderful projects made with AI agents. One Diamond and five winners, chosen from the <b>{c2026.marked}</b> of 2026 in the Slopdex.
           </p>
           <p className="note">
             Public non-fork repositories through {dateOf(months[0].read_on)}, judged by up to 100 recent commits (merges and routine bots excluded). Marks can change over time — <a href="#how">see how we know and where signing falls short</a>.
           </p>
           <p className="buttons">
-            <a className="button dark" href="#arrivals">
-              Read the report
-            </a>
-            <a className="button" href="#awards">
+            <a className="button dark" href="#awards">
               Meet the winners
+            </a>
+            <a className="button" href="#arrivals">
+              Read the report
             </a>
             <button className="button" onClick={() => onBrowse()}>
               Browse the Slopdex
             </button>
           </p>
         </div>
-        <PigAtTerminal />
+        <Trophy />
       </section>
-      <Arrivals months={months} />
+      <Awards all={all} />
+      <Arrivals months={months} now={c2026} before={c2025} />
       <section className="pace">
         <div className="words">
           <h2>It does not appear to sleep</h2>
@@ -99,7 +110,6 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
       <Games months={facts.games} />
       <Languages shifts={facts.shifts} onLanguage={onBrowse} />
       <Impostors fakes={facts.fakes} onSuspects={onSuspects} />
-      <Awards all={all} />
       <section className="onward">
         <PigAtTerminal asleep />
         <div className="words">
@@ -112,7 +122,7 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             <a className="button" href="#year">
               See your own year
             </a>
-            <Share label="Share the report" text="They called it slop. It shipped." url={siteUrl()} />
+            <Share label="Share the Sloppies" text={`The Sloppies ${picks.year}. They called it slop. It shipped.`} url={siteUrl()} />
           </p>
         </div>
       </section>
@@ -191,7 +201,13 @@ function Months<M extends { month: string }>({ months, parts, step, reading, chi
   );
 }
 
-function Arrivals({ months }: { months: Month[] }) {
+interface Cohort {
+  marked: string;
+  total: string;
+  pct: string;
+}
+
+function Arrivals({ months, now, before }: { months: Month[]; now: Cohort; before: Cohort }) {
   const total = (m: Month) => m.ai_built + m.ai_heavy;
   const top = months.reduce((a, b) => (total(b) > total(a) ? b : a));
   return (
@@ -200,6 +216,9 @@ function Arrivals({ months }: { months: Month[] }) {
         <h2>The population is growing</h2>
         <p>
           In {monthOf(months[0].month)}, {count(total(months[0]))} of them were born. In {monthOf(top.month)}, {count(total(top))}. Nobody is quite sure what they eat.
+        </p>
+        <p>
+          In all, GitHub gained <b>{now.marked}</b> projects in 2026 (of {now.total} with 50 stars or more, {now.pct}%) with an agent’s mark on at least half their recent commits. In 2025 it was {before.marked} of {before.total} ({before.pct}%). We went to observe them where they live.
         </p>
       </div>
       <Months

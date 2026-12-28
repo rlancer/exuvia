@@ -1,23 +1,8 @@
 import type { Specimen } from "./data";
 import { count, labelOf } from "./data";
 import { hashOf } from "./pages";
-import picks from "./awards.json";
-
-interface Pick {
-  repo: string;
-  name: string;
-  why: string;
-}
-
-/** What a project was given, for its own page. */
-export function awardOf(repo: string): string | null {
-  if (picks.top.repo === repo) return picks.top.award;
-  for (const c of picks.categories) {
-    if (c.winner.repo === repo) return `Winner, ${c.name}`;
-    if (c.runners.some((r) => r.repo === repo)) return `Runner-up, ${c.name}`;
-  }
-  return null;
-}
+import type { Pick } from "./picks";
+import { picks } from "./picks";
 
 function Name({ pick }: { pick: Pick }) {
   return <a href={hashOf({ at: "project", repo: pick.repo })}>{pick.name}</a>;
@@ -37,19 +22,23 @@ export function Awards({ all }: { all: Specimen[] | null }) {
   const found = (pick: Pick) => all.find((p) => p.repo === pick.repo);
   const top = found(picks.top);
   return (
-    <section className="dark awards" id="awards">
+    <section className="awards" id="awards">
       <div className="words">
-        <h2>And now, the rare ones</h2>
-        <p>Most sightings are counted. These were chosen. They are our favourites of 2026, for being wonderful and not for being big.</p>
+        <h2>Observe the winners</h2>
+        <p>Most sightings are counted. These were chosen, for being wonderful and not for being big. Each may call itself a Sloppy winner, and few creatures can.</p>
       </div>
       {top && (
         <article className="diamond">
-          <h3>{picks.top.award}</h3>
-          <p className="winner">
-            <Name pick={picks.top} />
-          </p>
-          <p>{picks.top.why}</p>
-          <Line p={top} />
+          <div>
+            <h3>{picks.top.award}</h3>
+            <p className="winner">
+              <Name pick={picks.top} />
+            </p>
+          </div>
+          <div>
+            <p>{picks.top.why}</p>
+            <Line p={top} />
+          </div>
         </article>
       )}
       <div className="categories">
@@ -88,7 +77,7 @@ export function Awards({ all }: { all: Specimen[] | null }) {
           );
         })}
       </div>
-      <p className="note">Picked by hand from the AI-built and AI-heavy projects created in 2026. We went by what each project says and shows of itself, and did not test them. It is a matter of taste, not a ranking.</p>
+      <p className="note">Picked by hand from the AI-built and AI-heavy projects created in {picks.year}. We went by what each project says and shows of itself, and did not test them. It is a matter of taste, not a ranking.</p>
     </section>
   );
 }
