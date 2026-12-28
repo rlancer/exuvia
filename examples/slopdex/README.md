@@ -105,6 +105,10 @@ It is live at [exuvia.run/demos/slopdex](https://exuvia.run/demos/slopdex/).
 catalogue itself, to search and sort, and the list of suspected malware, whose
 names are text and never links.
 
+The winners in the report are picked by hand and kept in
+`views/this_year_in_slop/awards.json`. They are favourites, not the top of the
+`awards` node, and one that leaves the catalogue leaves the page.
+
 | Node | What it is for |
 |---|---|
 | `arrivals` | AI-built and AI-heavy projects by month. |

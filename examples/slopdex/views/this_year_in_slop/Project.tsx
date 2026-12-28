@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { awardOf } from "./Awards";
 import type { Curve, Specimen } from "./data";
 import { agentsOf, count, dateOf, firstRelease, labelOf, monthOf, ownerOf, projectUrl, siteUrl, some } from "./data";
 import { hashOf } from "./pages";
@@ -105,10 +106,16 @@ export function Project({ all, curves, repo }: { all: Specimen[] | null; curves:
       </section>
     );
   const [owner, name] = p.repo.split("/");
+  const award = awardOf(p.repo);
   const curve = curves?.find((c) => c.repo === p.repo);
   return (
     <section className="sheet">
       <div className="specimen">
+        {award && (
+          <p className="award">
+            {award}, This Year in Slop 2026
+          </p>
+        )}
         <h1>
           <a href={hashOf({ at: "year", owner })}>{owner}/</a>
           {name}

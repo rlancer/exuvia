@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import type { Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift } from "./data";
+import { Awards } from "./Awards";
+import type { Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen } from "./data";
 import { count, dateOf, monthName, monthOf, siteUrl } from "./data";
 import { Impostor, PigAtTerminal } from "./Pig";
 import { Race } from "./Race";
@@ -17,7 +18,7 @@ export interface Facts {
 
 const inYear = (months: Month[], year: string) => months.filter((m) => m.month.startsWith(year)).reduce((n, m) => n + m.ai_built + m.ai_heavy, 0);
 
-export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse: (language?: string) => void; onSuspects: () => void }) {
+export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all: Specimen[] | null; onBrowse: (language?: string) => void; onSuspects: () => void }) {
   const { months, pace, racers, starts } = facts;
   const [was, is] = pace;
   const cohort = (year: string) => {
@@ -44,6 +45,9 @@ export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse
           <p className="buttons">
             <a className="button dark" href="#arrivals">
               Read the report
+            </a>
+            <a className="button" href="#awards">
+              Meet the winners
             </a>
             <button className="button" onClick={() => onBrowse()}>
               Browse the Slopdex
@@ -95,6 +99,7 @@ export function Report({ facts, onBrowse, onSuspects }: { facts: Facts; onBrowse
       <Games months={facts.games} />
       <Languages shifts={facts.shifts} onLanguage={onBrowse} />
       <Impostors fakes={facts.fakes} onSuspects={onSuspects} />
+      <Awards all={all} />
       <section className="onward">
         <PigAtTerminal asleep />
         <div className="words">

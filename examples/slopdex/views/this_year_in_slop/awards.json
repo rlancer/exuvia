@@ -1,0 +1,54 @@
+{
+  "top": {
+    "award": "Diamond of the Year",
+    "repo": "cpaczek/skylight",
+    "name": "Skylight",
+    "why": "It puts the planes passing overhead on your ceiling as they pass, from a small radio receiver, with the sun, the moon, the stars and the space station behind them."
+  },
+  "categories": [
+    {
+      "name": "Field Notes",
+      "about": "Nature and science",
+      "winner": { "repo": "dopeytree/birdsong", "name": "Birdsong", "why": "Draws the birds a listening station has heard as one plate of 1800s-style illustrations. Whoever sang the most is drawn the largest." },
+      "runners": [
+        { "repo": "DenisSergeevitch/desktop-fly", "name": "Desktop Fly", "why": "A fruit fly on your desktop, driven by a simulation of part of a real fly’s brain map." },
+        { "repo": "samerps/KiTherm", "name": "KiTherm", "why": "Shows where a circuit board will get hot before anybody makes it." }
+      ]
+    },
+    {
+      "name": "It Has a Body",
+      "about": "Hardware and robots",
+      "winner": { "repo": "pollen-robotics/microduck", "name": "Microduck", "why": "A very small duck on two legs. It walks, it rolls, it picks things up, and it gets back on its feet." },
+      "runners": [
+        { "repo": "wilbowes/EchoMuse", "name": "EchoMuse", "why": "A second life for old Amazon Echoes, as voice assistants that answer to your own house." },
+        { "repo": "mikroverk/esp32sim", "name": "esp32sim", "why": "Runs real ESP32 firmware with no ESP32 in sight, even in a browser." }
+      ]
+    },
+    {
+      "name": "Made for Someone",
+      "about": "Built to help a person, or a community",
+      "winner": { "repo": "andygmassey/telephone-and-conversation-transcriber", "name": "Telephone and Conversation Transcriber", "why": "A small screen that writes down phone calls and conversation as they happen. It was built for one parent who is very deaf, and then shared with everybody." },
+      "runners": [
+        { "repo": "accius/openhamclock", "name": "OpenHamClock", "why": "Carries on for radio amateurs where the much-loved HamClock leaves off." }
+      ]
+    },
+    {
+      "name": "Whole Worlds",
+      "about": "Maps, planets and universes",
+      "winner": { "repo": "TecnaGamer/BeamNG.Earth", "name": "BeamNG.Earth", "why": "The Earth at full size, with its real hills, to drive across in BeamNG.drive." },
+      "runners": [
+        { "repo": "eshin087/gcdatlas", "name": "gcdatlas", "why": "From here to the edge of the observable universe, drawn in text characters." },
+        { "repo": "raguilar011095/planet_heightmap_generation", "name": "World Orogen", "why": "Grows planets in a browser, from their tectonic history up." }
+      ]
+    },
+    {
+      "name": "Because They Could",
+      "about": "Wonderful ideas that nobody asked for",
+      "winner": { "repo": "fzakaria/tabernetes", "name": "Tabernetes", "why": "A Kubernetes cluster whose machines are browser tabs. Close one, and its work moves to another." },
+      "runners": [
+        { "repo": "Tymec/holoburn", "name": "Holoburn", "why": "Burns 3D holograms onto blank DVDs." },
+        { "repo": "Shimku/OSoniPodNano", "name": "OSoniPodNano", "why": "Android, webOS and TempleOS, on an iPod nano." }
+      ]
+    }
+  ]
+}
