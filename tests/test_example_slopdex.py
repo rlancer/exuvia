@@ -421,6 +421,12 @@ def test_a_projects_page_shows_a_strangers_words_as_text():
     assert "<script" not in text and "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt; {repo}" in text
     assert 'content="https://slop.exuvia.run/p/a-b/c.d/card.png"' in text and 'url=../../../#project=a-b/c.d"' in text
     # Without an address there is no picture to name.
+    assert f'<link rel="icon" href="{pages.ICON}">' in text
+    # The front page gets the same icon, and words for its picture. It stops when there is nothing to change.
+    front = pages.front('<link rel="icon" href="data:old">\n<meta property="og:image" content="x">\n<meta property="og:image:alt" content="old">')
+    assert "old" not in front.replace("an old computer", "") and pages.ICON in front and "dinner jackets" in front
+    with pytest.raises(SystemExit):
+        pages.front("<title>no icon</title>")
     assert "og:image" not in pages.page(p | {"about": ""}, None) and "AI-built, with 1,234 stars." in pages.page(p | {"about": ""}, None)
     assert not pages.NAME.fullmatch('a/b"c') and not pages.NAME.fullmatch("a/../b")
     # The view leads to these pages for the same projects.

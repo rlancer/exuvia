@@ -1,4 +1,4 @@
-"""Adds to a published Slopdex what a view can't make: a page with a picture for each project with 1,000 stars or more or an award, and the README badges.
+"""Adds to a published Slopdex what a view can't make: a page with a picture for each project with 1,000 stars or more or an award, the README badges, and the snout as the tab's icon.
 
     uv run --with pillow python examples/slopdex/tools/pages.py <project> <published folder> [address]
 
@@ -17,11 +17,21 @@ import shutil
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from urllib.parse import quote
 
 VIEW = Path(__file__).resolve().parent.parent / "views" / "this_year_in_slop"
 STARS = 1000  # OWN_PAGE in the view's data.ts
 NAME = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
 INK, PIG, WHITE, SCREEN, GOLD = "#2b0b22", "#ffaccd", "#ffffff", "#c6ff4a", "#ffc933"
+# The snout of the page's own mark (Snout in Pig.tsx), on a square.
+ICON = "data:image/svg+xml," + quote(
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><rect width='40' height='40' rx='9' fill='#ffaccd'/>"
+    "<ellipse cx='20' cy='20' rx='16.5' ry='13' fill='#f4699f' stroke='#2b0b22' stroke-width='3.4'/>"
+    "<ellipse cx='14' cy='20' rx='2.8' ry='4.6' fill='#2b0b22'/><ellipse cx='26' cy='20' rx='2.8' ry='4.6' fill='#2b0b22'/></svg>",
+    safe="/:='<> ",
+).replace("<", "%3C").replace(">", "%3E")
+# What card.png shows, for somebody who can't see it: change it with the picture.
+SHOWS = "The Sloppies 2026. Made with agents. Judged by a pig. Beside the words, the film of the ceremony: a pig and an old computer, both in dinner jackets, on a stage."
 BADGES = ("ai-built", "ai-heavy", "sloppy-diamond", "sloppy-winner", "sloppy-runner-up")
 
 
@@ -42,6 +52,7 @@ PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <meta name="description" content="{about}">
+<link rel="icon" href="{icon}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Slopdex">
 <meta property="og:title" content="{title}">
@@ -66,7 +77,16 @@ def page(p: dict, base: str | None) -> str:
     title = html.escape(f"{p['repo']}: {p['award']}" if p.get("award") else f"{p['repo']} in the Slopdex")
     about = html.escape(p["about"] or f"{'AI-built' if p['built'] else 'AI-heavy'}, with {p['stars']:,} stars.")
     picture = PICTURE.format(address=html.escape(f"{base}p/{p['repo']}/"), title=title) if base else ""
-    return PAGE.format(title=title, about=about, repo=html.escape(p["repo"]), picture=picture)
+    return PAGE.format(title=title, about=about, repo=html.escape(p["repo"]), picture=picture, icon=ICON)
+
+
+def front(text: str) -> str:
+    """The front page as it was published, with what `publish-view` can't be told: its icon, whose it is and what its picture shows."""
+    text, icons = re.subn(r'<link rel="icon" href="[^"]*">', lambda _: f'<link rel="icon" href="{ICON}">\n<meta property="og:site_name" content="The Sloppies">', text, count=1)
+    text, alts = re.subn(r'(<meta property="og:image:alt" content=")[^"]*', lambda m: m[1] + html.escape(SHOWS), text, count=1)
+    if not icons or (not alts and "og:image" in text):
+        raise SystemExit("index.html has no icon, or a picture without words: has publish-view changed its tags?")
+    return text
 
 
 def card(p: dict, to: Path) -> None:
@@ -136,6 +156,9 @@ def main(project: Path, out: Path, base: str | None) -> None:
     shutil.rmtree(out / "p", ignore_errors=True)
     with ProcessPoolExecutor() as pool:
         list(pool.map(make, [(p, out, base) for p in projects], chunksize=20))
+    index = out / "index.html"
+    if "og:site_name" not in (text := index.read_text(encoding="utf-8")):
+        index.write_text(front(text), encoding="utf-8")
     (out / "badge").mkdir(exist_ok=True)
     for label in BADGES:
         shutil.copyfile(VIEW / f"{label}.svg", out / "badge" / f"{label}.svg")
