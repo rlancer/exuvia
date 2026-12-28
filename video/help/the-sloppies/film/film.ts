@@ -29,8 +29,8 @@ const hosts = (t: number, a: Pose, b: Pose, x = [610, 1310], s = 0.93) => `<elli
 /** The pictures the film is made of. So far the ones the look is judged by. */
 const SHOTS: Record<string, (t: number) => string> = {
   hello: (t) => `${theatre(t)}${beam(330, 430, 250, 0.8)}${beam(1590, 1490, 250, 0.8)}
-    ${text(960, 330, 112, "#fff", "The", `text-anchor="middle" stroke="${INK}" stroke-width="16" paint-order="stroke"`)}${text(960, 450, 132, GOLD, "Sloppies", `text-anchor="middle" stroke="${INK}" stroke-width="18" paint-order="stroke"`)}${text(960, 540, 72, LIME, "2026", `text-anchor="middle" stroke="${INK}" stroke-width="14" paint-order="stroke"`)}${plain(960, 600, 34, "#ffe3ee", "Presented by exuvia")}
-    ${hosts(t, { left: 10, right: 32, mouth: 0, look: 0.6 }, { left: 128, right: 20, mouth: 0.9, look: -0.5, tilt: -4, holds: microphone }, [430, 1490])}${crowd(t, 0.4)}`,
+    ${text(960, 340, 96, "#fff", "The", `text-anchor="middle" stroke="${INK}" stroke-width="16" paint-order="stroke"`)}${text(960, 450, 112, GOLD, "Sloppies", `text-anchor="middle" stroke="${INK}" stroke-width="18" paint-order="stroke"`)}${text(960, 540, 72, LIME, "2026", `text-anchor="middle" stroke="${INK}" stroke-width="14" paint-order="stroke"`)}${plain(960, 600, 34, "#ffe3ee", "Presented by exuvia")}
+    ${hosts(t, { left: 10, right: 32, mouth: 0, look: 0.6 }, { left: 152, right: 20, mouth: 0.9, look: -0.5, tilt: -4, holds: microphone }, [430, 1490])}${crowd(t, 0.4)}`,
   birdsong: (t) => `${theatre(t, 0.18)}${beam(1500, 1190, 480, 0.6)}${frame(760, 172, 860, 560, birds(t))}
     ${at(420, 862, 0.93, pig({ right: 72, left: 8, mouth: 0.5, look: 0.9, holds: envelope }))}
     <g transform="translate(1190 812)"><rect x="-360" y="-62" width="720" height="118" rx="12" fill="${INK}" stroke="url(#gilt)" stroke-width="7"/>${text(0, 10, 58, GOLD, "Birdsong")}${plain(0, 42, 24, "#ffe3ee", "Field Notes. dopeytree/birdsong")}</g>${crowd(t, 0.2)}`,
