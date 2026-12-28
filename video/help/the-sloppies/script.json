@@ -1,0 +1,288 @@
+{
+  "title": "The Sloppies 2026: the awards for the year in slop",
+  "lead": 0.25,
+  "voices": {
+    "pig": "onwK4e9ZLuTAKqWW03F9",
+    "terry": "IKne3meq5aSn9XLyUdCD"
+  },
+  "segments": [
+    {
+      "id": "welcome",
+      "who": "terry",
+      "chapter": "Good evening",
+      "pad": 0.35,
+      "text": "From the very end of twenty twenty-six! It is the night the whole internet has been committing to! Welcome... to The Sloppies!",
+      "lead": 4.0
+    },
+    {
+      "id": "tie",
+      "who": "pig",
+      "pad": 0.5,
+      "text": "Good evening. I am a pig. This is a computer. We have both been asked to wear a tie."
+    },
+    {
+      "id": "tonight",
+      "who": "terry",
+      "pad": 0.3,
+      "text": "Tonight! Five winners! One Diamond! And a countdown to midnight!"
+    },
+    {
+      "id": "shipped",
+      "who": "pig",
+      "pad": 0.8,
+      "text": "They called it slop. It shipped. So we have had a statuette made."
+    },
+    {
+      "id": "born",
+      "who": "pig",
+      "chapter": "Previously, in slop",
+      "pad": 0.4,
+      "text": "But first, the year. In January of twenty twenty-five, eighty-four of them were born. In October of this year, one thousand, five hundred and sixty-seven. Nobody is quite sure what they eat."
+    },
+    {
+      "id": "eighth",
+      "who": "terry",
+      "pad": 0.3,
+      "text": "Ten thousand, eight hundred and sixty new projects this year, with an agent's mark on at least half of their recent commits! Of everything new on GitHub with fifty stars, that is one in eight!"
+    },
+    {
+      "id": "mark",
+      "who": "pig",
+      "pad": 0.8,
+      "text": "A mark says that an agent took part. It does not say that no person did. The person is the one who looks tired."
+    },
+    {
+      "id": "rules",
+      "who": "pig",
+      "chapter": "Field Notes",
+      "pad": 0.4,
+      "text": "The winners were chosen by hand, by what each project says and shows of itself. We have not tested them. We have admired them."
+    },
+    {
+      "id": "field",
+      "who": "terry",
+      "pad": 0.4,
+      "text": "Our first award! Field Notes, for nature and science! In the running: Desktop Fly, a fruit fly on your desktop, driven by a simulation of part of a real fly's brain map! KiTherm, which shows where a circuit board will get hot, before anybody makes it! And Birdsong!"
+    },
+    {
+      "id": "birdsong",
+      "who": "pig",
+      "pad": 0.3,
+      "text": "The Sloppy goes to... Birdsong. A listening station hears the birds, and Birdsong draws them, as one plate of eighteen-hundreds illustrations. Whoever sang the most is drawn the largest."
+    },
+    {
+      "id": "billing",
+      "who": "terry",
+      "pad": 0.4,
+      "text": "That is exactly how I asked to be billed!"
+    },
+    {
+      "id": "absent",
+      "who": "pig",
+      "pad": 0.8,
+      "text": "The winner could not be here tonight. We have not told them."
+    },
+    {
+      "id": "body",
+      "who": "pig",
+      "chapter": "It Has a Body",
+      "pad": 0.3,
+      "text": "The next award is for hardware and gadgets. It is called, It Has a Body. I try not to take that personally."
+    },
+    {
+      "id": "hardware",
+      "who": "terry",
+      "pad": 0.4,
+      "text": "OpenTrailPaper! A bike computer with an electronic-paper screen, and maps that need no signal! esp32sim! It runs real ESP32 firmware, with no ESP32 in sight! And EchoMuse!"
+    },
+    {
+      "id": "echomuse",
+      "who": "terry",
+      "pad": 0.3,
+      "text": "The Sloppy goes to... EchoMuse!"
+    },
+    {
+      "id": "drawer",
+      "who": "pig",
+      "pad": 0.8,
+      "text": "There is an old Amazon Echo in a drawer. EchoMuse takes the Amazon software out, and it wakes up as a voice assistant that answers to your own house. Nothing else in that drawer has a future."
+    },
+    {
+      "id": "sleep",
+      "who": "pig",
+      "chapter": "It does not appear to sleep",
+      "pad": 0.4,
+      "text": "Let us observe the pace. Of last year's new projects, up to October, sixty-four made a thousand commits in their first month. Of this year's, nine hundred and seventy."
+    },
+    {
+      "id": "stampede",
+      "who": "terry",
+      "pad": 0.3,
+      "text": "And the stars! Ten of last year's reached a thousand stars in their first week! This year's? A hundred and sixty!"
+    },
+    {
+      "id": "legs",
+      "who": "pig",
+      "pad": 0.8,
+      "text": "Please keep your legs inside the vehicle."
+    },
+    {
+      "id": "someone",
+      "who": "pig",
+      "chapter": "Made for Someone",
+      "pad": 0.6,
+      "text": "The next award is called Made for Someone. OpenHamClock carries on for radio amateurs, where the much-loved HamClock leaves off. And the Sloppy goes to the Telephone and Conversation Transcriber."
+    },
+    {
+      "id": "parent",
+      "who": "pig",
+      "pad": 1.2,
+      "text": "Somebody has a parent who is very deaf, and the telephone had become difficult. So they built a small screen that writes down what people are saying, as they say it. And then they shared it with everybody."
+    },
+    {
+      "id": "nojoke",
+      "who": "pig",
+      "pad": 1.0,
+      "text": "There is no joke in this one."
+    },
+    {
+      "id": "condensation",
+      "who": "terry",
+      "pad": 0.3,
+      "text": "I am not crying. It is condensation."
+    },
+    {
+      "id": "worlds",
+      "who": "terry",
+      "chapter": "Whole Worlds",
+      "pad": 0.4,
+      "text": "Whole Worlds! For maps, planets and universes! gcdatlas goes from here to the edge of the observable universe, drawn in text characters! World Orogen grows planets in a browser, from their tectonic history up! And BeamNG Earth!"
+    },
+    {
+      "id": "beamng",
+      "who": "pig",
+      "pad": 0.3,
+      "text": "The Sloppy goes to BeamNG Earth. It is the Earth. At full size. With its real hills. To drive across, in BeamNG drive."
+    },
+    {
+      "id": "howlong",
+      "who": "terry",
+      "pad": 0.2,
+      "text": "How long does it take to drive all the way round?"
+    },
+    {
+      "id": "havegot",
+      "who": "pig",
+      "pad": 0.8,
+      "text": "How long have you got?"
+    },
+    {
+      "id": "games",
+      "who": "pig",
+      "chapter": "The games cupboard",
+      "pad": 0.4,
+      "text": "It has also found the games cupboard. These projects take a finished program apart, so that it runs on a machine it was never made for. Last year, forty-eight new ones. This year, seven hundred and seventy-eight."
+    },
+    {
+      "id": "hard",
+      "who": "terry",
+      "pad": 0.3,
+      "text": "And it is learning the difficult languages! C plus plus, from two percent of its projects to five! C, from one percent to four!"
+    },
+    {
+      "id": "proud",
+      "who": "pig",
+      "pad": 0.7,
+      "text": "We are very proud, and a little frightened."
+    },
+    {
+      "id": "door",
+      "who": "pig",
+      "chapter": "Beware of imitations",
+      "pad": 0.8,
+      "text": "A word about the gentleman at the door. He is not on the list. More than a third of December's new projects with fifty stars set off our malware screen. That is a suspicion, and not proof. But if the snout is on a string, do not install it."
+    },
+    {
+      "id": "could",
+      "who": "pig",
+      "chapter": "Because They Could",
+      "pad": 0.3,
+      "text": "Our last category is Because They Could. Wonderful ideas that nobody asked for."
+    },
+    {
+      "id": "nobody",
+      "who": "terry",
+      "pad": 0.4,
+      "text": "Holoburn! It burns 3D holograms onto blank DVDs! OSoniPodNano! Android, webOS and TempleOS, on an iPod nano! And Tabernetes!"
+    },
+    {
+      "id": "tabernetes",
+      "who": "pig",
+      "pad": 0.3,
+      "text": "The Sloppy goes to Tabernetes. A Kubernetes cluster whose machines are browser tabs. Close one, and its work moves to another."
+    },
+    {
+      "id": "tabs",
+      "who": "terry",
+      "pad": 0.2,
+      "text": "I have four hundred tabs open!"
+    },
+    {
+      "id": "datacentre",
+      "who": "pig",
+      "pad": 0.8,
+      "text": "Then you are a data centre."
+    },
+    {
+      "id": "midnight",
+      "who": "terry",
+      "chapter": "The countdown",
+      "pad": 0.2,
+      "text": "It is almost midnight! Everybody up! Trotters in the air!"
+    },
+    {
+      "id": "ten",
+      "who": "terry",
+      "pad": 0.1,
+      "text": "Ten! Nine! Eight! Seven! Six! Five! Four!"
+    },
+    {
+      "id": "three",
+      "who": "pig",
+      "pad": 0.1,
+      "text": "Three. Two. One."
+    },
+    {
+      "id": "diamond",
+      "who": "terry",
+      "chapter": "Diamond of the Year",
+      "pad": 0.6,
+      "text": "Happy New Year! And the Diamond of the Year is... Skylight!"
+    },
+    {
+      "id": "skylight",
+      "who": "pig",
+      "pad": 0.5,
+      "text": "A small radio receiver hears the planes passing overhead, and Skylight puts them on your ceiling, as they pass. Behind them are the sun, the moon, the stars, and the space station."
+    },
+    {
+      "id": "roof",
+      "who": "pig",
+      "pad": 1.6,
+      "text": "You lie on your back, you look up, and there is no roof."
+    },
+    {
+      "id": "goodnight",
+      "who": "pig",
+      "chapter": "At last, it sleeps",
+      "pad": 0.5,
+      "text": "There are thirteen thousand and sixteen of them in the Slopdex, at slop dot exuvia dot run. Approach slowly. Most are friendly. Good night."
+    },
+    {
+      "id": "onemore",
+      "who": "terry",
+      "pad": 3.5,
+      "text": "I am just going to ship one more thing."
+    }
+  ]
+}

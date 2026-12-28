@@ -1,0 +1,6 @@
+@font-face { font-family: "Bowlby"; src: url("../../../../examples/slopdex/views/this_year_in_slop/bowlby.woff2") format("woff2"); }
+@font-face { font-family: "Hanken"; src: url("../../../../examples/slopdex/views/this_year_in_slop/hanken.woff2") format("woff2"); font-weight: 100 900; }
+html, body { margin: 0; background: #1c0617; overflow: hidden; }
+svg { display: block; }
+.b { font-family: Bowlby, sans-serif; }
+.h { font-family: Hanken, sans-serif; }
