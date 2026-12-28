@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Awards } from "./Awards";
+import { Ceremony } from "./Ceremony";
 import type { Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen } from "./data";
 import { count, dateOf, monthName, monthOf, siteUrl } from "./data";
 import { Mark } from "./Exuvia";
@@ -56,6 +57,9 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             <a className="button dark" href="#awards">
               Meet the winners
             </a>
+            <a className="button" href="#ceremony">
+              Watch the ceremony
+            </a>
             <a className="button" href="#arrivals">
               Read the report
             </a>
@@ -66,6 +70,7 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
         </div>
         <PigAtTerminal />
       </section>
+      <Ceremony />
       <Awards all={all} />
       <Arrivals months={months} now={c2026} before={c2025} />
       <section className="pace">

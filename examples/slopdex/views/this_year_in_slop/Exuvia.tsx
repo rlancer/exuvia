@@ -1,7 +1,7 @@
 import { MARK } from "./mark";
 
 export const SOURCE = "https://github.com/rlancer/exuvia/tree/main/examples/slopdex";
-const IN_WORKBENCH = typeof location !== "undefined" && location.protocol === "about:";
+export const IN_WORKBENCH = typeof location !== "undefined" && location.protocol === "about:";
 const WORKBENCH =
   typeof location !== "undefined" && (location.hostname === "slop.exuvia.run" || /^\/demos\/slopdex(\/|$)/.test(location.pathname))
     ? "./workbench/"
