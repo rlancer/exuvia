@@ -47,7 +47,7 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             They called it slop. <span>It shipped.</span>
           </p>
           <p>
-            The awards for the year’s most wonderful projects made with AI agents. One Diamond and five winners, chosen from the <b>{c2026.marked}</b> of 2026 in the Slopdex.
+            The awards for the year’s most wonderful projects by independent makers and their AI agents. One Diamond and five winners, chosen from the <b>{c2026.marked}</b> of 2026 in the Slopdex.
           </p>
           <p className="note">
             Public non-fork repositories through {dateOf(months[0].read_on)}, judged by up to 100 recent commits (merges and routine bots excluded). Marks can change over time — <a href="#how">see how we know and where signing falls short</a>.

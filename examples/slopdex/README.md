@@ -107,8 +107,9 @@ names are text and never links.
 
 The winners in the report are picked by hand and kept in
 `views/this_year_in_slop/awards.json`. They are favourites, not the top of the
-`awards` node, and one that leaves the catalogue leaves the page. Say “Sloppy
-winner”, never “sloppy project”.
+`awards` node, and one that leaves the catalogue leaves the page. They are
+for independent makers, not for a company’s own projects. Say “Sloppy winner”,
+never “sloppy project”.
 
 | Node | What it is for |
 |---|---|

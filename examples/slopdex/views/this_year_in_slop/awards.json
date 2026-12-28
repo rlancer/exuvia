@@ -18,10 +18,10 @@
     },
     {
       "name": "It Has a Body",
-      "about": "Hardware and robots",
-      "winner": { "repo": "pollen-robotics/microduck", "name": "Microduck", "why": "A very small duck on two legs. It walks, it rolls, it picks things up, and it gets back on its feet." },
+      "about": "Hardware and gadgets",
+      "winner": { "repo": "wilbowes/EchoMuse", "name": "EchoMuse", "why": "A second life for old Amazon Echoes. Out goes the Amazon software, and they wake up as voice assistants that answer to your own house." },
       "runners": [
-        { "repo": "wilbowes/EchoMuse", "name": "EchoMuse", "why": "A second life for old Amazon Echoes, as voice assistants that answer to your own house." },
+        { "repo": "RaemondBW/OpenTrailPaper", "name": "OpenTrailPaper", "why": "A bike computer with an electronic-paper screen, and maps that need no signal." },
         { "repo": "mikroverk/esp32sim", "name": "esp32sim", "why": "Runs real ESP32 firmware with no ESP32 in sight, even in a browser." }
       ]
     },

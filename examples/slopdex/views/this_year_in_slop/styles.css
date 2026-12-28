@@ -653,31 +653,33 @@ section.dark .note {
 }
 
 .awards {
-  padding: clamp(56px, 8vw, 120px) var(--side);
-  background: #fff;
+  --gold: #ffc933;
+  padding: 0 var(--side) clamp(56px, 8vw, 110px);
+  border-bottom: 12px solid var(--gold);
+  background: var(--ink);
+  color: #fff;
 }
+.awards :focus-visible {
+  outline-color: var(--screen);
+}
+.awards h2,
 .awards h3,
 .awards h4,
 .awards article p {
   margin: 0;
-}
-.awards h3 {
-  font: 400 24px/1.15 "Bowlby", "Arial Black", sans-serif;
-}
-.awards h4 {
-  font-size: 16px;
-  color: var(--soft);
 }
 .awards a {
   font-weight: 700;
   text-underline-offset: 4px;
 }
 .awards .winner {
-  font: 400 clamp(24px, 2.6vw, 36px)/1.15 "Bowlby", "Arial Black", sans-serif;
+  font: 400 clamp(26px, 3vw, 42px)/1.12 "Bowlby", "Arial Black", sans-serif;
+  color: var(--gold);
   overflow-wrap: anywhere;
 }
 .awards .winner a {
   font-weight: 400;
+  text-decoration-thickness: 0.06em;
 }
 .awards .winner + p {
   max-width: 34em;
@@ -686,40 +688,130 @@ section.dark .note {
 .awards article .by {
   margin-top: 8px;
   font-size: 16px;
-  color: var(--soft);
+  color: #dcb9cf;
 }
-.diamond {
+.awards .note {
+  color: #dcb9cf;
+}
+.stage {
+  position: relative;
+  overflow: hidden;
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  align-items: end;
-  gap: 18px clamp(24px, 4vw, 64px);
-  margin-top: 40px;
-  padding: clamp(24px, 4vw, 52px);
-  border-radius: 28px;
-  background: var(--screen);
-  color: var(--ink);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: center;
+  gap: clamp(20px, 4vw, 64px);
+  min-height: min(860px, 100svh);
+  margin: 0 calc(-1 * var(--side));
+  padding: 48px var(--side);
+  background: radial-gradient(ellipse 34% 9% at 24% 93%, #a8487f 0, transparent 100%), linear-gradient(#2b0b22 0, #571a43 100%);
 }
-.awards .diamond h3,
-.awards .diamond .by {
-  color: var(--ink);
+.stage > .trophy {
+  position: relative;
+  height: min(720px, 82svh);
+  max-height: none;
 }
-.awards .diamond .winner {
-  margin-top: 10px;
-  font-size: clamp(44px, 7vw, 104px);
+.stage > div:last-child {
+  position: relative;
+}
+.stage h2 {
+  max-width: 15em;
+  font-size: clamp(22px, 2.5vw, 36px);
+  line-height: 1.2;
+}
+.stage h2 span {
+  color: var(--screen);
+}
+.awards .stage .winner {
+  margin: 0.12em 0 0.1em;
+  font-size: clamp(52px, 9vw, 140px);
   line-height: 1;
 }
-.diamond div > p:first-child {
+.awards .stage .winner + p {
   font-size: 21px;
+}
+.beam {
+  position: absolute;
+  top: -8%;
+  left: 24%;
+  width: 46vw;
+  height: 112%;
+  margin-left: -23vw;
+  background: linear-gradient(#ffe69a66, #ffe69a1f 80%, transparent);
+  clip-path: polygon(46% 0, 54% 0, 86% 100%, 14% 100%);
+  transform: rotate(9deg);
+  transform-origin: top;
+  animation: sway 9s infinite alternate ease-in-out;
+}
+.beam.other {
+  transform: rotate(-9deg);
+  animation-name: sway-back;
+}
+@keyframes sway {
+  to {
+    transform: rotate(-3deg);
+  }
+}
+@keyframes sway-back {
+  to {
+    transform: rotate(3deg);
+  }
+}
+.confetti {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.confetti i {
+  position: absolute;
+  top: -20px;
+  width: 9px;
+  height: 16px;
+  background: var(--gold);
+  animation: fall 4s both linear;
+}
+.confetti i:nth-child(3n) {
+  background: var(--pig);
+}
+.confetti i:nth-child(4n) {
+  background: var(--screen);
+}
+@keyframes fall {
+  85% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(105svh) rotate3d(1, 0.6, 0.4, 900deg);
+  }
 }
 .categories article {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) minmax(0, 4fr);
-  gap: 20px clamp(24px, 4vw, 64px);
-  padding: 36px 0;
-  border-bottom: 1px solid #f2dce7;
+  grid-template-columns: clamp(84px, 9vw, 124px) minmax(0, 7fr) minmax(0, 5fr);
+  align-items: center;
+  gap: 20px clamp(20px, 4vw, 60px);
+  padding: 34px 0;
+  border-bottom: 1px solid #5b3350;
 }
-.categories header p {
-  color: var(--soft);
+.trophy.small {
+  width: 100%;
+  transition: transform 0.25s ease-out;
+}
+.categories article:hover .trophy {
+  transform: translateY(-6px) rotate(-4deg);
+}
+.awards h3 {
+  margin-bottom: 8px;
+  font-size: 19px;
+  font-weight: 700;
+}
+.awards h3 span {
+  margin-left: 8px;
+  font-weight: 400;
+  color: #dcb9cf;
+}
+.awards h4 {
+  font-size: 16px;
+  color: #dcb9cf;
 }
 .runners ul {
   margin: 0;
@@ -1047,10 +1139,32 @@ section.dark .note {
   }
   .pairs,
   .impostors,
-  .diamond,
-  .categories article,
+  .stage,
   .onward {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .stage {
+    background: linear-gradient(#2b0b22 0, #571a43 100%);
+  }
+  .stage > .trophy {
+    height: min(460px, 60svh);
+  }
+  .beam {
+    left: 50%;
+    width: 120vw;
+    height: 70%;
+    margin-left: -60vw;
+  }
+  .categories article {
+    grid-template-columns: 76px minmax(0, 1fr);
+    align-items: start;
+  }
+  .categories .runners {
+    grid-column: 2;
+  }
+  .awards h3 span {
+    display: block;
+    margin: 0;
   }
   .herds {
     grid-template-columns: 1fr;
@@ -1134,10 +1248,16 @@ section.dark .note {
     scroll-behavior: auto;
   }
   .pig *,
+  .beam,
+  .confetti i,
+  .trophy.small,
   .race li,
   .race li i {
     animation: none !important;
     transition: none !important;
+  }
+  .confetti {
+    display: none;
   }
 }
 
