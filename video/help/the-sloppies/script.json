@@ -82,7 +82,7 @@
     {
       "id": "shipped",
       "who": "pig",
-      "pad": 1.1,
+      "pad": 2.3,
       "text": "They called it slop. It shipped. So did the statuette. It came in four boxes, with the wrong screws.",
       "say": "[deadpan] They called it slop. It shipped. So did the statuette. It came in four boxes, with the wrong screws.",
       "tempo": 1.1
@@ -108,10 +108,47 @@
     {
       "id": "mark",
       "who": "pig",
-      "pad": 0.77,
+      "pad": 0.5,
       "text": "A mark means an agent took part. It does not mean nobody else did. There is usually a human nearby, saying, no, not like that.",
       "say": "[deadpan] A mark means an agent took part. It does not mean nobody else did. There is usually a human nearby, saying, [exasperated] no, not like THAT.",
       "tempo": 1.15
+    },
+    {
+      "id": "sign",
+      "who": "pig",
+      "pad": 1.5,
+      "text": "Some of them sign their work. Claude signed in ninety-five percent of these projects. It would sign the furniture.",
+      "say": "[dry, deadpan] Some of them sign their work. Claude signed in ninety-five percent of these projects. [pause] It would sign the furniture.",
+      "tempo": 1.12
+    },
+    {
+      "id": "codex",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "And Codex?",
+      "say": "[eager, gossiping] And CODEX?"
+    },
+    {
+      "id": "window",
+      "who": "pig",
+      "pad": 0.35,
+      "text": "Codex leaves by the window. We found its branches in nine hundred and ninety-three. Mostly, no signature.",
+      "say": "[low, like a detective] Codex leaves by the window. We found its branches in nine hundred and ninety-three. Mostly, no signature.",
+      "tempo": 1.1
+    },
+    {
+      "id": "five",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "One project had five agents!",
+      "say": "[shouting, amazed] One project had FIVE agents!"
+    },
+    {
+      "id": "meeting",
+      "who": "pig",
+      "pad": 1.0,
+      "text": "That is not a project. That is a meeting.",
+      "say": "[flat, weary] That is not a project. That is a MEETING."
     },
     {
       "id": "rules",
@@ -254,6 +291,14 @@
       "tempo": 1.08
     },
     {
+      "id": "kiro",
+      "who": "pig",
+      "pad": 0.9,
+      "text": "Claude signed eighty of its recent commits. Kiro signed one. Kiro has told everybody.",
+      "say": "[dry, deadpan] Claude signed eighty of its recent commits. Kiro signed one. [pause] Kiro has told EVERYBODY.",
+      "tempo": 1.1
+    },
+    {
       "id": "drawer",
       "who": "pig",
       "pad": 0.05,
@@ -279,7 +324,6 @@
     {
       "id": "tokens",
       "who": "terry",
-      "chapter": "A word from our sponsor",
       "pad": 0.4,
       "text": "The Sloppies are brought to you by Tokens. Tokens! You had some.",
       "say": "[smooth, breathy perfume advert] The Sloppies are brought to you by... Tokens. [whispering] Tokens. You had some.",
@@ -479,14 +523,6 @@
       "say": "[muffled, strained, in pain] I'm fine!"
     },
     {
-      "id": "cpp",
-      "who": "pig",
-      "pad": 0.68,
-      "text": "It is also learning C plus plus. From two percent of its projects, to five. Nobody knows who hurt it.",
-      "say": "[concerned, hushed] It is also learning C plus plus. From two percent of its projects, to five. [pause] Nobody knows who hurt it.",
-      "tempo": 1.14
-    },
-    {
       "id": "door",
       "who": "pig",
       "chapter": "Beware of imitations",
@@ -650,7 +686,7 @@
       "id": "diamond",
       "who": "terry",
       "chapter": "Diamond of the Year",
-      "pad": 2.21,
+      "pad": 6.6,
       "text": "And the Diamond of the Year is Skylight!",
       "say": "[breathless, dramatic] And the Diamond of the Year is... [screaming with joy] SKYLIGHT!",
       "lead": 0.35
