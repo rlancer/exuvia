@@ -1,6 +1,6 @@
 {
-  "title": "This Year in Slop",
-  "description": "They called it slop. It shipped. A field report on the agent credits in recent commits, and the Slopdex: a catalogue of the projects themselves.",
+  "title": "The Sloppies",
+  "description": "They called it slop. It shipped. The awards for the year’s most wonderful projects made with AI agents, a report on the year, and the Slopdex: a catalogue of the projects themselves.",
   "runtime": "react",
   "entry": "App.tsx",
   "card": "card.png",

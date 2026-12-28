@@ -113,3 +113,46 @@ export function Impostor() {
     </svg>
   );
 }
+
+/** The Sloppy: the pig in gold, holding up its terminal. */
+export function Trophy() {
+  const shade = "#e0a100";
+  return (
+    <svg className="pig trophy" viewBox="0 0 560 600" role="img" aria-label="A golden trophy of a pig with half-closed eyes, holding a small computer terminal over its head">
+      {/* arms, up */}
+      <path d="M190 366C120 330 112 232 150 150M370 366c70-36 78-134 40-216" fill="none" stroke={INK} strokeWidth="50" strokeLinecap="round" />
+      <path d="M190 366C120 330 112 232 150 150M370 366c70-36 78-134 40-216" fill="none" stroke="#ffc933" strokeWidth="36" strokeLinecap="round" />
+      {/* body */}
+      <path d="M172 484c-8-104 26-168 108-168s116 64 108 168z" fill="#ffc933" {...line} />
+      <path d="M226 484c0-60 20-92 54-92s54 32 54 92z" fill="#ffe08a" />
+      {/* the terminal */}
+      <path d="M142 40q0-18 18-18h240q18 0 18 18v94q0 18-18 18H160q-18 0-18-18z" fill="#fff3c9" {...line} />
+      <path d="M166 58q0-12 12-12h204q12 0 12 12v58q0 12-12 12H178q-12 0-12-12z" fill={INK} />
+      <g className="screen" fill="#c6ff4a">
+        <rect x="184" y="64" width="12" height="10" />
+        <rect className="t1" x="204" y="64" width="128" height="10" />
+        <rect x="184" y="92" width="12" height="10" />
+        <rect className="cursor" x="204" y="88" width="14" height="18" />
+      </g>
+      <path d="M130 128l34-6 12 28-20 18-28-10zM430 128l-34-6-12 28 20 18 28-10z" fill={shade} {...line} strokeWidth={6} />
+      {/* head */}
+      <path d="M200 228c-22-34-22-62-10-66 18-6 48 14 60 40zM360 228c22-34 22-62 10-66-18-6-48 14-60 40z" fill={shade} {...line} />
+      <path d="M172 284c0-62 44-98 108-98s108 36 108 98-46 96-108 96-108-34-108-96z" fill="#ffd454" {...line} />
+      <circle cx="236" cy="258" r="19" fill="#fff" {...line} strokeWidth={6} />
+      <circle cx="324" cy="258" r="19" fill="#fff" {...line} strokeWidth={6} />
+      <circle cx="236" cy="265" r="7" fill={INK} />
+      <circle cx="324" cy="265" r="7" fill={INK} />
+      <path d="M217 256a19 19 0 0 1 38 0zM305 256a19 19 0 0 1 38 0z" fill={shade} {...line} strokeWidth={6} />
+      <ellipse cx="280" cy="308" rx="46" ry="32" fill={shade} {...line} />
+      <ellipse cx="264" cy="307" rx="7" ry="11" fill={INK} />
+      <ellipse cx="296" cy="307" rx="7" ry="11" fill={INK} />
+      <path d="M258 354c14 6 30 6 44 0" fill="none" {...line} strokeWidth={6} />
+      {/* plinth */}
+      <path d="M146 484h268l18 36H128z" fill={shade} {...line} />
+      <path d="M112 520h336v66H112z" fill={INK} {...line} />
+      <text x="280" y="566" textAnchor="middle" fontFamily="Bowlby, Arial Black, sans-serif" fontSize="34" fill="#c6ff4a">
+        SLOPPY
+      </text>
+    </svg>
+  );
+}

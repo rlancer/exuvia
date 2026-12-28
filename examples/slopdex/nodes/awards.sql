@@ -1,4 +1,4 @@
--- Candidates for the awards of This Year in Slop: the first ten of each, among projects created in the report's year that are AI-built or AI-heavy.
+-- Candidates for the awards of The Sloppies: the first ten of each, among projects created in the report's year that are AI-built or AI-heavy.
 -- best_day_pct is how much of a project's stars came on one day: a lot can be a launch, or stars somebody bought.
 -- Candidates and not winners: stars can be bought and labels can be wrong, so a person looks at each before it is named.
 with year as (select max(year(created_at)) as y from catalogue where month(created_at) = 12 and day(created_at) > 15),

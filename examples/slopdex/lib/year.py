@@ -1,4 +1,4 @@
-"""The year This Year in Slop is about."""
+"""The year The Sloppies are about."""
 
 from __future__ import annotations
 

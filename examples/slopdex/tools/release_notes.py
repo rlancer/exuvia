@@ -31,7 +31,7 @@ NOTES = """The Slopdex covers public non-fork repositories created since January
 - `star_history.parquet` has the stars a day of the AI-built and AI-heavy projects with 1,000 stars or more, of the stars they still have.
 - `platforms.csv` counts overlapping repository and commit signals. PR links and bot authors, branch names and configuration files do not affect commit labels; model-only trailers count toward a project's marked share without guessing a platform. Blank fields mean unavailable.
 - `manifest.json` records the source revision, coverage and file checksums.
-- `awards.csv` has candidates for the awards of *This Year in Slop*. They are not winners: nobody has looked at them yet.
+- `awards.csv` has candidates for the awards of *The Sloppies*. They are not winners, which are picked by hand.
 
 **What the labels mean.** We exclude merges and recognized routine bots from up to 100 recent default-branch commits and require at least ten eligible commits. AI-built means at least 80% marked, AI-heavy means 50% to under 80%. These labels describe recent credits. They cannot establish original authorship or market share. Early counts use a separate window of up to 100 commits in the first 30 days. Check the observation date for incomplete windows.
 

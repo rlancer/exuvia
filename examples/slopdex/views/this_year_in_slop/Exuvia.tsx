@@ -7,6 +7,17 @@ const WORKBENCH =
     ? "./workbench/"
     : "https://exuvia.run/demos/slopdex/workbench/";
 
+/** The mark of exuvia. */
+export function Mark() {
+  return (
+    <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
+      {MARK.map(([d, tone]) => (
+        <path key={d} d={d} fill={tone} stroke={tone} />
+      ))}
+    </svg>
+  );
+}
+
 function Graph() {
   return (
     <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -23,11 +34,7 @@ export function Site({ onMade }: { onMade: () => void }) {
   return (
     <header className="site">
       <a className="brand" href="https://exuvia.run/">
-        <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
-          {MARK.map(([d, tone]) => (
-            <path key={d} d={d} fill={tone} stroke={tone} />
-          ))}
-        </svg>
+        <Mark />
         exuvia
       </a>
       {!IN_WORKBENCH && (

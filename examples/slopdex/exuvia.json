@@ -33,7 +33,7 @@
       ]
     },
     "year": {
-      "title": "This Year in Slop",
+      "title": "The Sloppies",
       "description": "What changed on GitHub as a whole, for the video",
       "nodes": [
         "highlights",
@@ -58,7 +58,7 @@
     },
     "app": {
       "title": "The web app",
-      "description": "What the page This Year in Slop shows, packed small",
+      "description": "What the page The Sloppies shows, packed small",
       "nodes": [
         "arrivals",
         "first_month",

@@ -1,4 +1,4 @@
--- What This Year in Slop can say: each fact with last year's number, the change, and what to say along with it.
+-- What The Sloppies can say: each fact with last year's number, the change, and what to say along with it.
 with years as (
   select year(month) as y, sum(new_repos) / sum(days) as repos, sum(new_accounts) / sum(days) as accounts
   from by_month group by all
