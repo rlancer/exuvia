@@ -594,7 +594,7 @@ def test_every_demo_on_the_site_has_a_card(monkeypatch):
         monkeypatch.setenv("SITE_URL", "")
         assert public_url(slug) is None
         monkeypatch.setenv("SITE_URL", "https://exuvia.run")
-        assert public_url(slug) == f"https://exuvia.run/demos/{slug}/"
+        assert public_url(slug) == ("https://slop.exuvia.run/" if slug == "slopdex" else f"https://exuvia.run/demos/{slug}/")
         p = Project(repo / "examples" / example)
         view = p.load().views[name]
         _data, card = _read_card(p, view)

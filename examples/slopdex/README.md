@@ -100,7 +100,7 @@ and their share of the catalogue cannot estimate malware prevalence.
 
 ## The web app
 
-It is live at [exuvia.run/demos/slopdex](https://exuvia.run/demos/slopdex/).
+It is live at [slop.exuvia.run](https://slop.exuvia.run/).
 `views/this_year_in_slop` is *The Sloppies*, the yearly awards and report, the
 catalogue itself, to search and sort, and the list of suspected malware, whose
 names are text and never links.

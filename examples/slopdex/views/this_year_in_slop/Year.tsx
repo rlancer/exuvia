@@ -196,6 +196,6 @@ function draw(canvas: HTMLCanvasElement, year: Summary, pig: HTMLImageElement) {
   c.font = "600 32px Hanken, system-ui, sans-serif";
   c.fillText(`${YEAR}, from the Slopdex`, 75, 1296);
   c.textAlign = "right";
-  c.fillText("exuvia.run/demos/slopdex", 1005, 1296);
+  c.fillText("slop.exuvia.run", 1005, 1296);
   c.textAlign = "left";
 }

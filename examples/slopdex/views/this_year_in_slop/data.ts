@@ -154,10 +154,7 @@ export const ownerOf = (repo: string) => repo.split("/")[0];
 /** A project with this many stars, or an award, has a page of its own on the site, with a picture for the links to it (tools/pages.py). */
 export const OWN_PAGE = 1000;
 /** Where the Slopdex is served, also when it is looked at somewhere else. */
-export const siteUrl = () => {
-  const path = /^\/demos\/slopdex\//.exec(location.pathname);
-  return path ? `${location.origin}${path[0]}` : "https://exuvia.run/demos/slopdex/";
-};
+export const siteUrl = () => "https://slop.exuvia.run/";
 export const projectUrl = (p: Specimen) => `${siteUrl()}${p.stars >= OWN_PAGE || awardOf(p.repo) ? `p/${p.repo}/` : `#project=${p.repo}`}`;
 
 /** The address of the catalogue as it is shown: `#slopdex?language=Rust`. */

@@ -46,9 +46,17 @@ def compile_demo(folder: Path, entry: str, files: list[str]) -> str:
     return code
 
 
+# Demos the site serves at an address of their own (site/slop/wrangler.jsonc).
+OWN_ADDRESS = {"slopdex": "https://slop.exuvia.run"}
+
+
+def address(slug: str, site: str) -> str:
+    return OWN_ADDRESS.get(slug) or f"{site.rstrip('/')}/demos/{slug}"
+
+
 def public_url(slug: str) -> str | None:
     site = os.environ.get("SITE_URL")
-    return f"{site}/demos/{slug}/" if site else None
+    return f"{address(slug, site)}/" if site else None
 
 
 def _valid_asset_rel(rel: str) -> bool:
@@ -149,7 +157,6 @@ def carry_forward_assets(
     """Keep the previous live build's hashed demo and workbench assets alongside
     the new build for one deploy so in-flight HTML never 404s on its script or
     data files during a Cloudflare Workers Static Assets switch (#731)."""
-    origin = base_url.rstrip("/")
     result: dict[str, list[str]] = {}
     with httpx.Client(
         follow_redirects=True,
@@ -157,14 +164,14 @@ def carry_forward_assets(
         headers={"User-Agent": "exuvia-site-deploy"},
     ) as client:
         for slug in slugs:
-            demo_dir = dist_demos / slug
+            demo_dir, live = dist_demos / slug, address(slug, base_url)
             kept = _carry_forward_tree(
-                client, demo_dir, f"{origin}/demos/{slug}", "manifest.json", max_files=max_files_per_tree
+                client, demo_dir, live, "manifest.json", max_files=max_files_per_tree
             )
             wb_dir = demo_dir / "workbench"
             if wb_dir.is_dir():
                 wb_kept = _carry_forward_tree(
-                    client, wb_dir, f"{origin}/demos/{slug}/workbench", "snapshot.json", max_files=max_files_per_tree
+                    client, wb_dir, f"{live}/workbench", "snapshot.json", max_files=max_files_per_tree
                 )
                 kept.extend(f"workbench/{rel}" for rel in wb_kept)
             result[slug] = sorted(kept)
