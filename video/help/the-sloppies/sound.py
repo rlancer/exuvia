@@ -494,7 +494,7 @@ def captions():
                 pieces.append(now)
                 now = []
         if now:
-            if pieces and len(" ".join(words[k] for k in pieces[-1] + now)) < 84:
+            if pieces and len(" ".join(words[k] for k in pieces[-1] + now)) < 96:
                 pieces[-1] += now
             else:
                 pieces.append(now)
