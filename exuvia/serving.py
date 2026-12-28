@@ -130,6 +130,8 @@ def run(app: Any, host: str, port: int, *, on_started: Callable[[int], None] | N
     lifespan has started and the listening socket is accepting connections.
     """
     app.state.closing = asyncio.Event()
+    if getattr(app.state, "bind_host", None) is None:
+        app.state.bind_host = host
     config = uvicorn.Config(app, host=host, port=port, log_level="warning", timeout_graceful_shutdown=GRACE_SECONDS)
     server = _Server(config, app, on_started=on_started)
     server.run()

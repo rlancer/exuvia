@@ -393,6 +393,71 @@ def _base(scope: dict[str, Any]) -> str:
     return f"{scheme}://{host}{scope.get('root_path', '').rstrip('/')}"
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+_LOCAL_HOSTS = ("127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*", "[::1]", "[::1]:*")
+_LOCAL_ORIGINS = (
+    "http://127.0.0.1", "http://127.0.0.1:*",
+    "http://localhost", "http://localhost:*",
+    "http://[::1]", "http://[::1]:*",
+    "https://127.0.0.1", "https://127.0.0.1:*",
+    "https://localhost", "https://localhost:*",
+    "https://[::1]", "https://[::1]:*",
+)
+
+
+def transport_security(host: str | None = None) -> Any:
+    """MCP DNS-rebinding protection (Host / Origin checks) for unauthenticated
+    loopback servers (the default ``exuvia serve`` and local ``exuvia hub``).
+
+    Authenticated servers already reject unauthenticated requests in
+    ``require_auth`` (routes_auth.py) and commonly sit behind reverse proxies
+    or wildcard ``EXUVIA_APPS_DOMAIN`` hosts; non-loopback binds (``0.0.0.0``)
+    accept their network hostname. On unauthenticated loopback binds, only
+    loopback hosts/origins (plus ``EXUVIA_PUBLIC_URL`` and ``EXUVIA_CORS_ORIGINS``
+    when configured) are accepted.
+    """
+    import os
+    from urllib.parse import urlsplit
+
+    from . import auth
+    from .mail import public_url
+
+    if not host or host.strip().lower() not in _LOOPBACK_HOSTS:
+        return None
+    if auth.identifies_people() or os.environ.get("EXUVIA_API_TOKEN"):
+        return None
+
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    allowed_hosts = list(_LOCAL_HOSTS)
+    allowed_origins = list(_LOCAL_ORIGINS)
+
+    pub = public_url()
+    if pub:
+        parts = urlsplit(pub)
+        if parts.scheme in ("http", "https") and parts.hostname:
+            hostname = parts.hostname.lower()
+            host_part = f"[{hostname}]" if ":" in hostname else hostname
+            if parts.port is not None:
+                netloc = f"{host_part}:{parts.port}"
+                allowed_hosts.append(netloc)
+            else:
+                netloc = host_part
+                allowed_hosts.extend((host_part, f"{host_part}:*"))
+            allowed_origins.append(f"{parts.scheme.lower()}://{netloc}")
+
+    for raw in os.environ.get("EXUVIA_CORS_ORIGINS", "").split(","):
+        origin = raw.strip().rstrip("/")
+        if origin and origin != "*":
+            allowed_origins.append(origin)
+
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+    )
+
+
 class McpEndpoint:
     """The ASGI app at an MCP path. ``resolve`` turns the request into the
     project it is about (a Response instead: the request ends there)."""
@@ -400,20 +465,28 @@ class McpEndpoint:
     def __init__(
         self, backend: Any, resolve: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
         role: Callable[[dict[str, Any]], str | None] | None = None,
+        *,
+        host: str | None = None,
     ):
         # Stateless: no connection to send the client a request on (elicitation).
         self.server = build_server(backend, backend.instructions_now, elicit=False, compact=_compact.get)
         self.resolve = resolve
         self.role = role
+        self.host = host
         self.manager: Any = None
 
     @asynccontextmanager
-    async def running(self) -> AsyncIterator[None]:
+    async def running(self, *, host: str | None = None) -> AsyncIterator[None]:
         """For the app's lifespan. A session manager runs only once, so each
         lifespan gets its own (an app can be started again, as tests do)."""
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
-        self.manager = StreamableHTTPSessionManager(self.server, stateless=True)
+        effective_host = host if host is not None else self.host
+        self.manager = StreamableHTTPSessionManager(
+            self.server,
+            stateless=True,
+            security_settings=transport_security(effective_host),
+        )
         async with self.manager.run():
             try:
                 yield
@@ -464,11 +537,17 @@ def project_endpoint(
     role: Callable[[dict[str, Any]], str | None] | None = None,
     *,
     app_access: Any = None,
+    host: str | None = None,
 ) -> McpEndpoint:
     """``role`` says what the request may do in the project (sharing.py);
     unset: everything (``exuvia serve``)."""
-    return McpEndpoint(ProjectBackend(app_access=app_access), get_ctx, role)
+    return McpEndpoint(ProjectBackend(app_access=app_access), get_ctx, role, host=host)
 
 
-def hub_endpoint(hub: Any, role_of: Callable[[str], str | None] | None = None) -> McpEndpoint:
-    return McpEndpoint(HubLocalBackend(hub, role_of))
+def hub_endpoint(
+    hub: Any,
+    role_of: Callable[[str], str | None] | None = None,
+    *,
+    host: str | None = None,
+) -> McpEndpoint:
+    return McpEndpoint(HubLocalBackend(hub, role_of), host=host)

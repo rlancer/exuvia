@@ -194,7 +194,7 @@ def cmd_serve(args: argparse.Namespace) -> None:
     from . import serving
     from .server import create_app
 
-    app = create_app(root)
+    app = create_app(root, host=args.host)
     serving.run(
         app,
         args.host,
@@ -216,7 +216,7 @@ def cmd_hub(args: argparse.Namespace) -> None:
     from . import serving
     from .server import create_hub_app
 
-    app = create_hub_app(root, args.templates or os.environ.get("EXUVIA_TEMPLATES_DIR"))
+    app = create_hub_app(root, args.templates or os.environ.get("EXUVIA_TEMPLATES_DIR"), host=args.host)
     serving.run(
         app,
         args.host,

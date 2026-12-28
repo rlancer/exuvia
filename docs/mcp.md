@@ -117,7 +117,10 @@ gives the agent (the hub's address, a project's workbench, where to set a
 secret) start at `EXUVIA_PUBLIC_URL` when it is set; otherwise at the
 address the client used, as a TLS proxy names it in `X-Forwarded-Proto` and
 `X-Forwarded-Host`. Behind a proxy that speaks plain http to exuvia and
-drops those headers, set `EXUVIA_PUBLIC_URL`. `exuvia mcp --url` (the
+drops those headers, set `EXUVIA_PUBLIC_URL`. On an unauthenticated loopback server
+(the default `--host 127.0.0.1`), `/mcp` validates the `Host` and `Origin` headers
+against loopback addresses (plus `EXUVIA_PUBLIC_URL` and `EXUVIA_CORS_ORIGINS` when
+set) to block DNS-rebinding and cross-origin browser requests. `exuvia mcp --url` (the
 local relay, below) still works, and is how a client reads the shared API
 token from a file (`EXUVIA_API_TOKEN_FILE`).
 
