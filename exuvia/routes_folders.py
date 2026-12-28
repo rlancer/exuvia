@@ -13,7 +13,8 @@ from typing import Any, Callable, Iterator
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from . import folders
+from . import auth, folders
+from .artifacts import ArtifactStoreError
 from .filetext import UnreadableFile, read_table, sheets
 from .routes_base import Ctx
 from .source_files import SourceFileError, upload_max_bytes
@@ -77,6 +78,8 @@ def _asked() -> Iterator[None]:
         raise HTTPException(409, str(e)) from e
     except KeyError as e:
         raise HTTPException(404, str(e.args[0])) from e
+    except ArtifactStoreError as e:
+        raise HTTPException(502, str(e)) from e
     except (ValueError, SourceFileError) as e:  # FolderError and UnreadableFile among them
         raise HTTPException(400, str(e)) from e
 
@@ -141,12 +144,18 @@ def folder_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                         raise HTTPException(413, f"{filename} is over {limit // (1 << 20)} MB (EXUVIA_FILE_MAX_MB)")
                     digest.update(chunk)
                     f.write(chunk)
+            if await request.is_disconnected():
+                raise HTTPException(499, "upload stopped")
             media = (request.headers.get("content-type") or "").split(";")[0].strip() or None
             with _asked():
-                return await asyncio.to_thread(
+                rec = await asyncio.to_thread(
                     folders.stage, ws, name, Path(tmp), filename=filename, media_type=media, size=size,
                     sha256=digest.hexdigest(),
                 )
+            if await request.is_disconnected():
+                await asyncio.to_thread(folders.discard, ws, name, [rec["id"]])
+                raise HTTPException(499, "upload stopped")
+            return rec
         finally:
             with suppress(OSError):
                 os.unlink(tmp)
@@ -171,6 +180,9 @@ def folder_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.post("/folders/{name}/erase")
     async def erase(name: str, body: EraseReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Delete a file for good: all its versions, for earlier runs too."""
+        ident = auth.current()
+        if ident is not None and ident.method == "token":
+            raise HTTPException(403, "only a signed-in person can delete a file for good, not an agent token")
         with _asked():
             return await folders.erase(ctx.ws, name, body.name, cascade=body.cascade)
 

@@ -75,7 +75,12 @@ def {name}({folder}):
     """The text of every file in {folder}, one row a page, ready to search."""
     rows = []
     for f in exuvia.changed_files({folder}):  # only the files added or changed since the last run
-        for page in exuvia.read_pages(f.file_id):
+        try:
+            pages = exuvia.read_pages(f.file_id)
+        except ValueError as e:  # damaged or password-protected file: keep indexing the rest
+            print(f"skipping {{f.name}}: {{e}}")
+            continue
+        for page in pages:
             rows.append({{"name": f.name, "page": page["page"], "text": page["text"], "file_id": f.file_id}})
     return pd.DataFrame(rows) if rows else None
 '''
@@ -344,12 +349,49 @@ def stage(
     }
     with ws.files_lock:
         dest.parent.mkdir(parents=True, exist_ok=True)
+        wrote_local = False
         if not dest.is_file():
             os.replace(tmp, dest)
-        if rel not in ws.store.stored_paths():
-            ws._upload(rel)
+            wrote_local = True
+        if artifact_store() is not None and rel not in ws.store.stored_paths():
+            if not ws._upload(rel):
+                if wrote_local and not ws.store.bytes_in_use(rel):
+                    with suppress(OSError):
+                        dest.unlink()
+                err = (ws.store.upload_failures().get(rel) or {}).get("error") or "the artifact store refused the upload"
+                ws.store.forget_stored(rel)
+                raise ArtifactStoreError(f"could not store {fname} in the artifact store: {err}")
         ws.store.add_source_files([rec])
     return {**public_meta(rec), **details, **compare(listing(ws, name), fname, sha256, size)}
+
+
+def sweep_temps(ws: Workspace, *, max_age_s: float = 0.0, now: float | None = None) -> tuple[int, int]:
+    """Remove orphaned ``upload-*`` and ``folder-*.parquet`` temp files under
+    ``.exuvia/`` (e.g. left by a hub killed mid-upload). ``max_age_s=0`` sweeps
+    all of them (safe on startup before any upload runs); a positive value keeps
+    files modified more recently than ``max_age_s``. Returns (files, bytes)."""
+    state_dir = ws.project.state_dir
+    if not state_dir.is_dir():
+        return 0, 0
+    cutoff = (time.time() if now is None else now) - max_age_s
+    files = freed = 0
+    for pattern in ("upload-*", "folder-*.parquet"):
+        for p in state_dir.glob(pattern):
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if not p.is_file():
+                continue
+            if max_age_s > 0 and st.st_mtime >= cutoff:
+                continue
+            try:
+                p.unlink()
+            except OSError:
+                continue
+            files += 1
+            freed += st.st_size
+    return files, freed
 
 
 def _release(ws: Workspace, rel: str, besides: list[str]) -> bool:
@@ -418,62 +460,69 @@ async def change(
     already has is passed over.
     Returns what became of each, and the run (None when nothing changed)."""
     folder(ws, name)
-    add, remove = add or [], remove or []
     async with ws.folder_locks.setdefault(name, asyncio.Lock()):
-        rows = {r["name"]: r for r in await asyncio.to_thread(listing, ws, name)}
-        have = {r["sha256"]: r["name"] for r in rows.values()}
-        gone: list[str] = []
-        for n in dict.fromkeys(remove):
-            if n not in rows:
-                raise KeyError(f"{name} has no file named {n}")
-            have.pop(rows.pop(n)["sha256"], None)
-            gone.append(n)
-        records = {r["id"]: r for r in await asyncio.to_thread(ws.store.source_files_by_id, [a["id"] for a in add])}
-        past: dict[str, int] = {}
-        for r in await asyncio.to_thread(ws.store.folder_files, name):
-            if not _staged(r) and r.get("erased_at") is None:
-                old = _row(r)
-                past[old["name"]] = max(past.get(old["name"], 0), old["version"])
-        done: list[dict[str, Any]] = []
-        same: list[str] = []
-        put: list[dict[str, Any]] = []
-        named: set[str] = set()  # by this change
-        for a in add:
-            rec = records.get(a["id"])
-            if rec is None or rec["node"] != name or not _staged(rec):
-                raise FolderError("an uploaded file is no longer waiting to be added: choose it again")
-            if rec["sha256"] in have:
-                same.append(rec["id"])
-                done.append({"file_id": None, "name": rec["filename"], "status": "same", "as": have[rec["sha256"]]})
-                continue
-            as_name = rec["filename"]
-            if as_name in rows and (a.get("keep_both") or as_name in named):
-                as_name = _free_name(as_name, set(rows))
-            taken = as_name in rows
-            details = json.loads(rec["details"]) if rec.get("details") else {}
-            details["version"] = past.get(as_name, 0) + 1
-            rec = {**rec, "source_key": as_name, "details": details}
-            if taken:
-                have.pop(rows[as_name]["sha256"], None)
-            rows[as_name] = _row(rec)
-            have[rec["sha256"]] = as_name
-            named.add(as_name)
-            past[as_name] = details["version"]
-            put.append(rec)
-            done.append({
-                "file_id": rec["id"], "name": as_name, "status": "changed" if taken else "new", "version": details["version"],
-            })
-        if len(rows) > MAX_FILES:
-            raise FolderError(f"a folder holds at most {MAX_FILES:,} files: put some in another folder")
-        out: dict[str, Any] = {"files": done, "removed": gone, "run": None, "cascade": []}
-        if put or gone:
-            await asyncio.to_thread(ws.store.name_source_files, put)
-            run = await _push(ws, name, list(rows.values()), _said([p["source_key"] for p in put], gone), cascade,
-                              [p["id"] for p in put])
-            out |= {"run": {k: run.get(k) for k in ("id", "status", "rows", "finished_at")}, "cascade": run.get("cascade", [])}
-        if same:
-            await asyncio.to_thread(discard, ws, name, same)
-        return out
+        return await _change_locked(ws, name, add=add, remove=remove, cascade=cascade)
+
+
+async def _change_locked(
+    ws: Workspace, name: str, *, add: list[dict[str, Any]] | None = None, remove: list[str] | None = None,
+    cascade: bool = True,
+) -> dict[str, Any]:
+    add, remove = add or [], remove or []
+    rows = {r["name"]: r for r in await asyncio.to_thread(listing, ws, name)}
+    have = {r["sha256"]: r["name"] for r in rows.values()}
+    gone: list[str] = []
+    for n in dict.fromkeys(remove):
+        if n not in rows:
+            raise KeyError(f"{name} has no file named {n}")
+        have.pop(rows.pop(n)["sha256"], None)
+        gone.append(n)
+    records = {r["id"]: r for r in await asyncio.to_thread(ws.store.source_files_by_id, [a["id"] for a in add])}
+    past: dict[str, int] = {}
+    for r in await asyncio.to_thread(ws.store.folder_files, name):
+        if not _staged(r) and r.get("erased_at") is None:
+            old = _row(r)
+            past[old["name"]] = max(past.get(old["name"], 0), old["version"])
+    done: list[dict[str, Any]] = []
+    same: list[str] = []
+    put: list[dict[str, Any]] = []
+    named: set[str] = set()  # by this change
+    for a in add:
+        rec = records.get(a["id"])
+        if rec is None or rec["node"] != name or not _staged(rec):
+            raise FolderError("an uploaded file is no longer waiting to be added: choose it again")
+        if rec["sha256"] in have:
+            same.append(rec["id"])
+            done.append({"file_id": None, "name": rec["filename"], "status": "same", "as": have[rec["sha256"]]})
+            continue
+        as_name = rec["filename"]
+        if as_name in rows and (a.get("keep_both") or as_name in named):
+            as_name = _free_name(as_name, set(rows))
+        taken = as_name in rows
+        details = json.loads(rec["details"]) if rec.get("details") else {}
+        details["version"] = past.get(as_name, 0) + 1
+        rec = {**rec, "source_key": as_name, "details": details}
+        if taken:
+            have.pop(rows[as_name]["sha256"], None)
+        rows[as_name] = _row(rec)
+        have[rec["sha256"]] = as_name
+        named.add(as_name)
+        past[as_name] = details["version"]
+        put.append(rec)
+        done.append({
+            "file_id": rec["id"], "name": as_name, "status": "changed" if taken else "new", "version": details["version"],
+        })
+    if len(rows) > MAX_FILES:
+        raise FolderError(f"a folder holds at most {MAX_FILES:,} files: put some in another folder")
+    out: dict[str, Any] = {"files": done, "removed": gone, "run": None, "cascade": []}
+    if put or gone:
+        await asyncio.to_thread(ws.store.name_source_files, put)
+        run = await _push(ws, name, list(rows.values()), _said([p["source_key"] for p in put], gone), cascade,
+                          [p["id"] for p in put])
+        out |= {"run": {k: run.get(k) for k in ("id", "status", "rows", "finished_at")}, "cascade": run.get("cascade", [])}
+    if same:
+        await asyncio.to_thread(discard, ws, name, same)
+    return out
 
 
 async def _push(
@@ -505,28 +554,34 @@ async def erase(ws: Workspace, name: str, file: str, *, cascade: bool = True) ->
     until they run again, so they are returned (``read_by``), with the other
     places that hold the same contents (``also_in``), which keep them."""
     folder(ws, name)
-    recs = [
-        r for r in await asyncio.to_thread(ws.store.folder_files, name)
-        if not _staged(r) and r.get("erased_at") is None and (r.get("source_key") or r["filename"]) == file
-    ]
-    if not recs:
-        raise KeyError(f"{name} has no file named {file}")
-    run = None
-    if file in {r["name"] for r in await asyncio.to_thread(listing, ws, name)}:
-        run = (await change(ws, name, remove=[file], cascade=cascade))["run"]
-    ids = [r["id"] for r in recs]
-    also: set[tuple[str, str]] = set()
-    for rel in {r["rel_path"] for r in recs}:
-        try:
-            await asyncio.to_thread(_release, ws, rel, ids)
-        except (ArtifactStoreError, OSError) as e:
-            raise FolderError(f"{file} was taken out of {name}, but its contents could not be deleted: {e}. Try again.") from e
-        for r in ws.store.bytes_in_use(rel, ids):
-            also.add((r["node"], r.get("source_key") or r["filename"]))
-    await asyncio.to_thread(ws.store.erase_source_files, ids, by=auth.current_id())
-    ws.bus.publish({"type": "graph"})
-    return {
-        "name": file, "versions": len(recs), "run": run,
-        "also_in": [{"folder": f, "name": n} for f, n in sorted(also)],
-        "read_by": sorted(ws.graph.descendants(name)),
-    }
+    async with ws.folder_locks.setdefault(name, asyncio.Lock()):
+        recs = [
+            r for r in await asyncio.to_thread(ws.store.folder_files, name)
+            if not _staged(r) and r.get("erased_at") is None and (r.get("source_key") or r["filename"]) == file
+        ]
+        if not recs:
+            raise KeyError(f"{name} has no file named {file}")
+        run = None
+        if file in {r["name"] for r in await asyncio.to_thread(listing, ws, name)}:
+            run = (await _change_locked(ws, name, remove=[file], cascade=cascade))["run"]
+        ids = [r["id"] for r in recs]
+        by_rel: dict[str, list[str]] = {}
+        for r in recs:
+            by_rel.setdefault(r["rel_path"], []).append(r["id"])
+        also: set[tuple[str, str]] = set()
+        erased_by = auth.current_id()
+        for rel, rel_ids in by_rel.items():
+            try:
+                await asyncio.to_thread(_release, ws, rel, ids)
+            except (ArtifactStoreError, OSError) as e:
+                ws.bus.publish({"type": "graph"})
+                raise FolderError(f"{file} was taken out of {name}, but its contents could not be deleted: {e}. Try again.") from e
+            await asyncio.to_thread(ws.store.erase_source_files, rel_ids, by=erased_by)
+            for r in await asyncio.to_thread(ws.store.bytes_in_use, rel, ids):
+                also.add((r["node"], r.get("source_key") or r["filename"]))
+        ws.bus.publish({"type": "graph"})
+        return {
+            "name": file, "versions": len(recs), "run": run,
+            "also_in": [{"folder": f, "name": n} for f, n in sorted(also)],
+            "read_by": sorted(ws.graph.descendants(name)),
+        }

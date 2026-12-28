@@ -36,7 +36,10 @@ In a project whose code is managed elsewhere (`EXUVIA_LOCKED_PROJECTS`, [Deployi
 add files to the folders it has and take them out, but not make a new folder.
 
 One file may be up to 500 MB (`EXUVIA_FILE_MAX_MB`) and a folder holds up to
-5,000.
+5,000. Any proxy or gateway in front of the hub must allow bodies that large
+(for example nginx's `client_max_body_size`, or Cloud Run's 32 MiB HTTP/1
+request-body cap). If you raise `EXUVIA_FILE_MAX_MB`, set it on any remote
+executor too.
 
 ## What to do with them
 
@@ -71,8 +74,12 @@ has had; a PDF's own pages open in a new tab.
   for earlier runs too. It can't be undone. What reads the folder runs again
   without it. Outputs already made from the file (its text, for one) keep
   their old versions until [retention](storage.md#output-retention-and-expiration)
-  removes them. Only a person can do this: the agent has no tool for it, and a
-  hub notes it in its audit log.
+  removes them. If your bucket has soft delete or object versioning turned on
+  (Google Cloud Storage turns on a 7-day soft-delete policy by default), the
+  cloud provider still retains a deleted copy until that policy expires; turn
+  them off on the bucket if immediate erasure is a compliance requirement. Only
+  a person can do this: the agent has no tool for it, and a hub notes it in its
+  audit log.
 
 ## In a node
 

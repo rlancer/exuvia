@@ -278,6 +278,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
     # -- lifecycle ---------------------------------------------------------
     async def start(self) -> None:
         self.bus.bind(asyncio.get_running_loop())
+        folders.sweep_temps(self, max_age_s=0.0)
         self.executor.start()  # a pool of its own: a shared one is its owner's to start
         self.packages.prebuild()  # install a changed list now, not at the next run
         # Fresh contexts: a change the watcher sees was made by editing files,

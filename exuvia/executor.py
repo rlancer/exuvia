@@ -425,7 +425,7 @@ class LocalExecutor:
                 "state": req.state,
                 "run_identity": req.run_identity,
                 "code": req.code,
-                "fetch_dir": tmp if any(not m.get("path") for m in req.input_files.values()) else None,
+                "fetch_dir": tmp if (req.input_files and req.fetch_file is not None) else None,
                 "duckdb_memory_limit": os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip() or None,
                 "out_dir": str(req.out_dir),
                 "result_path": str(result_path),
@@ -730,10 +730,22 @@ class RemoteExecutor:
         return self._on_ask
 
     def _send_file(self, req: ExecRequest, fid: str) -> None:
-        path = req.input_files[fid].get("path") or (req.fetch_file(fid) if req.fetch_file else None)
-        if not path:
-            raise FileNotFoundError(f"source file {fid} is not available")
-        with open(path, "rb") as f:
+        path = req.input_files[fid].get("path")
+        if not path or not os.path.isfile(path):
+            path = req.fetch_file(fid) if req.fetch_file else None
+        if not path or not os.path.isfile(path):
+            raise FileNotFoundError(f"source file {fid} is no longer available")
+        try:
+            f = open(path, "rb")
+        except FileNotFoundError:
+            path = req.fetch_file(fid) if req.fetch_file else None
+            if not path:
+                raise FileNotFoundError(f"source file {fid} is no longer available") from None
+            try:
+                f = open(path, "rb")
+            except FileNotFoundError:
+                raise FileNotFoundError(f"source file {fid} is no longer available") from None
+        with f:
             size = os.fstat(f.fileno()).st_size
             self.http.put(
                 f"/v1/runs/{req.run_id}/input-files/{fid}", content=f, headers={"Content-Length": str(size)}

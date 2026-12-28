@@ -458,97 +458,102 @@ def apply_retention(
     reclaimable: list[str] = list(analysis["reclaimable_paths"])
     kept_versions = analysis["kept_versions_by_group"]
 
-    # 1. Mark expired runs & source files and clean obsolete closed partition rows in ONE DB transaction.
-    with ws.store.db.transaction():
-        for rid in expiring_ids:
-            ws.store._q(
-                "update runs set expired_at=?, expired_by=? where project=? and id=?",
-                (when, actor, ws.store.scope, rid),
-            )
-            ws.store._q(
-                "update source_files set expired_at=? where project=? and run_id=? and expired_at is null",
-                (when, ws.store.scope, rid),
-            )
-        # Remove closed output_files / output_partitions rows that no kept version references,
-        # while always keeping the live/latest version rows (until is null) so version numbering stays monotonic.
-        if expiring_ids:
-            closed_files = ws.store._q(
-                "select node, params_key, file, since, until from output_files "
-                "where project=? and until is not null",
-                (ws.store.scope,),
-            )
-            for cf in closed_files:
-                grp = (cf["node"], cf.get("params_key") or "")
-                vers = kept_versions.get(grp, set())
-                since, until = int(cf["since"]), int(cf["until"])
-                if not any(since <= v < until for v in vers):
-                    ws.store._q(
-                        "delete from output_files where project=? and node=? and params_key=? and file=? and since=?",
-                        (ws.store.scope, cf["node"], cf["params_key"], cf["file"], since),
-                    )
-            closed_parts = ws.store._q(
-                "select node, params_key, value, since, until from output_partitions "
-                "where project=? and until is not null",
-                (ws.store.scope,),
-            )
-            for cp in closed_parts:
-                grp = (cp["node"], cp.get("params_key") or "")
-                vers = kept_versions.get(grp, set())
-                since, until = int(cp["since"]), int(cp["until"])
-                if not any(since <= v < until for v in vers):
-                    ws.store._q(
-                        "delete from output_partitions where project=? and node=? and params_key=? and value=? and since=?",
-                        (ws.store.scope, cp["node"], cp["params_key"], cp["value"], since),
-                    )
-        for rel in reclaimable:
-            ws.store._q("delete from stored_artifacts where project=? and path=?", (ws.store.scope, rel))
-            ws.store._q("delete from artifact_upload_failures where project=? and path=?", (ws.store.scope, rel))
-
-    # 2. Reclaim local files, extracted parts, staged zips, and object-store objects.
     reclaimed_local = 0
     reclaimed_remote = 0
     reclaimed_bytes = 0
     errors: list[str] = []
     deleted_abs: list[str] = []
 
-    for rel in reclaimable:
-        p = ws.project.root / rel
-        if p.is_file():
-            try:
-                sz = p.stat().st_size
-                p.unlink()
-                reclaimed_local += 1
-                reclaimed_bytes += sz
-                deleted_abs.append(str(p))
-            except OSError as e:
-                errors.append(f"local unlink {rel}: {e}")
+    with ws.files_lock:
+        # 1. Mark expired runs & source files and clean obsolete closed partition rows in ONE DB transaction.
+        with ws.store.db.transaction():
+            for rid in expiring_ids:
+                ws.store._q(
+                    "update runs set expired_at=?, expired_by=? where project=? and id=?",
+                    (when, actor, ws.store.scope, rid),
+                )
+                ws.store._q(
+                    "update source_files set expired_at=? where project=? and run_id=? and expired_at is null",
+                    (when, ws.store.scope, rid),
+                )
+            # Remove closed output_files / output_partitions rows that no kept version references,
+            # while always keeping the live/latest version rows (until is null) so version numbering stays monotonic.
+            if expiring_ids:
+                closed_files = ws.store._q(
+                    "select node, params_key, file, since, until from output_files "
+                    "where project=? and until is not null",
+                    (ws.store.scope,),
+                )
+                for cf in closed_files:
+                    grp = (cf["node"], cf.get("params_key") or "")
+                    vers = kept_versions.get(grp, set())
+                    since, until = int(cf["since"]), int(cf["until"])
+                    if not any(since <= v < until for v in vers):
+                        ws.store._q(
+                            "delete from output_files where project=? and node=? and params_key=? and file=? and since=?",
+                            (ws.store.scope, cf["node"], cf["params_key"], cf["file"], since),
+                        )
+                closed_parts = ws.store._q(
+                    "select node, params_key, value, since, until from output_partitions "
+                    "where project=? and until is not null",
+                    (ws.store.scope,),
+                )
+                for cp in closed_parts:
+                    grp = (cp["node"], cp.get("params_key") or "")
+                    vers = kept_versions.get(grp, set())
+                    since, until = int(cp["since"]), int(cp["until"])
+                    if not any(since <= v < until for v in vers):
+                        ws.store._q(
+                            "delete from output_partitions where project=? and node=? and params_key=? and value=? and since=?",
+                            (ws.store.scope, cp["node"], cp["params_key"], cp["value"], since),
+                        )
+            # Re-check against live source_files so a concurrent folders.stage() of the same
+            # content-addressed bytes that arrived after _analyze() is never deleted.
+            reclaimable = [rel for rel in reclaimable if not ws.store.bytes_in_use(rel)]
+            for rel in reclaimable:
+                ws.store._q("delete from stored_artifacts where project=? and path=?", (ws.store.scope, rel))
+                ws.store._q("delete from artifact_upload_failures where project=? and path=?", (ws.store.scope, rel))
 
-    for n_name, aid in analysis["stale_artifact_ids"]:
-        parts_dir = ws.project.state_dir / "parts" / n_name / aid
-        if parts_dir.is_dir():
-            with suppress(OSError):
-                shutil.rmtree(parts_dir)
-        staged_zip = ws.project.state_dir / "staging" / "zips" / f"{n_name}-{aid}.zip"
-        if staged_zip.is_file():
-            with suppress(OSError):
-                staged_zip.unlink()
-
-    remote_store = artifact_store()
-    if remote_store is not None and reclaimable:
-        pid = ws.project_id or ws.project.root.name
+        # 2. Reclaim local files, extracted parts, staged zips, and object-store objects
+        # while holding ws.files_lock so concurrent uploads cannot observe stale local/stored state.
         for rel in reclaimable:
-            key = artifact_key(pid, rel)
-            if key is None:
-                continue
-            keys_to_delete = [key]
-            if key.endswith(".zip"):
-                keys_to_delete.append(key[:-4] + ".manifest.json")
-            for k in keys_to_delete:
+            p = ws.project.root / rel
+            if p.is_file():
                 try:
-                    remote_store.delete(k)
-                    reclaimed_remote += 1
-                except ArtifactStoreError as e:
-                    errors.append(f"remote delete {k}: {e}")
+                    sz = p.stat().st_size
+                    p.unlink()
+                    reclaimed_local += 1
+                    reclaimed_bytes += sz
+                    deleted_abs.append(str(p))
+                except OSError as e:
+                    errors.append(f"local unlink {rel}: {e}")
+
+        for n_name, aid in analysis["stale_artifact_ids"]:
+            parts_dir = ws.project.state_dir / "parts" / n_name / aid
+            if parts_dir.is_dir():
+                with suppress(OSError):
+                    shutil.rmtree(parts_dir)
+            staged_zip = ws.project.state_dir / "staging" / "zips" / f"{n_name}-{aid}.zip"
+            if staged_zip.is_file():
+                with suppress(OSError):
+                    staged_zip.unlink()
+
+        remote_store = artifact_store()
+        if remote_store is not None and reclaimable:
+            pid = ws.project_id or ws.project.root.name
+            for rel in reclaimable:
+                key = artifact_key(pid, rel)
+                if key is None:
+                    continue
+                keys_to_delete = [key]
+                if key.endswith(".zip"):
+                    keys_to_delete.append(key[:-4] + ".manifest.json")
+                for k in keys_to_delete:
+                    try:
+                        remote_store.delete(k)
+                        reclaimed_remote += 1
+                    except ArtifactStoreError as e:
+                        errors.append(f"remote delete {k}: {e}")
 
     # 3. Invalidate all caches (DuckDB pools, shared preview readers, memory cache, footer cache, search cache, view cache).
     from . import search_index as search_mod
