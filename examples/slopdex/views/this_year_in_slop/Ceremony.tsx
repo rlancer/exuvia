@@ -10,11 +10,7 @@ export function Ceremony() {
   const [on, setOn] = useState(false);
   const title = `The Sloppies ${picks.year}: the ceremony`;
   return (
-    <section className="ceremony" id="ceremony">
-      <div className="words">
-        <h2>Watch the ceremony</h2>
-        <p>Two hosts in black tie, a merge conflict in the envelope and a countdown to midnight. It gives away the winners below.</p>
-      </div>
+    <figure className="ceremony">
       <div className="player">
         {on ? (
           <iframe
@@ -45,6 +41,7 @@ export function Ceremony() {
           </a>
         )}
       </div>
-    </section>
+      <figcaption>Watch the ceremony. It gives away the winners.</figcaption>
+    </figure>
   );
 }

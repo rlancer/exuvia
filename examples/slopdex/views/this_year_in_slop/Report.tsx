@@ -57,9 +57,6 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             <a className="button dark" href="#awards">
               Meet the winners
             </a>
-            <a className="button" href="#ceremony">
-              Watch the ceremony
-            </a>
             <a className="button" href="#arrivals">
               Read the report
             </a>
@@ -68,9 +65,8 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             </button>
           </p>
         </div>
-        <PigAtTerminal />
+        <Ceremony />
       </section>
-      <Ceremony />
       <Awards all={all} />
       <Arrivals months={months} now={c2026} before={c2025} />
       <section className="pace">
