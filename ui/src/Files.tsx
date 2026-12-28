@@ -26,7 +26,7 @@ export const helperDrafts: Record<string, string> = {};
 export const helperBases: Record<string, string> = {};
 
 /**
- * The Files tab of the side panel: every file of the graph (nodes/, lib/), of
+ * The Code tab of the side panel: every file of the graph (nodes/, lib/), of
  * the views (views/<name>/) and the documents (README.md, docs/) as a tree.
  * It only finds files: picking one opens it where it is edited (the node in
  * the inspector, the view's Code tab, a helper in the editor and a document
@@ -304,7 +304,7 @@ const byDepth = [depths.d0, depths.d1, depths.d2, depths.d3, depths.d4, depths.d
 const indent = (depth: number) => byDepth[Math.min(depth, byDepth.length - 1)];
 
 const styles = stylex.create({
-  // The Files tab: the filter stays put, the tree under it scrolls.
+  // The Code tab: the filter stays put, the tree under it scrolls.
   files: { display: "flex", flexDirection: "column", flexGrow: 1, minWidth: 0, minHeight: 0 },
   filesBar: {
     display: "flex",

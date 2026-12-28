@@ -25,7 +25,7 @@ import { useMe } from "./useMe";
 import { cronWords } from "./cron";
 import { ago, dur, fmtNum, until } from "./util";
 import { formatRunProgress, resolveRunProgress } from "./runProgress";
-import { IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
+import { IconClock, IconFolder, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
 import { failed } from "./toast";
 import { HistoryBrowser } from "./History";
 import { agentAccess, useAccess } from "./Access";
@@ -77,6 +77,8 @@ export function Inspector(props: {
   present?: PresenceSession[];
   /** Whether the Code tab has unsaved edits, for the others to see. */
   onEditing?: (editing: boolean) => void;
+  /** Show a folder of files on its own page: what one has in place of Run. */
+  onOpenFiles?: (folder: string) => void;
 }) {
   const { node, logs, posted, dark, onDeleted, onAskAI, onInstall, installing } = props;
   const runProgress = props.runProgress ?? {};
@@ -84,7 +86,7 @@ export function Inspector(props: {
   const { canEdit, canRun } = useAccess();
   const agent = agentAccess({ canEdit, canRun }, props.aiEnabled);
   const aiEnabled = agent.edit;
-  const [tab, setTab] = useState<Tab>("code");
+  const [tab, setTab] = useState<Tab>(props.node.files ? "data" : "code");
   // Edits left unsaved when this node's editor was last closed (nodeDrafts.ts). It is mounted anew for each node.
   const [kept] = useState(() => nodeDraft(node.name));
   const [source, setSource] = useState(kept?.source ?? "");
@@ -265,6 +267,7 @@ export function Inspector(props: {
     e.preventDefault();
     e.stopPropagation();
     if (e.key === "s") save();
+    else if (node.files) save();
     else run();
   };
 
@@ -278,14 +281,16 @@ export function Inspector(props: {
             </Heading>
           </div>
           <span {...stylex.props(styles.fixed)}>
-            <Badge label={node.kind === "python" ? "py" : node.store === "view" ? "sql · view" : "sql"} />
+            <Badge label={node.files ? "files" : node.kind === "python" ? "py" : node.store === "view" ? "sql · view" : "sql"} />
           </span>
           <span {...stylex.props(styles.grow)} />
           <div {...stylex.props(styles.actions)}>
             {canRun && running && node.last_run && (
               <Button label="Stop" onClick={() => api.cancel(node.last_run!.id).catch(failed("Couldn't stop the run"))} />
             )}
-            {canRun && (
+            {node.files && props.onOpenFiles && <Button variant="primary" label="Open the files" icon={<IconFolder />} onClick={() => props.onOpenFiles!(node.name)} />}
+            {canEdit && node.files && dirty && <Button label="Save" onClick={() => void save()} />}
+            {canRun && !node.files && (
               <Button
                 variant="primary"
                 label={running ? "Running…" : dirty ? "Save & run" : "Run"}

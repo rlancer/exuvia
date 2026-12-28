@@ -107,6 +107,7 @@ export const ACTIONS: Record<string, string> = {
   "external_links.update": "Change which links views can open",
   "retention.update": "Change how long outputs are kept",
   "retention.apply": "Remove outputs past their time",
+  "file.erase": "Delete a file for good",
 };
 
 /** What an entry did, in words: "Set the variable DB_PASSWORD". An action this page doesn't know is given as the hub names it. */

@@ -478,11 +478,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
 
     @r.get("/source-files/{file_id}/preview")
     def source_file_preview(request: Request, file_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        from .source_files import extract_preview, public_meta
+        from .source_files import preview_file, public_meta
 
         rec, local = _resolve_sf(request, ctx, file_id)
-        raw = local.read_bytes()
-        return {"file": public_meta(rec), "preview": extract_preview(raw, rec["filename"], rec["media_type"])}
+        return {"file": public_meta(rec), "preview": preview_file(local, rec["filename"], rec["media_type"])}
 
     @r.get("/source-files/{file_id}/download", response_model=None)
     def source_file_download(request: Request, file_id: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:

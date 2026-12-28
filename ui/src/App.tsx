@@ -46,7 +46,7 @@ import { openEvents, SNAPSHOT } from "./snapshot";
 import type { ProjectAction } from "./projectMenuItems";
 import { useColorMode } from "./theme/colorMode";
 import { Brand } from "./Brand";
-import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconDownload, IconFolder, IconGear, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconPencil, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
+import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconDownload, IconGear, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconPencil, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
 import type { Command } from "./commands";
 import { hubCommands, LazyCommandMenu, RECENT_PROJECTS, useCommandMenuOpen } from "./hubCommands";
 import { useMe } from "./useMe";
@@ -63,6 +63,8 @@ import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./
 import { useAwake } from "./awake";
 import { shareProject } from "./share";
 import { dataTables } from "./dataQueries";
+import { DropFiles } from "./DropFiles";
+import { droppedPrompt, splitKey } from "./folders";
 import type { Posted } from "./Inspector";
 import { publishPageEvent } from "./pageEvents";
 import { applyProgressEvent, applyRunLifecycle, resolveNodeProgress } from "./runProgress";
@@ -79,6 +81,7 @@ function envOf(hash: string): { name?: string } | null {
 // mode, the Settings page and those under it, and the dialogs.
 const Views = lazy(() => import("./Views").then((m) => ({ default: m.Views })));
 const DataPage = lazy(() => import("./DataPage"));
+const AddFiles = lazy(() => import("./AddFiles").then((m) => ({ default: m.AddFiles })));
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
 const ForkDialog = lazy(() => import("./ForkDialog").then((m) => ({ default: m.ForkDialog })));
 const RenameDialog = lazy(() => import("./RenameDialog").then((m) => ({ default: m.RenameDialog })));
@@ -278,7 +281,7 @@ export function Workbench() {
     setTimelineFilter(f);
     setMode("timeline");
   }, [setMode]);
-  // What the side panel's Files and History tabs opened last.
+  // What the side panel's Code and History tabs opened last.
   const [viewOpen, setViewOpen] = useState<OpenView | null>(start.view ? { ...start.view, seq: 1 } : null);
   // The node to bring into view on the canvas: one asked for from anywhere but the canvas itself.
   const [bring, setBring] = useState<string | null>(start.node ?? null);
@@ -532,12 +535,20 @@ export function Workbench() {
 
   // The tables the graph builds, for the Data tab's count.
   const tableCount = useMemo(() => dataTables(nodes).length, [nodes]);
+  // Files on their way in: chosen or dropped, to the folder open, else to the one asked for; `agent` when they were dropped on its panel.
+  const [adding, setAdding] = useState<{ files: File[]; folder: string | null; agent: boolean; seq: number } | null>(null);
+  const addSeq = useRef(0);
+  const addFiles = useCallback((files: File[], folder: string | null, agent = false) => setAdding({ files, folder, agent, seq: ++addSeq.current }), []);
+  const openName = mode === "data" && dataTable ? splitKey(dataTable).folder : null;
+  const openFolder = nodes.some((n) => n.files && n.name === openName) ? openName : null;
+  const [draft, setDraft] = useState<PendingPrompt | null>(null);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     nodes.forEach((n) => (c[n.state] = (c[n.state] ?? 0) + 1));
     return c;
   }, [nodes]);
-  const staleCount = (counts.stale ?? 0) + (counts.new ?? 0) + (counts.failed ?? 0);
+  // A pushed node waits for its data, not for a run.
+  const staleCount = nodes.filter((n) => !n.push && (n.state === "stale" || n.state === "new" || n.state === "failed")).length;
   // What waits for an editor on the Settings page: the agent's requests for packages and secrets, a failed install.
   const asked = canEdit ? (pkgs?.requests.length ?? 0) + (env?.requests.length ?? 0) + (env?.changes?.length ?? 0) : 0;
   const pkgsFailed = canEdit && pkgs?.status === "failed";
@@ -556,7 +567,7 @@ export function Workbench() {
     }
   }, [agentWork, nodes, touch]);
 
-  /** A file picked in the side panel's Files tab, opened where it is edited. */
+  /** A file picked in the side panel's Code tab, opened where it is edited. */
   const openFile = (ref: FileRef) => {
     setTreePath(ref.path);
     if (ref.kind === "node") {
@@ -835,7 +846,7 @@ export function Workbench() {
         },
       );
       add(
-        !!sel && {
+        !!sel && !sel.push && {
           id: "run-selected",
           label: `Run ${sel.name}`,
           group: "Actions",
@@ -873,7 +884,7 @@ export function Workbench() {
     add(mode !== "schedule" && { id: "go:schedule", label: "Schedule", group: "Go to", icon: <IconClock />, keywords: ["cron"], run: () => openPage("schedule") });
     add(mode !== "storage" && { id: "go:storage", label: "Storage", group: "Go to", icon: <IconDisk />, keywords: ["disk", "outputs"], run: () => openPage("storage") });
     add(agent.ask && !sideIs("agent") && { id: "side:agent", label: "Agent", group: "Go to", icon: <IconSpark />, keywords: ["chat", "ai", "side panel"], run: () => openSide("agent") });
-    add(!sideIs("files") && { id: "side:files", label: "Files", group: "Go to", icon: <IconFolder />, keywords: ["side panel"], run: () => openSide("files") });
+    add(!sideIs("files") && { id: "side:files", label: "Code", group: "Go to", icon: <IconCode />, keywords: ["side panel", "files"], run: () => openSide("files") });
     add(!sideIs("history") && { id: "side:history", label: "History and tags", group: "Go to", icon: <IconTag />, keywords: ["side panel"], run: () => openSide("history") });
     for (const n of nodes) {
       add({
@@ -1065,6 +1076,7 @@ export function Workbench() {
                     onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
                     onEnvChanged={() => void refreshEnv()}
                     onOpenNode={openNode}
+                    onAddFiles={addFiles}
                     onNodeMade={(name) => void refresh().then(() => openNode(name))}
                   />
                 </Suspense>
@@ -1163,6 +1175,7 @@ export function Workbench() {
                   onOpenAgent={() => openSide("agent")}
                   onNewNode={() => setNewOpen(true)}
                   onSources={() => openSource("")}
+                  onFiles={(files) => addFiles(files, null)}
                 />
               ) : (
                 <div {...stylex.props(styles.graph, !agentOpen && styles.graphRail, layout === "notebook" && styles.graphNotebook, !inspectorOpen && styles.graphFolded)}>
@@ -1231,6 +1244,7 @@ export function Workbench() {
                         down={sheet}
                         present={onNode(present, sel.name)}
                         onEditing={setEditingNode}
+                        onOpenFiles={(folder) => setMode("data", folder)}
                       />
                       </Suspense>
                     ) : (
@@ -1262,6 +1276,8 @@ export function Workbench() {
                 onTab={setSideTab}
                 pendingPrompt={pendingPrompt}
                 onPromptTaken={clearPrompt}
+                draft={draft}
+                onFiles={canEdit ? (files) => addFiles(files, null, true) : undefined}
                 files={<FileTree project={project} current={treeCurrent} onOpen={openFile} />}
                 history={
                   <Suspense fallback={null}>
@@ -1284,7 +1300,31 @@ export function Workbench() {
         </div>
       </div>
 
+      {canEdit && <DropFiles on={!!project && mode !== "views" && !adding} folder={openFolder} agent={agent.ask} onDrop={(files, toAgent) => addFiles(files, toAgent ? null : openFolder, toAgent)} />}
       <Suspense fallback={null}>
+        {adding && project && (
+          <AddFiles
+            key={adding.seq}
+            files={adding.files}
+            folder={adding.folder}
+            nodes={nodes}
+            canPrompt={agent.ask}
+            onAskAI={askAI}
+            onOpen={(key) => {
+              void refresh().then(() => setMode("data", key));
+            }}
+            onClose={() => setAdding(null)}
+            onAdded={
+              adding.agent
+                ? (folder, names) => {
+                    void refresh();
+                    openSide("agent");
+                    setDraft({ id: ++promptSeq.current, text: droppedPrompt(folder, names) });
+                  }
+                : undefined
+            }
+          />
+        )}
         {sharing && HUB_PROJECT && (
           <ShareDialog
             project={HUB_PROJECT}

@@ -1309,6 +1309,8 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         "run_identity": spec.get("run_identity"),
         "out_dir": spec.get("out_dir"),
         "input_files": dict(spec.get("input_files") or {}),
+        "fetch_dir": spec.get("fetch_dir"),
+        "code": spec.get("code"),
     }  # what exuvia.param(), exuvia.identity_token(), exuvia.attach_file(), and exuvia.open_file() read
     # What the node kept from its last runs (exuvia.state()); saved by the
     # control plane only if this run succeeds.
@@ -1409,7 +1411,9 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
                             scratch=scratch_dir,
                             dep=dep,
                         )
-                value = fn(**_typed_inputs(fn, inputs, hints=hints))
+                given = _typed_inputs(fn, inputs, hints=hints)
+                rt["input_names"] = {id(v): dep for dep, v in given.items()}
+                value = fn(**given)
                 if partition_by:
                     _check_partitioned(value, partition_by)
                 saved = save_artifact(value, Path(spec["out_dir"]))
@@ -1436,6 +1440,8 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
                             except Exception:  # noqa: BLE001 - best-effort cleanup
                                 pass
                     _reset_duckdb(con, memory_limit=bool(memory_limit))
+        if partition_by and rt.get("replaced"):
+            _drop_replaced(rt, saved, partition_by, have)
         # What the node published with exuvia.post and exuvia.email: kept with
         # the run, only if it succeeds.
         extra = {
@@ -1451,6 +1457,23 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         if progress_writer is not None:
             progress_writer.close()
         exuvia._runtime = prev_runtime
+
+
+def _drop_replaced(rt: dict[str, Any], saved: dict[str, Any], column: str, have: list[str]) -> None:
+    """The files exuvia.changed_files said had changed or gone: a partition
+    of theirs this run returned no rows for is dropped, so nothing read from
+    an earlier version of a file stays."""
+    from exuvia.partitioned import normalize_partition_value
+
+    returned: set[str] = set()
+    path = saved.get("artifact_path")
+    if saved.get("kind") == "table" and path:
+        import pyarrow.compute as pc
+        import pyarrow.parquet as pq
+
+        returned = {normalize_partition_value(v) for v in pc.unique(pq.read_table(path, columns=[column])[column]).to_pylist() if v is not None}
+    drops: list[str] = rt.setdefault("drop_partitions", [])
+    drops += sorted((rt["replaced"] & set(have)) - returned - set(drops))
 
 
 def _check_partitioned(value: Any, column: str) -> None:

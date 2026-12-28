@@ -294,7 +294,11 @@ class Broker:
         job = Job(
             req.run_id, project, label, req.node, spec, req.out_dir, on_log,
             on_progress=req.on_progress,
-            input_files={fid: dict(meta) for fid, meta in req.input_files.items()},
+            input_files={
+                # The runner takes them all before the node starts, so one only in the bucket is fetched now.
+                fid: {**meta, "path": meta.get("path") or (req.fetch_file(fid) if req.fetch_file else None)}
+                for fid, meta in req.input_files.items()
+            },
             only_uid=only_uid,
         )
         with self._lock:

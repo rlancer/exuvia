@@ -6,7 +6,8 @@
  *   #notebook            the graph read as a notebook; #notebook/<node> on that node's cell
  *   #views               the views; #views/<name> that view, rendered
  *   #data                the tables the graph builds and queries over them; #data/<node> one table,
- *                        #data/<node>.<output> one table output of a node with several
+ *                        #data/<node>.<output> one table output of a node with several,
+ *                        #data/<folder>/<file> one file of a folder of files
  *   #sources             external data catalogs and OAuth integrations inside the Data tab;
  *                        #sources/<id> one source open
  *   #docs                the documents; #docs/<name> one (README, plan, research/notes)
@@ -24,7 +25,7 @@ export type Route =
   | { page: "graph" }
   | { page: "notebook"; node: string | null }
   | { page: "views"; view: string | null }
-  /** `table` is the table the Data tab shows (a node, or `<node>.<output>`); null: the query workspace. */
+  /** `table` is what the Data tab shows (a node, `<node>.<output>`, or `<folder>/<file>`); null: the query workspace. */
   | { page: "data"; table: string | null }
   /** External data sources (public catalogs and OAuth accounts) inside the Data tab; null: overview. */
   | { page: "sources"; source: string | null }
@@ -50,6 +51,13 @@ export function parse(hash: string): Route {
   if ((m = new RegExp(`^#notebook(?:/(${NAME}))?$`).exec(h))) return { page: "notebook", node: m[1] ?? null };
   if ((m = new RegExp(`^#views(?:/(${NAME}))?$`).exec(h))) return { page: "views", view: m[1] ?? null };
   if ((m = new RegExp(`^#data(?:/(${NAME}(?:\\.${NAME})?))?$`).exec(h))) return { page: "data", table: m[1] ?? null };
+  if ((m = new RegExp(`^#data/(${NAME})/(.+)$`).exec(h))) {
+    try {
+      return { page: "data", table: `${m[1]}/${decodeURIComponent(m[2])}` };
+    } catch {
+      /* a malformed address */
+    }
+  }
   if ((m = new RegExp(`^#sources(?:/(${SOURCE_ID}))?$`).exec(h))) return { page: "sources", source: m[1] ?? null };
   if (h === "#docs") return { page: "docs", doc: null };
   if ((m = /^#docs\/(.+)$/.exec(h))) {
@@ -86,7 +94,7 @@ export function format(r: Route): string {
     case "views":
       return r.view ? `#views/${r.view}` : "#views";
     case "data":
-      return r.table ? `#data/${r.table}` : "#data";
+      return r.table ? `#data/${r.table.split("/").map(encodeURIComponent).join("/")}` : "#data";
     case "sources":
       return r.source ? `#sources/${r.source}` : "#sources";
     case "docs":

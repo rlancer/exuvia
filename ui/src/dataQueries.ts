@@ -7,7 +7,7 @@
 
 import type { GraphNode } from "./api";
 
-/** Whether a node's output can be read as a table in SQL: a table, or several outputs of which one is. */
+/** Whether a node's output can be read as a table in SQL: a table, or several outputs of which one is. A folder's list of files is one too. */
 export const isTableNode = (n: Pick<GraphNode, "output_kind" | "schema">) =>
   n.output_kind === "table" || (n.output_kind === "multi" && !!n.schema?.some((c) => c.type === "table"));
 
@@ -28,9 +28,9 @@ export interface DataTable {
 const partsOf = (n: GraphNode, type: "table" | "json") =>
   n.output_kind === "multi" ? (n.schema ?? []).filter((c) => c.type === type) : [];
 
-/** Every table the graph builds, in the nodes' order: a node with several outputs gives one for each table among them. */
+/** Every table the graph builds, in the nodes' order: a node with several outputs gives one for each table among them. A folder of files has a page of its own (FolderPage.tsx). */
 export function dataTables(nodes: GraphNode[]): DataTable[] {
-  return nodes.flatMap((n): DataTable[] =>
+  return nodes.filter((n) => !n.files).flatMap((n): DataTable[] =>
     n.output_kind === "table"
       ? [{ key: n.name, node: n, part: null, rows: n.rows }]
       : partsOf(n, "table").map((c) => ({ key: `${n.name}.${c.name}`, node: n, part: c.name, rows: c.rows ?? null })),

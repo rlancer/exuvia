@@ -72,7 +72,7 @@ def test_guide_answers_whole_by_topic_and_by_tool(tmp_path):
     ok, tool = agent.guide({"tool": "write_view"})
     assert ok and json.loads(tool)["input_schema"] == next(t for t in TOOLS if t["name"] == "write_view")["input_schema"]
     ok, text = agent.guide({"topic": "nope"})
-    assert not ok and "the topics are nodes, sql" in text
+    assert not ok and "the topics are nodes, folders, sql" in text
     ok, text = agent.guide({"tool": "nope"})
     assert not ok and "no tool 'nope'" in text
     # One given as the other is what was meant.

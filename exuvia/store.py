@@ -299,9 +299,14 @@ TABLES = {
     media_type text not null,
     size integer not null,
     sha256 text not null,
-    rel_path text not null,       -- project-relative path under .exuvia/artifacts/<node>/files/
+    rel_path text not null,       -- project-relative: .exuvia/artifacts/.files/ (uploaded) or .../<node>/files/ (attached by a run)
     created_at double precision not null,
     expired_at double precision,
+    details text,                 -- json, a folder's file: {"version", "pages", "has_text"}
+    added_by text,                -- who uploaded it (a label), and their uid
+    added_by_user text,
+    erased_at double precision,   -- deleted for good by a person: its bytes are gone
+    erased_by text,
     primary key (project, id)
 )""",
 }
@@ -631,10 +636,22 @@ def _runs_add_search_index(db: Database) -> None:
         db.query("alter table runs add column search_index text")
 
 
+def _source_files_add_folder_columns(db: Database) -> None:
+    """Step 15: what a folder of files keeps of each file, who added it, and who deleted it for good."""
+    cols = db.columns("source_files")
+    for col, kind in (
+        ("details", "text"), ("added_by", "text"), ("added_by_user", "text"),
+        ("erased_at", "double precision"), ("erased_by", "text"),
+    ):
+        if cols and col not in cols:
+            db.query(f"alter table source_files add column {col} {kind}")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
     _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
     _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary, _runs_add_search_index,
+    _source_files_add_folder_columns,
 )
 
 
@@ -1136,6 +1153,10 @@ class Store:
             (self.scope, self.scope, self.scope, self.scope),
         )
         paths = [r["artifact_path"] for r in rows]
+        paths += [r["rel_path"] for r in self._q(
+            "select distinct rel_path from source_files where project=? and expired_at is null "
+            "and rel_path not in (select path from stored_artifacts where project=?)", (self.scope, self.scope),
+        )]
         seen = set(paths)
         stored = self.stored_paths()
         for r in self._q(
@@ -1445,13 +1466,14 @@ class Store:
     def _insert_source_file_in_tx(self, sf: dict[str, Any]) -> None:
         self._q(
             "insert into source_files (project, id, run_id, node, params_key, source_key, "
-            "filename, media_type, size, sha256, rel_path, created_at, expired_at) "
-            "values (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "filename, media_type, size, sha256, rel_path, created_at, expired_at, details, added_by, added_by_user) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "on conflict(project, id) do nothing",
             (
                 self.scope, sf["id"], sf["run_id"], sf["node"], sf.get("params_key") or "",
                 sf.get("source_key"), sf["filename"], sf["media_type"], int(sf["size"]),
                 sf["sha256"], sf["rel_path"], float(sf.get("created_at") or time.time()), None,
+                json.dumps(sf["details"]) if sf.get("details") else None, sf.get("added_by"), sf.get("added_by_user"),
             ),
         )
 
@@ -1500,6 +1522,79 @@ class Store:
             d.pop("project", None)
             out.append(d)
         return out
+
+    def source_files_by_id(self, file_ids: Iterable[str]) -> list[dict[str, Any]]:
+        """The records of ``file_ids`` that are still there (not expired, not deleted), in that order."""
+        ids = list(dict.fromkeys(file_ids))
+        found: dict[str, dict[str, Any]] = {}
+        for i in range(0, len(ids), 400):
+            part = ids[i:i + 400]
+            for r in self._q(
+                f"select * from source_files where project=? and expired_at is null and id in ({','.join('?' * len(part))})",
+                (self.scope, *part),
+            ):
+                d = dict(r)
+                d.pop("project", None)
+                found[d["id"]] = d
+        return [found[i] for i in ids if i in found]
+
+    def folder_files(self, node: str) -> list[dict[str, Any]]:
+        """Every record of a folder's files, oldest first: each version of each, staged and deleted ones too."""
+        out = []
+        for r in self._q(
+            "select * from source_files where project=? and node=? order by created_at asc, id asc", (self.scope, node)
+        ):
+            d = dict(r)
+            d.pop("project", None)
+            out.append(d)
+        return out
+
+    def active_source_files(self) -> list[dict[str, Any]]:
+        """The source files whose bytes are kept, oldest first."""
+        return [dict(r) for r in self._q(
+            "select node, run_id, sha256, rel_path, created_at from source_files "
+            "where project=? and expired_at is null order by created_at asc, id asc", (self.scope,),
+        )]
+
+    def bytes_in_use(self, rel_path: str, besides: Iterable[str] = ()) -> list[dict[str, Any]]:
+        """The records, other than ``besides``, that still need the file stored at ``rel_path``."""
+        gone = set(besides)
+        rows = self._q(
+            "select id, node, source_key, filename, run_id from source_files "
+            "where project=? and rel_path=? and expired_at is null", (self.scope, rel_path),
+        )
+        return [dict(r) for r in rows if r["id"] not in gone]
+
+    def name_source_files(self, recs: list[dict[str, Any]]) -> None:
+        """Save the name each file goes by in its folder (``source_key``) and its ``details``."""
+        with self.db.transaction():
+            for r in recs:
+                self._q(
+                    "update source_files set source_key=?, details=? where project=? and id=?",
+                    (r["source_key"], json.dumps(r["details"]), self.scope, r["id"]),
+                )
+
+    def drop_source_files(self, file_ids: Iterable[str]) -> None:
+        """Forget records of files that never became part of an output (uploads given up)."""
+        with self.db.transaction():
+            for fid in file_ids:
+                self._q("delete from source_files where project=? and id=? and run_id like 'staged-%'", (self.scope, fid))
+
+    def erase_source_files(self, file_ids: Iterable[str], *, by: str | None) -> None:
+        """Mark files deleted for good: a reader is told so, and nothing opens them again."""
+        now = time.time()
+        with self.db.transaction():
+            for fid in file_ids:
+                self._q(
+                    "update source_files set erased_at=?, erased_by=?, expired_at=coalesce(expired_at, ?) where project=? and id=?",
+                    (now, by, now, self.scope, fid),
+                )
+
+    def forget_stored(self, rel_path: str) -> None:
+        """Nothing is stored at ``rel_path`` any more."""
+        with self.db.transaction():
+            self._q("delete from stored_artifacts where project=? and path=?", (self.scope, rel_path))
+            self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, rel_path))
 
     def rebind_source_files(self, file_ids: list[str], node: str, run_id: str, params_key: str) -> list[str]:
         """Bind staged/existing source files belonging to ``node`` to ``run_id``."""

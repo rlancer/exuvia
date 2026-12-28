@@ -141,6 +141,8 @@ def _should_use_subprocess(ex: LocalExecutor, req: ExecRequest) -> bool:
         return True
     if req.timeout is not None or req.env:
         return True
+    if any(not m.get("path") for m in req.input_files.values()):  # fetched as the node opens it (FileFetcher)
+        return True
     if ex.packages_dir is not None or (req.root / "pyproject.toml").exists():
         return True
     if (
@@ -191,6 +193,7 @@ def _execute_inproc(ex: LocalExecutor, req: ExecRequest, on_log: LogFn) -> ExecR
                 "partitions": req.partitions,
                 "state": req.state,
                 "run_identity": req.run_identity,
+                "code": req.code,
                 "duckdb_memory_limit": os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip() or None,
                 "out_dir": str(req.out_dir),
                 "result_path": str(Path(tmp) / "result.json"),

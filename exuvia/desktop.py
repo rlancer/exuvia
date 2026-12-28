@@ -417,6 +417,7 @@ class DesktopRunner:
                 out_dir=out_dir,
                 inputs=inputs,
                 input_files=input_files,
+                code=str(job.get("code") or "") or None,
                 params=job.get("params") or {},
                 env=job.get("env") or {},
                 partition_by=job.get("partition_by"),

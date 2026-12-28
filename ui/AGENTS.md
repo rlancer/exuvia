@@ -92,7 +92,7 @@ const styles = stylex.create({
   What is done to the project itself and seldom (rename, make a copy, copy
   its link, group, download its code, delete) is in its menu, the chevron
   beside its name (`src/ProjectMenu.tsx`), not a button of its own.
-- **The side panel** is Agent, Files and History.
+- **The side panel** is Agent, Code and History.
 - **Settings** is a page of its own (`#settings`, `src/ProjectSettings.tsx`),
   opened from the gear in the app bar (in the project's bar when embedded),
   with a count on it of what waits for a person (the agent's requests),

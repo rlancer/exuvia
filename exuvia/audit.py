@@ -182,6 +182,7 @@ RULES: tuple[Rule, ...] = (
     Rule("PUT", _W + "/project/external-links", "external_links.update", ("domains", "allow_direct_urls")),
     Rule("PUT", _W + "/storage/retention", "retention.update"),
     Rule("POST", _W + "/storage/retention/apply", "retention.apply"),
+    Rule("POST", _W + "/folders/{folder}/erase", "file.erase", ("name",)),
 )
 
 

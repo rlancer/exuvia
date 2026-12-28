@@ -34,6 +34,7 @@ _TEXT: dict[str, str] = {
     "descriptions": """- **Descriptions**: function docstring (or SQL leading `--` lines), rendered as Markdown + KaTeX (`$...$` / `$$...$$`; use raw `r\"\"\"...\"\"\"` for backslashes). Start with a one-sentence plain-text summary (no maths); use `-` lists or GFM tables (not indented `Args:`). Changing only descriptions never makes a node stale.""",
     "outputs": """- **Multi-output nodes**: return a dict, dataclass, or pydantic model containing tables/JSON (e.g. `{"preds": df, "coefs": df2, "metrics": {"r2": r2}}`; lowercase names). SQL reads `<node>.<name>`; Python receives a dict or typed class (placed in `lib/`) when annotated. Prefer separate nodes unless outputs share one expensive step.
 - **Versioned source files**: attach raw source documents of any type (PDF, DOCX, XLSX, CSV, PPTX, EML, MSG, images, or binary) with `ref = exuvia.attach_file(path_or_bytes, filename=..., media_type=...)` and store `ref.id` (opaque `exf_...`) in a table column or `ref.to_dict()` in JSON; original bytes are stored untouched per run. External push publishers can upload source files via `POST /api/nodes/{name}/files` (see `docs` topic `Push nodes`, `docs/push-nodes.md#uploading-versioned-source-files`).""",
+    "folders": """- **Folders of files**: `@exuvia.node(files=True)` is a folder people fill by dropping files on it in the workbench (Data, Files). Look with `read_source_file` before you write a node on one. Its table has a row per file: `name`, `type` ("pdf"), `size`, `version`, `pages`, `has_text` (False: a scan), `file_id`, `added_at`. In a node that takes the folder as an input: `exuvia.read_table(folder, "rates.xlsx", sheet="2027")` is a spreadsheet as a DataFrame; `exuvia.read_pages(f.file_id)` a document's text as `[{"page", "text"}]`; `exuvia.open_file(f.file_id)` its bytes. For work per file (text, anything a model reads) take only what is new, so one more file does not redo the rest: `@exuvia.node(partition_by="name")`, then `for f in exuvia.changed_files(folder): ... rows.append({"name": f.name, ...})` and `return pd.DataFrame(rows) if rows else None`; files taken out drop by themselves. Sending the text to a model sends people's documents to its provider: say so.""",
     "decorator": """- **Decorator keywords** (literals only): `schedule="<cron>"` (local time), `cascade=False` (default True), `chart={...}` (Vega-Lite spec without `data`), `tags=[...]`, `retries=N` (0-10), `retry_delay=<sec>` (default 30, doubling), `overlap="skip"|"queue"`, `timeout=<sec>` (default EXUVIA_RUN_TIMEOUT=1800), `live=True|<sec>` (refresh when view opens), `partition_by="<col>"` (incremental history; `exuvia.partitions()` lists stored values; rebuild via `run_node(..., full_refresh=True)`), `key=[...]` (natural key; fails on null/dupes across all partitions), `on_duplicate="last"`, `merge=True` (upsert by key into partitions; never deletes), `push=True` (uploaded via `exuvia push` or `exuvia.push_many`), `publish="<dest>:<table>"` (configured in exuvia.json/server), `runs_on="<label>"` (desktop `exuvia runner`, requires user approval on code change; upstream nodes must return small JSON, not tables).""",
     "sql": """- **SQL node** (`.sql`): DuckDB SQL reading upstream nodes by name as tables — lazy, streaming Parquet-to-Parquet (prefer SQL nodes for joins, filters, aggregations over large tables). Header settings: `-- schedule:`, `-- cascade: false`, `-- chart: {json}`, `-- retries:`, `-- retry_delay:`, `-- overlap:`, `-- timeout:`, `-- live:`, `-- partition_by:` (`$last_partition`), `-- key:`, `-- on_duplicate: last`, `-- merge: true`, `-- runs_on:`, `-- publish:`, `-- store: view` (200-row sample + live pushdown), `-- attach: name = source` (repeatable: `.duckdb`/`.db`/`s3://`, `postgres:`/`mysql:`/`sqlite:`/`ducklake:`/`md:`, Iceberg, or catalog plugins `public_s3`, `huggingface`, `bigquery_public`, `google_sheets` (`sheets."<spreadsheet ID>"."<tab>"`), `lobster`, `lib.<mod>` — explore with `list_catalogs`/`describe_catalog`/`browse_catalog`; use `${VAR}` for secrets, never hardcode passwords; read as `<name>.<schema>.<table>`).""",
     "connections": """- **Hub DB connections**: start a SQL source node with `-- connection: <granted_name>` (one SELECT/WITH in DB dialect; filter/aggregate there, join in downstream DuckDB). Use `list_resources` / `request_resource` / `withdraw_resource_request`; never ask for DB passwords.""",
@@ -110,9 +111,9 @@ def _join(keys: list[str]) -> str:
 SYSTEM = _join(list(_TEXT))
 
 # What the built-in agent is told when it reads the rest by topic (Agent.compact).
-_BY_TOPIC = ("connections", "views", "views_look", "documents", "timeline", "timeline_nodes", "email", "stages")
+_BY_TOPIC = ("folders", "connections", "views", "views_look", "documents", "timeline", "timeline_nodes", "email", "stages")
 # The topics that have them. The rest are in its prompt already, so it is not offered those: reading one is a round for nothing.
-AGENT_TOPICS = ("views", "timeline", "email", "documents", "stages", "hub")
+AGENT_TOPICS = ("folders", "views", "timeline", "email", "documents", "stages", "hub")
 
 
 def compact_system() -> str:
@@ -121,7 +122,7 @@ def compact_system() -> str:
     return _join(names) + (
         "\n\n## Before you use these\n"
         "Read the topic with `guide` once in a conversation, before the first time you build, change or advise on it "
-        "(it has the conventions and the tools' arguments): `views` before any dashboard, app or React view; `timeline` "
+        "(it has the conventions and the tools' arguments): `folders` before a node reads files people uploaded; `views` before any dashboard, app or React view; `timeline` "
         "before state, progress or posts; `email` before a node sends one; `documents` before `README.md` or `docs/`; "
         "`stages` before grouping nodes; `hub` before a hub's database connections. "
         "Tools that are not in your list are called through `read` and `write`, with the arguments listed there."
@@ -136,6 +137,10 @@ TOPICS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
         ("list_nodes", "read_node", "write_node", "edit_node", "delete_node", "run_node", "query_data", "search_data", "read_data_file", "list_runs",
          "read_run", "cancel_run", "list_files", "read_file", "write_file", "edit_file", "delete_file",
          "list_packages", "request_packages", "rename_project", "describe_project"),
+    ),
+    "folders": (
+        "files people upload: spreadsheets as tables, text of documents, reading only what is new",
+        ("folders",), ("read_source_file", "write_node", "run_node"),
     ),
     "sql": (
         "SQL nodes: their settings, other databases, large tables",

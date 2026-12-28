@@ -60,6 +60,7 @@ def node(
     overlap: str = "queue",
     timeout: float | None = None,
     push: bool = False,
+    files: bool = False,
     live: bool | float = False,
     partition_by: str | None = None,
     key: str | list[str] | None = None,
@@ -100,6 +101,15 @@ def node(
             never computed by exuvia: for data only that machine has or can
             read, such as a licensed terminal's or another process's results. A push node takes no upstream
             nodes and has no schedule; its function is not run.
+        files: the node is a folder of files: people add them in the
+            workbench (Data, Files) from their own computer, and its output
+            is one row a file (``name``, ``type``, ``media_type``, ``size``,
+            ``version``, ``pages``, ``has_text``, ``sha256``, ``file_id``,
+            ``added_at``). A node reading it opens one with
+            :func:`exuvia.open_file`, reads a spreadsheet with
+            :func:`exuvia.read_table` and its text with
+            :func:`exuvia.read_text`; :func:`exuvia.changed_files` gives only
+            those it has not read yet. Like a push node it is never run.
         runs_on: the label of the runners that run this node, instead of the
             project's executor: ``exuvia runner --label <label>`` on a
             person's own machine (a desktop logged in to a licensed data
@@ -171,6 +181,7 @@ def node(
             "retry_delay": retry_delay,
             "overlap": overlap,
             "push": push,
+            "files": files,
             "live": live,
             "partition_by": partition_by,
             "key": key,
@@ -808,14 +819,157 @@ def open_file(ref: str | Mapping[str, Any]) -> BinaryIO:
     rt = _runtime
     if rt is None:
         raise RuntimeError("exuvia.open_file() can only be called inside a node run")
-    fid = _extract_file_id(ref, "exuvia.open_file")
-    files = rt.get("input_files") or {}
-    entry = files.get(fid)
-    if not isinstance(entry, dict) or not entry.get("path"):
+    fid = _extract_file_id(_file_ref(ref), "exuvia.open_file")
+    return open(_input_file(rt, fid)["path"], "rb")
+
+
+def _input_file(rt: dict[str, Any], fid: str) -> dict[str, Any]:
+    """What is known of an upstream source file, on this machine: one that is
+    not is asked for (executor.FileFetcher), and waited for."""
+    entry = (rt.get("input_files") or {}).get(fid)
+    if not isinstance(entry, dict):
         raise FileNotFoundError(
             f"source file {fid!r} is not attached to any declared upstream input of node `{rt['node']}`"
         )
-    return open(entry["path"], "rb")
+    if entry.get("path"):
+        return entry
+    if not rt.get("fetch_dir"):
+        raise FileNotFoundError(f"source file {fid!r} is not available to node `{rt['node']}`")
+    import json as _json
+    import time as _time
+    from pathlib import Path as _Path
+
+    folder = _Path(rt["fetch_dir"])
+    got = folder / f"{fid}.got"
+    got.unlink(missing_ok=True)
+    (folder / f"{fid}.want").touch()
+    while not got.is_file():  # as long as the run may take: its own time limit ends the wait
+        _time.sleep(0.02)
+    answer = _json.loads(got.read_text(encoding="utf-8"))
+    if not answer.get("path"):
+        raise FileNotFoundError(f"source file {entry.get('filename') or fid}: {answer.get('error') or 'not available'}")
+    entry["path"] = answer["path"]
+    return entry
+
+
+class FolderFile(dict):
+    """One file of a folder: its row, with each column also an attribute
+    (``f.name``, ``f.type``, ``f.version``, ``f.pages``, ``f.file_id``)."""
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(f"a folder's file has no {name!r}: it has {', '.join(self)}") from None
+
+    @property
+    def id(self) -> str:  # so it can be given to exuvia.open_file as it is
+        return str(self["file_id"])
+
+
+def _folder_rows(folder: Any) -> list[FolderFile]:
+    import pandas as pd
+
+    df = folder
+    if not isinstance(df, pd.DataFrame):  # polars and pyarrow, else a DuckDB relation
+        df = df.to_pandas() if hasattr(df, "to_pandas") else df.df() if hasattr(df, "df") else df
+    gone = {"name", "file_id"} - {str(c) for c in getattr(df, "columns", [])}
+    if gone:
+        raise ValueError(f"this takes a folder of files (a node with files=True), and this table has no {' or '.join(sorted(gone))} column")
+    return [
+        FolderFile({k: None if pd.isna(v) else v for k, v in row.items()})
+        for row in df.astype(object).to_dict(orient="records")
+    ]
+
+
+def read_table(folder: Any, name: str | None = None, *, sheet: str | None = None) -> Any:
+    """The table in a spreadsheet (CSV, TSV, Excel) of a folder of files, as
+    a pandas DataFrame: ``exuvia.read_table(uploads, "rates.xlsx", sheet="2027")``.
+
+    ``folder`` is the upstream folder node's table and ``name`` the file in it;
+    or give one file's ``file_id`` and no name. Without ``sheet`` it is the
+    workbook's first. The first row that is not empty names the columns, empty
+    rows and columns are left out, and a column whose cells are of different
+    kinds is text."""
+    from pathlib import Path as _Path
+
+    from .filetext import read_table as _read
+
+    rt = _runtime
+    if rt is None:
+        raise RuntimeError("exuvia.read_table() can only be called inside a node run")
+    if name is None:
+        fid = _extract_file_id(folder if isinstance(folder, str) else {"id": folder.get("file_id") or folder.get("id")}, "exuvia.read_table")
+    else:
+        row = next((r for r in _folder_rows(folder) if r["name"] == name), None)
+        if row is None:
+            raise FileNotFoundError(f"there is no file named {name!r} in the folder: it was renamed, or taken out")
+        fid = row["file_id"]
+    entry = _input_file(rt, fid)
+    return _read(_Path(entry["path"]), name or entry["filename"], sheet)
+
+
+def read_pages(ref: str | Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The text of an upstream source file, a page at a time:
+    ``[{"page": 1, "text": "..."}]``. The pages of a PDF, the slides of a deck,
+    the sheets of a workbook; Word, email, HTML and text files are one page. A
+    page with no text in it (a scan) has ``""``, and a picture gives none."""
+    from pathlib import Path as _Path
+
+    from .filetext import pages as _pages
+
+    rt = _runtime
+    if rt is None:
+        raise RuntimeError("exuvia.read_pages() can only be called inside a node run")
+    entry = _input_file(rt, _extract_file_id(_file_ref(ref), "exuvia.read_pages"))
+    return _pages(_Path(entry["path"]), entry["filename"], entry.get("media_type") or "")
+
+
+def _file_ref(ref: Any) -> Any:
+    return ref["file_id"] if isinstance(ref, FolderFile) else ref
+
+
+def changed_files(folder: Any, *, redo_on_code_change: bool = True) -> list[FolderFile]:
+    """The files of a folder this node has not read yet: added, or changed,
+    since its last run that succeeded. For a node partitioned by the file's
+    name, so that adding one file to three hundred reads one::
+
+        @exuvia.node(partition_by="name")
+        def clauses(contracts):
+            rows = []
+            for f in exuvia.changed_files(contracts):
+                for page in exuvia.read_pages(f.file_id):
+                    rows.append({"name": f.name, "page": page["page"], "text": page["text"]})
+            return pd.DataFrame(rows) if rows else None
+
+    The rows of files that are gone from the folder, and those of a changed
+    file that this run returns nothing for, are dropped from the output. What
+    was read is kept in :func:`exuvia.state` (under ``changed_files``) when
+    the run succeeds. When the node's code changes every file is read again;
+    ``redo_on_code_change=False`` leaves the old ones as they are. So does a
+    full refresh. Filter the folder first to take only some of its files."""
+    rows = _folder_rows(folder)
+    rt = _runtime
+    if rt is None:
+        return rows
+    if "partitions" not in rt:
+        raise RuntimeError(
+            f"node `{rt['node']}` is not partitioned: exuvia.changed_files() is for "
+            '@exuvia.node(partition_by="name"), which keeps the rows of the files it does not read again.'
+        )
+    key = (rt.get("input_names") or {}).get(id(folder)) or "files"
+    kept = dict(rt["state"].get("changed_files") or {})
+    was = kept.get(key) or {}
+    code = rt.get("code") if redo_on_code_change else None
+    seen: dict[str, str] = was.get("files") or {}
+    if code and was.get("code") and was["code"] != code:
+        seen = {}
+    now = {str(r["name"]): str(r.get("sha256") or r["file_id"])[:16] for r in rows}
+    rt.setdefault("replaced", set()).update(
+        [n for n, h in now.items() if seen.get(n) != h], [n for n in {*(was.get("files") or {}), *seen} if n not in now],
+    )
+    rt["state"]["changed_files"] = {**kept, key: {"files": now, "code": rt.get("code")}}
+    return [r for r in rows if seen.get(str(r["name"])) != now[str(r["name"])]]
 
 
 def read_file(ref: str | Mapping[str, Any]) -> bytes:
@@ -828,7 +982,7 @@ def read_file(ref: str | Mapping[str, Any]) -> bytes:
     rt = _runtime
     if rt is None:
         raise RuntimeError("exuvia.read_file() can only be called inside a node run")
-    fid = _extract_file_id(ref, "exuvia.read_file")
+    fid = _extract_file_id(_file_ref(ref), "exuvia.read_file")
     with open_file(fid) as f:
         return f.read()
 
