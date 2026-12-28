@@ -567,22 +567,22 @@ def _cached_serve_spa_routes() -> list[Any]:
     return _SERVE_SPA_ROUTES
 
 
-def create_app(root: str | Path) -> FastAPI:
+def create_app(root: str | Path, *, host: str | None = None) -> FastAPI:
     ws = Workspace(root)
     ctx = Ctx(ws, Agent(ws))
 
     async def this_project(_scope: dict[str, Any]) -> Ctx:
         return ctx
 
-    mcp = mcp_http.project_endpoint(this_project)
+    mcp = mcp_http.project_endpoint(this_project, host=host)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI):
+    async def lifespan(app: FastAPI):
         with closing(ws.store):
             ws.store.reopen()
             try:
                 await ws.start()
-                async with mcp.running():
+                async with mcp.running(host=host or getattr(app.state, "bind_host", None)):
                     yield
             finally:
                 await ws.stop()
@@ -716,7 +716,9 @@ def _audit_names(hub: Any) -> dict[str, Callable[[str], str | None]]:
     return {"user": user, "group": group, "resource": resource}
 
 
-def create_hub_app(root: str | Path, templates: str | Path | None = None) -> FastAPI:
+def create_hub_app(
+    root: str | Path, templates: str | Path | None = None, *, host: str | None = None
+) -> FastAPI:
     from .hub import HUB_USERS_DB, PROJECT_ID, Hub
 
     hub = Hub(root, templates)
@@ -829,11 +831,11 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         return role_on(scope.get("path_params", {}).get("project", ""))
 
     # MCP over HTTP (mcp_http.py): /mcp for every project, /p/<id>/mcp for one.
-    hub_mcp = mcp_http.hub_endpoint(hub, role_on)
-    project_mcp = mcp_http.project_endpoint(path_project, path_role, app_access=hub.app_access)
+    hub_mcp = mcp_http.hub_endpoint(hub, role_on, host=host)
+    project_mcp = mcp_http.project_endpoint(path_project, path_role, app_access=hub.app_access, host=host)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI):
+    async def lifespan(app: FastAPI):
         hub.start()  # the runners every project shares warm now, not at the first run
         hub.backup.start()
         if hub.mirrors is not None:
@@ -843,7 +845,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             # with a schedule is loaded, in the background; the others, and
             # all of them with an external scheduler, load on first use.
             hub.start_loading_scheduled()
-        async with hub_mcp.running(), project_mcp.running():
+        bind_host = host or getattr(app.state, "bind_host", None)
+        async with hub_mcp.running(host=bind_host), project_mcp.running(host=bind_host):
             yield
         await hub.close()
 

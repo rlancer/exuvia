@@ -1203,3 +1203,136 @@ def test_hub_backend_confirm_strips_whitespace_and_guide_validates_project(hub_s
 
     asyncio.run(go())
 
+
+# -- DNS-rebinding protection (Host / Origin checks) on loopback /mcp ------------
+
+
+def test_loopback_serve_mcp_blocks_dns_rebinding_and_foreign_origin(tmp_path, monkeypatch):
+    """Unauthenticated loopback `exuvia serve` validates Host and Origin on /mcp."""
+    import httpx
+
+    for var in ("EXUVIA_API_TOKEN", "EXUVIA_AUTH", "EXUVIA_PUBLIC_URL", "EXUVIA_CORS_ORIGINS"):
+        monkeypatch.delenv(var, raising=False)
+
+    init = {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    }
+    accept = {"Accept": "application/json, text/event-stream"}
+
+    app = create_app(project(tmp_path), host="127.0.0.1")
+    with TestClient(app, base_url="http://127.0.0.1:7420") as client:
+        for ok_headers in (
+            {},
+            {"Host": "localhost:7420"},
+            {"Host": "localhost"},
+            {"Host": "[::1]:7420"},
+            {"Origin": "http://localhost:7420"},
+            {"Origin": "https://127.0.0.1:7420"},
+        ):
+            r = client.post("/mcp", json=init, headers={**accept, **ok_headers})
+            assert r.status_code == 200, (ok_headers, r.status_code, r.text)
+
+        for path in ("/mcp", "/mcp/"):
+            r = client.post(path, json=init, headers={**accept, "Host": "evil.com:7420"})
+            assert r.status_code == 421, (path, r.status_code, r.text)
+            r = client.post(path, json=init, headers={**accept, "Origin": "https://evil.com"})
+            assert r.status_code == 403, (path, r.status_code, r.text)
+
+        r = client.post("/mcp", content="{}", headers={**accept, "Content-Type": "text/plain"})
+        assert r.status_code == 400
+
+    # Real TCP socket with uvicorn: spoofed Host / Origin rejected, valid loopback works.
+    url, server, thread = _serve(create_app(project(tmp_path / "live"), host="127.0.0.1"))
+    try:
+        assert httpx.post(f"{url}/mcp", json=init, headers=accept).status_code == 200
+        assert httpx.post(f"{url}/mcp", json=init, headers={**accept, "Host": "evil.com:7420"}).status_code == 421
+        assert httpx.post(f"{url}/mcp", json=init, headers={**accept, "Origin": "https://evil.com"}).status_code == 403
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+    # serving.run() sets app.state.bind_host before lifespan starts even when host= is omitted.
+    app_state = create_app(project(tmp_path / "state"))
+    app_state.state.bind_host = "127.0.0.1"
+    with TestClient(app_state, base_url="http://127.0.0.1:7420") as client:
+        assert client.post("/mcp", json=init, headers=accept).status_code == 200
+        assert client.post("/mcp", json=init, headers={**accept, "Host": "evil.com:7420"}).status_code == 421
+
+
+def test_loopback_hub_mcp_blocks_dns_rebinding_on_hub_and_project_paths(tmp_path, monkeypatch):
+    """Unauthenticated loopback `exuvia hub` protects both /mcp and /p/<id>/mcp."""
+    from exuvia.server import create_hub_app
+
+    for var in ("EXUVIA_API_TOKEN", "EXUVIA_AUTH", "EXUVIA_PUBLIC_URL", "EXUVIA_CORS_ORIGINS"):
+        monkeypatch.delenv(var, raising=False)
+
+    init = {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    }
+    accept = {"Accept": "application/json, text/event-stream"}
+
+    app = create_hub_app(tmp_path / "hub", host="localhost")
+    with TestClient(app, base_url="http://localhost:7420") as client:
+        assert client.post("/api/projects", json={"id": "books"}).status_code == 200
+        for path in ("/mcp", "/p/books/mcp"):
+            assert client.post(path, json=init, headers=accept).status_code == 200
+            assert client.post(path, json=init, headers={**accept, "Host": "rebind.evil:7420"}).status_code == 421
+            assert client.post(path, json=init, headers={**accept, "Origin": "https://evil.example"}).status_code == 403
+
+
+def test_loopback_mcp_allows_public_url_and_cors_origins(tmp_path, monkeypatch):
+    """EXUVIA_PUBLIC_URL and EXUVIA_CORS_ORIGINS extend the loopback allowlist."""
+    for var in ("EXUVIA_API_TOKEN", "EXUVIA_AUTH"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://bench.example.com:8443/exuvia")
+    monkeypatch.setenv("EXUVIA_CORS_ORIGINS", "https://embed.example.com/, *")
+
+    init = {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    }
+    accept = {"Accept": "application/json, text/event-stream"}
+
+    app = create_app(project(tmp_path), host="127.0.0.1")
+    with TestClient(app, base_url="http://127.0.0.1:7420") as client:
+        assert client.post("/mcp", json=init, headers={**accept, "Host": "bench.example.com:8443"}).status_code == 200
+        assert client.post(
+            "/mcp", json=init, headers={**accept, "Host": "bench.example.com:8443", "Origin": "https://bench.example.com:8443"}
+        ).status_code == 200
+        assert client.post("/mcp", json=init, headers={**accept, "Origin": "https://embed.example.com"}).status_code == 200
+        # Different port or unconfigured domain still rejected.
+        assert client.post("/mcp", json=init, headers={**accept, "Host": "bench.example.com:9999"}).status_code == 421
+        assert client.post("/mcp", json=init, headers={**accept, "Host": "evil.com"}).status_code == 421
+        assert client.post("/mcp", json=init, headers={**accept, "Origin": "https://other.example.com"}).status_code == 403
+
+
+def test_mcp_transport_security_skips_non_loopback_and_authenticated_servers(tmp_path, monkeypatch):
+    """Non-loopback binds (0.0.0.0) and authenticated servers keep reverse-proxy hosts working."""
+    from exuvia.server import create_hub_app
+
+    for var in ("EXUVIA_API_TOKEN", "EXUVIA_AUTH", "EXUVIA_PUBLIC_URL", "EXUVIA_CORS_ORIGINS"):
+        monkeypatch.delenv(var, raising=False)
+
+    init = {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    }
+    accept = {"Accept": "application/json, text/event-stream"}
+
+    # Non-loopback bind: accepts arbitrary Host header (container/LAN/proxy).
+    app_all = create_app(project(tmp_path / "lan"), host="0.0.0.0")
+    with TestClient(app_all, base_url="http://bench.internal:7420") as client:
+        assert client.post("/mcp", json=init, headers=accept).status_code == 200
+
+    # Authenticated loopback hub: require_auth rejects missing token with 401,
+    # and a reverse-proxied Host header with valid token still succeeds.
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
+    app_auth = create_hub_app(tmp_path / "hub", host="127.0.0.1")
+    with TestClient(app_auth, base_url="http://hub.corp.internal") as client:
+        assert client.post("/mcp", json=init, headers=accept).status_code == 401
+        r = client.post("/mcp", json=init, headers={**accept, "Authorization": "Bearer s3cret"})
+        assert r.status_code == 200
+
+
