@@ -399,7 +399,9 @@ async def change(
     """Make the folder's next version: ``add`` staged files (``{"id",
     "keep_both"}``), ``remove`` files by name. A file whose name is taken
     becomes that file's next version, or with ``keep_both`` a file of its own
-    beside it; one whose contents the folder already has is passed over.
+    beside it, and so does the second of one name in one change (two folders
+    dropped at once can each hold a README); one whose contents the folder
+    already has is passed over.
     Returns what became of each, and the run (None when nothing changed)."""
     folder(ws, name)
     add, remove = add or [], remove or []
@@ -421,6 +423,7 @@ async def change(
         done: list[dict[str, Any]] = []
         same: list[str] = []
         put: list[dict[str, Any]] = []
+        named: set[str] = set()  # by this change
         for a in add:
             rec = records.get(a["id"])
             if rec is None or rec["node"] != name or not _staged(rec):
@@ -430,7 +433,7 @@ async def change(
                 done.append({"file_id": None, "name": rec["filename"], "status": "same", "as": have[rec["sha256"]]})
                 continue
             as_name = rec["filename"]
-            if as_name in rows and a.get("keep_both"):
+            if as_name in rows and (a.get("keep_both") or as_name in named):
                 as_name = _free_name(as_name, set(rows))
             taken = as_name in rows
             details = json.loads(rec["details"]) if rec.get("details") else {}
@@ -440,6 +443,7 @@ async def change(
                 have.pop(rows[as_name]["sha256"], None)
             rows[as_name] = _row(rec)
             have[rec["sha256"]] = as_name
+            named.add(as_name)
             past[as_name] = details["version"]
             put.append(rec)
             done.append({

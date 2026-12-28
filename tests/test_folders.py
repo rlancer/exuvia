@@ -171,6 +171,23 @@ def test_the_same_name_is_the_next_version_or_a_file_beside_it(hand):
     assert both["name"] == "terms (2).pdf" and hand.names() == ["terms (2).pdf", "terms.pdf"]
 
 
+def test_two_files_of_one_name_in_one_change_are_both_kept(hand):
+    """Two folders dropped at once can each hold a README: neither is lost."""
+    hand.make()
+    done = hand.add(("README.md", b"north"), ("README.md", b"south"))["files"]
+    assert [(f["name"], f["status"]) for f in done] == [("README.md", "new"), ("README (2).md", "new")]
+    # One of them is a new version of the file that is there, the other one beside it.
+    done = hand.add(("README.md", b"east"), ("README.md", b"west"))["files"]
+    assert [(f["name"], f["status"], f["version"]) for f in done] == [("README.md", "changed", 2), ("README (3).md", "new", 1)]
+    got = {f["name"]: hand.c.get(f"/api/source-files/{f['file_id']}/download").content for f in hand.folder()["files"]}
+    assert got == {"README.md": b"east", "README (2).md": b"south", "README (3).md": b"west"}
+
+
+def test_the_workbench_is_told_how_big_a_file_may_be(hand, monkeypatch):
+    monkeypatch.setenv("EXUVIA_FILE_MAX_MB", "120")
+    assert ok(hand.c.get("/api/config"))["file_max_bytes"] == 120 * 1024 * 1024
+
+
 def test_contents_the_folder_has_are_passed_over_even_twice_in_one_go(hand):
     hand.make()
     done = hand.add(("a.pdf", THIRTY), ("b.pdf", THIRTY))

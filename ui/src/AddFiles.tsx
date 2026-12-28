@@ -14,7 +14,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type FileCheck, type GraphNode, type SheetPreview, type SourceFileInfo } from "./api";
-import { addedText, fieldsPrompt, FIRST_FOLDER, filesText, folderNodes, freeName, nextSteps, sha256, tableName, toSend, type Chosen, type NextSteps } from "./folders";
+import { addedText, amongThem, fieldsPrompt, FIRST_FOLDER, filesText, folderNodes, freeName, MAX_FILES, nextSteps, sha256, tableName, toSend, type Chosen, type NextSteps } from "./folders";
 import { IconClose, IconFile, IconSearch, IconSpark, IconTable } from "./icons";
 import { DataTable } from "./NodeOutput";
 import { declined } from "./runGate";
@@ -33,6 +33,8 @@ const LISTED = 100;
 /** What a page that adds files gives the dialogs. */
 export interface AddingTo {
   nodes: GraphNode[];
+  /** The project's code can be changed: a folder, or a table of one, can be made. Without it, files go to the folders there are. */
+  canEdit: boolean;
   /** The agent can be asked: "Pull out key fields" is offered. */
   canPrompt: boolean;
   onAskAI: (prompt: string) => void;
@@ -59,7 +61,7 @@ function Said({ file, tooBig, onKeep }: { file: Chosen; tooBig: string | null; o
     return <Selector size="sm" variant="secondary" label={`${file.file.name} is in the folder`} isLabelHidden options={VERSIONS} value={file.keepBoth ? "both" : "version"} onChange={(v) => onKeep(v === "both")} />;
   return (
     <Text type="supporting" color="secondary" maxLines={1}>
-      {c.status === "new" ? "New" : c.as && c.as !== file.file.name ? `Already here as ${c.as}` : "Already here"}
+      {file.twin === "contents" ? `Same as ${c.as}` : c.status === "new" ? "New" : c.as && c.as !== file.file.name ? `Already here as ${c.as}` : "Already here"}
     </Text>
   );
 }
@@ -67,6 +69,7 @@ function Said({ file, tooBig, onKeep }: { file: Chosen; tooBig: string | null; o
 /** The line under a file's name: its size, and what it takes the place of. */
 const detail = (f: Chosen): string => {
   const c = f.check;
+  if (f.twin === "name") return `${fmtBytes(f.file.size)} · kept beside the other ${f.file.name}`;
   const over = c && !f.keepBoth && c.status === "changed" ? `replaces version ${(c.version ?? 2) - 1}${c.added_at ? `, added ${ago(c.added_at)}` : ""}` : c?.status === "unknown" ? "compared as it is sent" : "";
   return [fmtBytes(f.file.size), over].filter(Boolean).join(" · ");
 };
@@ -80,6 +83,8 @@ export function AddFiles(props: AddingTo & {
   files: File[];
   /** The folder they were dropped on; null: it is asked. */
   folder: string | null;
+  /** The biggest file the server takes. */
+  maxBytes?: number;
   onClose: () => void;
   /** Given instead of the next steps: the files' folder and names as they are there. */
   onAdded?: (folder: string, names: string[]) => void;
@@ -90,20 +95,25 @@ export function AddFiles(props: AddingTo & {
   const taken = useMemo(() => nodes.map((n) => n.name), [nodes]);
   const [to, setTo] = useState<string>(folder ?? folders[0] ?? NEW);
   const [name, setName] = useState(() => freeName(FIRST_FOLDER, taken));
-  const [files, setFiles] = useState<Chosen[]>(() => props.files.map((file, id) => ({ id, file, sha: null, check: null, keepBoth: false })));
+  const [chosen, setFiles] = useState<Chosen[]>(() => props.files.map((file, id) => ({ id, file, sha: null, check: null, keepBoth: false })));
+  const files = useMemo(() => amongThem(chosen), [chosen]);
+  const tooMany = files.length > MAX_FILES;
   const [hashed, setHashed] = useState(false);
   const [readBy, setReadBy] = useState<string[]>([]);
-  const [maxBytes, setMaxBytes] = useState(Infinity);
+  const maxBytes = props.maxBytes ?? Infinity;
   const [runs, setRuns] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // All sent: what is left is the folder's one change, which is not stopped half way.
+  const [changing, setChanging] = useState(false);
   const [next, setNext] = useState<{ folder: string; said: string; steps: NextSteps } | null>(null);
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
 
   // Each file's hash, once: what tells the folder has it without sending it.
-  const first = useRef(files);
+  const first = useRef(chosen);
   useEffect(() => {
+    if (first.current.length > MAX_FILES) return;
     let live = true;
     void (async () => {
       const shas = new Map<number, string | null>();
@@ -120,8 +130,8 @@ export function AddFiles(props: AddingTo & {
   }, []);
 
   // What the folder says of them: asked again when another folder is chosen.
-  const latest = useRef(files);
-  latest.current = files;
+  const latest = useRef(chosen);
+  latest.current = chosen;
   useEffect(() => {
     if (!hashed) return;
     let live = true;
@@ -141,7 +151,6 @@ export function AddFiles(props: AddingTo & {
       (r) => {
         if (!live) return;
         setReadBy(r.read_by);
-        setMaxBytes(r.max_bytes);
         answer(r.files);
       },
       (e: Error) => live && setErr(e.message),
@@ -153,10 +162,19 @@ export function AddFiles(props: AddingTo & {
 
   const going = toSend(files, maxBytes);
   const waiting = files.some((f) => !f.check);
+  const nameTaken = to === NEW && taken.includes(name);
+  const here = files.filter((f) => f.check?.status === "same");
+  // Dropped to be asked about, and there already: nothing to send, and still something to ask.
+  const asks = !!props.onAdded && !waiting && !going.length && here.length > 0;
+  const hereNames = here.map((f) => f.check?.as ?? f.file.name);
   const [sent, setSent] = useState(0);
   const total = going.reduce((n, f) => n + f.file.size, 0);
 
   const add = async () => {
+    if (asks) {
+      props.onClose();
+      return props.onAdded?.(to, [...new Set(hereNames)]);
+    }
     if (!going.length || sending || waiting) return;
     setErr(null);
     setSending(true);
@@ -187,19 +205,23 @@ export function AddFiles(props: AddingTo & {
           done.push({ chosen: f, info });
         }
       };
+      abort.signal.throwIfAborted(); // stopped while the folder was made
       await Promise.all(Array.from({ length: Math.min(AT_ONCE, going.length) }, worker));
       // In the order they were chosen, so that of two with one name the later is the newer.
       done.sort((a, b) => a.chosen.id - b.chosen.id);
+      abort.signal.throwIfAborted();
+      setChanging(true);
       const r = await api.changeFolder(folderName, { add: done.map((d) => ({ id: d.info.id, keep_both: d.chosen.keepBoth })), cascade: runs && readBy.length > 0 });
-      const said = addedText([...r.files, ...files.filter((f) => f.check?.status === "same").map(() => ({ status: "same" }))], folderName);
+      const said = addedText([...r.files, ...here.map(() => ({ status: "same" }))], folderName);
       if (props.onAdded) {
         props.onClose();
-        return props.onAdded(folderName, r.files.map((f) => f.as ?? f.name));
+        return props.onAdded(folderName, [...new Set([...r.files.map((f) => f.as ?? f.name), ...hereNames])]);
       }
       const steps = nextSteps(done.map((d) => d.info), r.files);
       props.onOpen(folderName);
+      if (!props.canEdit) steps.spreadsheets = [];
       // A spreadsheet's table is made of that one file; what reads the documents one by one reads the new ones too.
-      if (nodes.some((n) => n.partition_by && n.deps.includes(folderName))) steps.documents = 0;
+      if (!props.canEdit || nodes.some((n) => n.partition_by && n.deps.includes(folderName))) steps.documents = 0;
       if (steps.spreadsheets.length || steps.scans.length || steps.documents) return setNext({ folder: folderName, said, steps });
       props.onClose();
       void showToast({ body: r.cascade.length ? `${said}. Running ${r.cascade.join(", ")}.` : `${said}.`, type: "info", isAutoHide: true, autoHideDuration: 5000 });
@@ -211,6 +233,7 @@ export function AddFiles(props: AddingTo & {
     } finally {
       stop.current = null;
       setSending(false);
+      setChanging(false);
     }
   };
 
@@ -228,19 +251,21 @@ export function AddFiles(props: AddingTo & {
         props.onClose();
       }}
       onSubmit={add}
+      footerNote={sending ? <ProgressBar label={sent < total ? `Sending: ${fmtBytes(sent)} of ${fmtBytes(total)}` : "Adding them to the folder"} value={sent} max={total || 1} isIndeterminate={sent >= total} xstyle={styles.progress} /> : undefined}
       footer={(formId) => (
         <>
           <Button
             variant="ghost"
             label={sending ? "Stop" : "Cancel"}
+            isDisabled={changing}
             onClick={() => (sending ? stop.current?.abort() : props.onClose())}
           />
           <Button
             variant="primary"
             type="submit"
             form={formId}
-            label={going.length ? `Add ${filesText(going.length)}` : waiting ? "Add files" : "Nothing to add"}
-            isDisabled={!going.length || waiting || (to === NEW && !name)}
+            label={asks ? (here.length === 1 ? "Ask about it" : "Ask about them") : going.length ? `Add ${filesText(going.length)}` : waiting ? "Add files" : "Nothing to add"}
+            isDisabled={tooMany || waiting || !(going.length || asks) || (to === NEW && (!name || (nameTaken && !sending)))}
             isLoading={sending}
           />
         </>
@@ -250,11 +275,12 @@ export function AddFiles(props: AddingTo & {
         {err && <Banner status="error" title="The files were not added" description={err} />}
         {folder === null && (
           <div {...stylex.props(styles.where)}>
-            {folders.length > 0 && (
+            {/* Not as it is sent to a folder just made for it, which would be offered beside its own name. */}
+            {folders.length > 0 && !(sending && to === NEW) && (
               <Selector
                 label="Folder"
                 isDisabled={sending}
-                options={[...folders, { type: "divider" as const }, { value: "+", label: "New folder…" }]}
+                options={props.canEdit ? [...folders, { type: "divider" as const }, { value: "+", label: "New folder…" }] : folders}
                 value={to === NEW ? "+" : to}
                 onChange={(v) => setTo(v === "+" || v === null ? NEW : v)}
                 width="100%"
@@ -262,18 +288,21 @@ export function AddFiles(props: AddingTo & {
             )}
             {to === NEW && (
               <TextInput
-                label={folders.length ? "Its name" : "Folder"}
+                label={folders.length && !sending ? "Its name" : "Folder"}
                 hasSpellCheck={false}
                 autoCapitalize="none"
                 autoComplete="off"
                 isDisabled={sending}
                 value={name}
-                status={taken.includes(name) ? { type: "error", message: `There is a ${name} already` } : undefined}
+                status={nameTaken && !sending ? { type: "error", message: `Something here is called ${name} already` } : undefined}
                 onChange={(v) => setName(v.toLowerCase().replace(/[^a-z0-9_]/g, "_"))}
               />
             )}
           </div>
         )}
+        {tooMany ? (
+          <Banner status="warning" title={`${filesText(files.length)} are too many for one folder`} description={`A folder holds up to ${filesText(MAX_FILES)}. Add them in parts, to more than one.`} />
+        ) : (
         <List density="compact" hasDividers>
           {files.slice(0, LISTED).map((f) => {
             const tooBig = f.file.size > maxBytes ? `Over ${fmtBytes(maxBytes)}` : null;
@@ -300,7 +329,8 @@ export function AddFiles(props: AddingTo & {
             );
           })}
         </List>
-        {left > 0 && (
+        )}
+        {left > 0 && !tooMany && (
           <Text type="supporting" color="secondary">
             And {filesText(left)} more
           </Text>
@@ -308,7 +338,6 @@ export function AddFiles(props: AddingTo & {
         {readBy.length > 0 && (going.length > 0 || waiting) && (
           <CheckboxInput label="Run what reads this folder" description={`${readBy.join(", ")}, and what follows from ${readBy.length === 1 ? "it" : "them"}`} value={runs} isDisabled={sending} onChange={setRuns} />
         )}
-        {sending && <ProgressBar label={sent < total ? `Sending: ${fmtBytes(sent)} of ${fmtBytes(total)}` : "Adding them to the folder"} value={sent} max={total || 1} isIndeterminate={sent >= total} />}
       </VStack>
     </AppDialog>
   );
@@ -498,4 +527,5 @@ const styles = stylex.create({
     borderRadius: radiusVars["--radius-element"],
   },
   center: { display: "grid", placeItems: "center", height: "100%" },
+  progress: { width: "260px" },
 });

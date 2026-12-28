@@ -6,7 +6,7 @@ headlessly or iframe the UI:
 | Route | |
 |---|---|
 | `GET /api/project` | graph + per-node status, and every view with its state (`?params={...}` for one parameter set) |
-| `GET /api/config` | `{ai_enabled, model, project, executor, scheduler, version}`: whether the agent has a model and which, the project's name, the executor's kind and the scheduler (`internal` or `external`) |
+| `GET /api/config` | `{ai_enabled, model, project, executor, scheduler, version, file_max_bytes}`: whether the agent has a model and which, the project's name, the executor's kind, the scheduler (`internal` or `external`) and the biggest file a folder takes |
 | `PATCH /api/project` | rename (`name`: one line, at most 100 characters; empty goes back to the id), say what it is about (`description`: at most 500 characters; `tags`: the whole list, at most 12 of 30 characters; empty takes them out), set the timezone |
 | `GET /api/params`, `PUT/DELETE /api/params/{name}` | run parameters and the values that have run |
 | `GET /api/env` | the project's environment variables, the requests to set one and the proposed changes waiting for approval (`{variables: [{name, secret, value, readable, updated_at, updated_by}], requests: [{name, reason, origin, at}], changes: [{name, value, current, source?, reason, origin, at}]}`); a secret's `value` is always `null`, and `readable` is false for one the server cannot decrypt |
@@ -46,7 +46,7 @@ headlessly or iframe the UI:
 | `GET /api/folders/{name}` | its files, each with its `versions`, what `read_by`, and what was taken out but is kept for earlier runs |
 | `POST /api/folders/{name}/check` | what adding files would do, before any is sent: `{files: [{name, size, sha256}]}` answers a `status` for each, `new`, `changed`, `same` or, without a `sha256`, `unknown` |
 | `POST /api/folders/{name}/files?filename=` | upload one file, the request's body, to be added by `change`; 413 over `EXUVIA_FILE_MAX_MB` |
-| `POST /api/folders/{name}/change` | `{add: [{id, keep_both}], remove: [names], cascade}`: add uploaded files and take others out, as one new version of the folder |
+| `POST /api/folders/{name}/change` | `{add: [{id, keep_both}], remove: [names], cascade}`: add uploaded files and take others out, as one new version of the folder; the second of two files with one name is kept beside the first, as `name (2)` |
 | `POST /api/folders/{name}/discard` | `{ids}`: give up uploads that were not added; those left alone go after a day |
 | `POST /api/folders/{name}/erase` | `{name, cascade}`: delete a file and all its versions for good, for earlier runs too |
 | `GET /api/folders/{name}/table?file=&sheet=` | a spreadsheet of the folder as a table: its `sheets`, `columns` and first `rows` |
