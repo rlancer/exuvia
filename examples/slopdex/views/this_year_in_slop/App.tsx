@@ -3,10 +3,10 @@ import { rows, useQuery, useTable } from "exuvia";
 import type { Platform, Ask, Curve, Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen, Suspect } from "./data";
 import { ALL, count } from "./data";
 import { Made, Site, SOURCE } from "./Exuvia";
-import { Snout } from "./Pig";
+import { ICON, Snout } from "./Pig";
 import { How } from "./How";
 import type { Page } from "./pages";
-import { hashOf, pageOf } from "./pages";
+import { hashOf, pageOf, titleOf } from "./pages";
 import { Project } from "./Project";
 import type { Facts } from "./Report";
 import { Report } from "./Report";
@@ -68,6 +68,12 @@ export default function App() {
     if (back.current !== null) scrollTo({ top: back.current, behavior: "instant" });
     back.current = null;
   }, [page]);
+  useEffect(() => {
+    document.title = titleOf(page);
+  }, [page]);
+  useEffect(() => {
+    document.querySelector('link[rel="icon"]')?.setAttribute("href", ICON);
+  }, []);
   const go = (next: Page, step: "pushState" | "replaceState") => {
     setPage(next);
     try {

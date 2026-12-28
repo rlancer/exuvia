@@ -102,7 +102,7 @@ export function Awards({ all }: { all: Specimen[] | null }) {
           );
         })}
       </div>
-      <p className="note">Picked by hand from the AI-built and AI-heavy projects created in {picks.year}, for being wonderful and not for being big. They are for independent makers, so a company’s own projects are left out. We went by what each project says and shows of itself, and did not test them. It is a matter of taste, not a ranking.</p>
+      <p className="note">The pig had help. These were picked by hand from the AI-built and AI-heavy projects created in {picks.year}, for being wonderful and not for being big. They are for independent makers, so a company’s own projects are left out. We went by what each project says and shows of itself, and did not test them. It is a matter of taste, not a ranking.</p>
     </section>
   );
 }

@@ -5,7 +5,7 @@ export function Share({ label, text, url, dark }: { label: string; text: string;
   const [said, setSaid] = useState("");
   const share = async () => {
     try {
-      if (navigator.share) return await navigator.share({ title: "Slopdex", text, url });
+      if (navigator.share) return await navigator.share({ title: "The Sloppies", text, url });
       await navigator.clipboard.writeText(url);
       setSaid("Link copied");
     } catch (e) {

@@ -3,6 +3,7 @@ import type { Specimen } from "./data";
 import { count, ownerOf, siteUrl, some, tally } from "./data";
 import { hashOf } from "./pages";
 import { PigAtTerminal } from "./Pig";
+import { picks } from "./picks";
 import { Card } from "./Project";
 import { Share } from "./Share";
 
@@ -47,6 +48,7 @@ export function Year({ all, owner, onOwner }: { all: Specimen[] | null; owner: s
       kind: kindOf(projects, stars),
     };
   }, [theirs]);
+  const winners = [picks.top, ...picks.categories.map((c) => c.winner)].filter((w) => all?.some((p) => p.repo === w.repo)).map((w) => ownerOf(w.repo));
 
   return (
     <section className="year">
@@ -64,6 +66,25 @@ export function Year({ all, owner, onOwner }: { all: Specimen[] | null; owner: s
         </label>
         <button className="button dark">Look</button>
       </form>
+      {!owner && (
+        <div className="invite">
+          <div>
+            <p>Give us a GitHub name, and we look up what it shipped in {YEAR}: the projects, the stars, and what sort of animal it is. There is a picture to keep.</p>
+            {winners.length > 0 && (
+              <p>
+                Or look in on a winner:{" "}
+                {winners.map((name, i) => (
+                  <span key={name}>
+                    {i > 0 && ", "}
+                    <a href={hashOf({ at: "year", owner: name })}>{name}</a>
+                  </span>
+                ))}
+              </p>
+            )}
+          </div>
+          <PigAtTerminal />
+        </div>
+      )}
       {owner && !all && <p>Quiet, please…</p>}
       {owner && all && !year && (
         <div className="missing">

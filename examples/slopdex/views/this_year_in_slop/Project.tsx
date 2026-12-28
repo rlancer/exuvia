@@ -38,8 +38,10 @@ function Tracks({ p }: { p: Specimen }) {
 /** One project. Its name and description are a stranger's words, and only ever text. */
 export function Card({ p }: { p: Specimen }) {
   const [owner, name] = p.repo.split("/");
+  const award = awardOf(p.repo);
   return (
     <article className="card">
+      {award && <p className="won">{award.title}</p>}
       <header>
         <h3>
           <a href={pageHref(p.repo)}>

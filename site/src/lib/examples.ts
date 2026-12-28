@@ -153,7 +153,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     prompt: "Open examples/sec_research in this checkout. Ask me for the email address to give the SEC and have me set SEC_CONTACT with exuvia env set. Run the nodes newest_reports, reports_read, theme_trends and new_topics, which need no model, and open the What could go wrong view. Then run exuvia publish-view examples/sec_research company_worries --chrome none --out dist to build a standalone static bundle.",
   },
   slopdex: {
-    summary: "They called it slop. It shipped. The awards for the year's most wonderful projects made with AI agents, with a report on the year and a catalogue to search.",
+    summary: "Made with agents. Judged by a pig. The awards for the year's most wonderful projects made with AI agents, with a report on the year and a catalogue to search.",
     repoPath: "examples/slopdex",
     liveUrl: "https://slop.exuvia.run/",
     glow: "255 172 205",
@@ -169,7 +169,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       needs: "This project also has a pilot that needs a GitHub token and that the page does not read. Before you push, change the workflow's run command to: uvx exuvia run . arrivals first_month star_race fast_starts recompiled language_shift fakes suspect_list specimens star_curves platform_coverage",
     },
     image: slopdexShot,
-    imageAlt: "A pink pig with half-closed eyes typing at an old computer terminal, beside the words: The Sloppies 2026. They called it slop. It shipped.",
+    imageAlt: "The Sloppies 2026. Made with agents. Judged by a pig. Beside the words, the film of the ceremony: a pig and an old computer monitor, both in dinner jackets, on a stage.",
     steps: [
       ["Collect the projects", "A free GitHub Action looks for agent credits in recent commits of public non-fork repositories with 50 stars or more, created since 2025. A Python node loads the result.", "nodes"],
       ["Work out the year", "The report covers how fast projects move, the race for stars, the languages, and which projects are suspected malware.", "nodes"],

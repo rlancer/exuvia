@@ -82,6 +82,11 @@ export function PigAtTerminal({ asleep = false }: { asleep?: boolean }) {
 }
 
 /** The snout alone: the mark of the Slopdex. */
+/** The snout, for the browser's tab. */
+export const ICON = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><ellipse cx="20" cy="20" rx="18" ry="15" fill="#f4699f" stroke="#2b0b22" stroke-width="3.4"/><ellipse cx="14" cy="20" rx="3" ry="5" fill="#2b0b22"/><ellipse cx="26" cy="20" rx="3" ry="5" fill="#2b0b22"/></svg>',
+)}`;
+
 export function Snout() {
   return (
     <svg viewBox="0 0 40 32" width="34" height="27" aria-hidden="true">

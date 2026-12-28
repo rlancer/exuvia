@@ -1,6 +1,6 @@
 {
   "title": "The Sloppies",
-  "description": "They called it slop. It shipped. The awards for the year’s most wonderful projects made with AI agents, a report on the year, and the Slopdex: a catalogue of the projects themselves.",
+  "description": "Made with agents. Judged by a pig. The awards for the year’s most wonderful projects made with AI agents, a report on the year, and the Slopdex: a catalogue of the projects themselves.",
   "runtime": "react",
   "entry": "App.tsx",
   "card": "card.png",
