@@ -340,15 +340,15 @@ def create_executor_app() -> FastAPI:
         for fid, meta in raw_input_files.items():
             if not isinstance(fid, str) or not FILE_ID.fullmatch(fid) or not isinstance(meta, dict):
                 raise HTTPException(400, "bad input file spec")
-            f = (input_files_dir / fid).resolve()
-            if not f.is_relative_to(input_files_dir):
+            f = os.path.realpath(os.path.join(input_files_dir, fid))
+            if not f.startswith(f"{input_files_dir}{os.sep}"):
                 raise HTTPException(400, "bad input file spec")
-            here = f.is_file()
+            here = os.path.isfile(f)
             if not here and not meta.get("on_ask"):
                 raise HTTPException(409, f"input file {fid} not uploaded")
             input_files[fid] = {
                 **{k: v for k, v in meta.items() if k not in ("path", "on_ask")},
-                "path": str(f) if here else None,
+                "path": f if here else None,
             }
         params = spec.get("params") or {}
         if not isinstance(params, dict) or not all(NODE_NAME.match(str(k)) for k in params):
