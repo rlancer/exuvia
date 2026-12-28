@@ -113,10 +113,18 @@ function reveal(t: number, id: string, phrase: string, draw: (t: number) => stri
   const host = who === "pig" ? Pig(t, 400, 862, 0.93, prior) : Terry(t, 400, 862, 0.93, { ...prior, lids: t > when ? -1 : 0 });
   const picture = `${frame(x, 172, w, h, draw(t))}<g transform="translate(1190 812)"><rect x="-380" y="-66" width="760" height="122" rx="12" fill="${INK}" stroke="url(#gilt)" stroke-width="7"/>${big(0, 6, 58, GOLD, name)}${plain(0, 40, 25, BLUSH, sub)}</g>`;
   return `${theatre(t, 0.12)}${beam(1500, 1190, 480, 0.6 * seg(t, when, 0.2))}${k ? `<g transform="translate(1190 480) scale(${k}) translate(-1190 -480)">${picture}</g>` : ""}
-    <rect width="1920" height="1080" fill="#0d020a" opacity="${dark}"/>${t < when ? `<path d="M380-20L180 900h460L420-20z" fill="url(#beam)" opacity=".9"/>` : ""}${t < when ? at(1190, 560, 1 + 0.06 * wave(t, 0.36), lit(0, 0, 300, GOLD, "?")) : ""}${pool(400)}${host}${crowd(t, t > when ? 1.5 : 0)}${pit(t, 1, t > when ? 1 : 0)}${t > when ? confetti(t - when + 1.5, 150) : ""}`;
+    <rect width="1920" height="1080" fill="#0d020a" opacity="${dark}"/>${t < when ? `<path d="M380-20L180 900h460L420-20z" fill="url(#beam)" opacity=".9"/>` : ""}${t > when ? prize(t, when + 0.35, 1746, 400) : ""}${t < when ? at(1190, 560, 1 + 0.06 * wave(t, 0.36), lit(0, 0, 300, GOLD, "?")) : ""}${pool(400)}${host}${crowd(t, t > when ? 1.5 : 0)}${pit(t, 1, t > when ? 1 : 0)}${t > when ? confetti(t - when + 1.5, 150) : ""}`;
 }
 
 const statuette = (x: number, y: number, h: number) => `<g transform="translate(${x} ${y}) scale(${h / 700}) translate(-180 -720)">${trophy}</g>`;
+/** The statuette coming up through the floor beside a winner, with a glint. */
+function prize(t: number, when: number, x: number, h: number, y = 862) {
+  const k = pop((t - when) / 0.55);
+  if (!k) return "";
+  const g = ((t - when) % 2.4) / 0.5;
+  return `<circle cx="${x}" cy="${y - h / 2}" r="${h * 0.75}" fill="url(#halo)" opacity="${0.5 * clamp(k)}"/><g transform="translate(${x} ${y}) scale(1 ${k})">${statuette(0, 0, h)}</g>${g < 1 ? glint(x + h * 0.1, y - h * 0.83, h * 0.16 * Math.sin(g * Math.PI), t) : ""}`;
+}
+const glint = (x: number, y: number, r: number, t: number) => `<path transform="translate(${x} ${y}) rotate(${t * 60}) scale(${r / 10})" d="M0-10Q1-1 10 0 1 1 0 10-1 1-10 0-1-1 0-10z" fill="#fff"/>`;
 const cloth = (t: number) => `<path d="M-150 0q-14-130 10-250t20-190q-2-110 60-150t120 0q60 40 60 150-4 80 20 190T150 0q-38 22-75 0t-75 0-75 0-75 0z" fill="url(#velvet)" stroke="${INK}" stroke-width="8"/><path d="M-60-20q10-200-6-380M50-20q-16-200 0-400M0 0q6-120 0-220" stroke="#7d0f3d" stroke-width="7" fill="none" ${L}/><path d="M-150-6q36 18 75 0t75 0 75 0 75 0" fill="none" stroke="${GOLD}" stroke-width="10" stroke-dasharray="4 13" ${L}/><title>${t}</title>`;
 /** AI-built and AI-heavy projects created each month, January 2025 to December 2026. */
 const MONTHS = [84, 95, 140, 116, 108, 181, 179, 176, 149, 283, 266, 379, 724, 1050, 1331, 1010, 725, 740, 738, 672, 836, 1567, 1035, 432];
@@ -267,9 +275,13 @@ const SHOTS: Record<string, (t: number, b: Beat) => string> = {
   tabs(t, b) { const n = Math.floor(400 * clamp((t - b.start) / 1.6)); return `<rect width="1920" height="1080" fill="#3a6ad8"/>${wall400(n)}${Terry(t, 960, 1210, 1.45, { left: 140, right: 140, lids: -1, holds: "" })}`; },
   newyear: (t, b) => `${stage(t, { play: true, ax: 290, bx: 1640, hats: true, joy: 1.6, a: { left: 150, right: 20, lids: 0.35 }, b: { left: 155, right: 155, lids: -1, holds: "" }, back: `<circle cx="960" cy="420" r="700" fill="url(#halo)" opacity=".7"/>${arrive(t, b.start, 960, 560, lit(0, 0, 270, GOLD, "2027"), -3)}${arrive(t, b.said + 0.1, 960, 300, lit(0, 0, 76, "#fff", "Happy New Year!"), 2)}` })}${works(t, b.start)}${confetti(t - b.start + 3, 230)}<rect width="1920" height="1080" fill="#fff" opacity="${1 - seg(t, b.start, 0.5)}"/>`,
   diamond(t, b) {
-    const k = word("diamond", "SKYLIGHT"), off = pop((t - k) / 0.55), gone = clamp((t - k) / 0.7);
-    return cam(960, 540, mix(1, 1.05, seg(t, b.start, k - b.start)) + 0.03 * (1 - seg(t, k, 0.4)) * (t > k ? 1 : 0), `${theatre(t, 0.1)}<rect width="1920" height="1080" fill="#0d020a" opacity="${0.6 * (1 - gone)}"/>${beam(300, 620, 330, 0.9)}${beam(1000, 620, 330, 0.9)}<ellipse cx="620" cy="866" rx="380" ry="46" fill="url(#pool)"/>${statuette(620, 862, 690)}${gone < 1 ? `<g transform="translate(${620 + gone * 700} ${862 - gone * 900}) rotate(${gone * 60}) scale(1.13)">${cloth(1)}</g>` : ""}
-      ${t < k ? `${lit(1300, 420, 64, "#fff", "The Diamond")}${lit(1300, 500, 64, "#9ff3ff", "of the Year")}` : `<g transform="translate(1330 440) scale(${off})">${lit(0, -110, 50, "#fff", "Diamond of the Year")}${lit(0, 30, 156, GOLD, "Skylight")}${plain(0, 96, 36, BLUSH, "cpaczek/skylight")}</g>`}${crowd(t, t > k ? 1.7 : 0.1)}${t > k ? works(t, k) + confetti(t - k + 2, 230) : ""}`);
+    const k = word("diamond", "SKYLIGHT"), off = pop((t - k) / 0.55), gone = clamp((t - k) / 0.7), look = k + 1.5, back = look + 3.0;
+    const near = seg(t, look, 0.7) * (1 - seg(t, back, 0.8)), climb = seg(t, look + 0.3, 2.3);
+    const rays = Array.from({ length: 18 }, (_, i) => `<path d="M0 0L-70-1500H70z" transform="rotate(${i * 20 + t * 9})"/>`).join("");
+    const shine = [[0.7, 560, 690], [1.3, 700, 470], [1.9, 530, 262], [2.4, 690, 250]].map(([d, x, y]) => { const g = (t - look - d) / 0.5; return g > 0 && g < 1 ? glint(x, y, 62 * Math.sin(g * Math.PI), t) : ""; }).join("");
+    const name = t < k ? `${lit(1300, 420, 64, "#fff", "The Diamond")}${lit(1300, 500, 64, "#9ff3ff", "of the Year")}` : fade(1 - near, `<g transform="translate(1330 440) scale(${off})">${lit(0, -110, 50, "#fff", "Diamond of the Year")}${lit(0, 30, 156, GOLD, "Skylight")}${plain(0, 96, 36, BLUSH, "cpaczek/skylight")}</g>`);
+    return cam(mix(960, 620, near), mix(540, mix(700, 330, climb), near), mix(mix(1, 1.05, seg(t, b.start, k - b.start)), 2.15, near), `${theatre(t, 0.1)}<rect x="-900" y="-600" width="3800" height="2300" fill="#0d020a" opacity="${0.6 * (1 - gone) + 0.45 * near}"/><g transform="translate(620 480)" fill="${GOLD}" opacity="${0.13 * gone + 0.12 * near}">${rays}</g>${beam(300, 620, 330, 0.9)}${beam(1000, 620, 330, 0.9)}<ellipse cx="620" cy="866" rx="380" ry="46" fill="url(#pool)"/>${statuette(620, 862, 690)}${shine}${gone < 1 ? `<g transform="translate(${620 + gone * 700} ${862 - gone * 900}) rotate(${gone * 60}) scale(1.13)">${cloth(1)}</g>` : ""}
+      ${name}${crowd(t, t > k ? 1.7 : 0.1)}${pit(t, 1, t > k ? 1 : 0)}`) + (t > k ? fade(1 - 2 * near, works(t, k) + works(t, back)) + confetti(t - k + 2, 180) : "");
   },
   skylight(t, b) {
     const k = seg(t, b.start, 2.2);
@@ -296,7 +308,9 @@ const SHOTS: Record<string, (t: number, b: Beat) => string> = {
     const words = t < so ? `${arrive(t, b.said, 960, 330, lit(0, 0, 62, "#fff", "They called it slop."))}${arrive(t, word("shipped", "It shipped"), 960, 470, lit(0, 0, 104, LIME, "It shipped."))}` : "";
     const box = (i: number) => { const when = four + i * 0.16, k = clamp((t - when) / 0.35), y = [770, 770, 640, 520][i], x = [850, 1060, 940, 985][i]; return t < when ? "" : at(x, mix(-200, y, k * k), 1, `<rect x="-100" y="-66" width="200" height="132" fill="#c99a63" stroke="${INK}" stroke-width="8"/><path d="M-100-20h200M-16-66v46h32v-46" fill="#e2bd8c" stroke="${INK}" stroke-width="5"/>${big(0, 38, 26, INK, `${i + 1} OF 4`)}`, [0, 3, -5, 9][i]); };
     const loose = t > screws ? Array.from({ length: 16 }, (_, i) => { const p = clamp((t - screws - i * 0.03) / 0.9); return `<g transform="translate(${960 + (rnd(i, 81) - 0.5) * 900 * p} ${mix(520, 850, p * p) - Math.abs(Math.sin(p * 9)) * 70 * (1 - p)}) rotate(${p * 700 * (rnd(i, 82) - 0.5)})"><path d="M-14-12h28v9h-28zM-6-3h12l-3 30h-6z" fill="#cfc6d6" stroke="${INK}" stroke-width="4" ${L}/></g>`; }).join("") : "";
-    return shake(t, four, 0.7, 7, stage(t, { ax: 330, bx: 1620, back: words, a: { right: t > so ? 62 : 8, look: t > so ? 0.8 : 0 }, b: { lids: t > four ? -1 : 0 }, front: [0, 1, 2, 3].map(box).join("") + loose }));
+    const up = screws + 0.75, k = pop((t - up) / 0.4), lean = 9 + 7 * wave(t - up, 0.9) * Math.exp(-(t - up) * 0.8);
+    const built = k ? `<circle cx="955" cy="540" r="${430 * clamp(k)}" fill="url(#halo)" opacity=".7"/><g transform="translate(955 860) rotate(${lean}) scale(${0.95 * k})">${statuette(0, 0, 600)}</g>` : "";
+    return shake(t, four, 0.7, 7, stage(t, { ax: 330, bx: 1620, back: words, a: { right: t > so ? 62 : 8, look: t > so ? 0.8 : 0 }, b: { lids: t > four ? -1 : 0 }, front: (t < up ? [0, 1, 2, 3].map(box).join("") : "") + built + loose }));
   },
   born(t, b) {
     const s = OLD_born(t, b), cut = word("born", "Only") - 0.05;
@@ -411,7 +425,7 @@ const SHOTS: Record<string, (t: number, b: Beat) => string> = {
 const title26 = `${lit(960, 350, 84, "#fff", "The")}${lit(960, 450, 104, GOLD, "Sloppies")}${lit(960, 530, 60, LIME, "2026")}`;
 const lights = (o: number) => `<rect width="1920" height="1080" fill="#170713" opacity="${o}"/><circle cx="960" cy="470" r="900" fill="url(#halo)" opacity="${0.16 * o}"/>`;
 const telephone = (t: number, from: number) => frame(370, 120, 1180, 640, captions(from < 0 ? 0 : clamp((t - from) * 15, 0, 200), t > scenes.parent.start && t < from ? (((t * 0.5) % 1) < 0.55 ? wave(t, 0.09) * 5 : 0) : 0));
-const label = `${plain(960, 876, 40, BLUSH, "Made for Someone")}${big(960, 948, 54, GOLD, "Telephone and Conversation Transcriber")}${plain(960, 996, 27, "#d9a9c3", "andygmassey/telephone-and-conversation-transcriber")}`;
+const label = `${plain(960, 876, 40, BLUSH, "Made for Someone")}${big(960, 948, 54, GOLD, "Telephone and Conversation Transcriber")}${plain(960, 996, 27, "#d9a9c3", "andygmassey/telephone-and-conversation-transcriber")}${statuette(1740, 1000, 380)}`;
 const room = (z: number) => `<g transform="translate(960 540) scale(${z}) translate(-960 -540)"><path d="M-900-600h3720v2280H-900zM120 90v900h1680V90z" fill="#1d0a18" fill-rule="evenodd"/><path d="M0 0l120 90M1920 0l-120 90M0 1080l120-90M1920 1080l-120-90" stroke="#3d1a33" stroke-width="5"/></g>`;
 const iss = (t: number, from: number) => { const p = (t - from) / 13; return p < 0 || p > 1 ? "" : `<g transform="translate(${mix(560, 1880, p)} ${mix(790, 540, p)}) rotate(-11)"><g fill="#ffd98a" stroke="#05071a" stroke-width="2"><rect x="-62" y="-22" width="34" height="17"/><rect x="-62" y="5" width="34" height="17"/><rect x="28" y="-22" width="34" height="17"/><rect x="28" y="5" width="34" height="17"/></g><path d="M-62 0H62" stroke="#fff" stroke-width="6"/><rect x="-14" y="-10" width="28" height="20" rx="5" fill="#fff"/>${plain(0, 58, 23, "#cfd6ff", "Space station")}</g>`; };
 

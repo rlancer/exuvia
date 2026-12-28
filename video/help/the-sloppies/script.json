@@ -82,7 +82,7 @@
     {
       "id": "shipped",
       "who": "pig",
-      "pad": 1.1,
+      "pad": 2.3,
       "text": "They called it slop. It shipped. So did the statuette. It came in four boxes, with the wrong screws.",
       "say": "[deadpan] They called it slop. It shipped. So did the statuette. It came in four boxes, with the wrong screws.",
       "tempo": 1.1
@@ -650,7 +650,7 @@
       "id": "diamond",
       "who": "terry",
       "chapter": "Diamond of the Year",
-      "pad": 2.21,
+      "pad": 6.6,
       "text": "And the Diamond of the Year is Skylight!",
       "say": "[breathless, dramatic] And the Diamond of the Year is... [screaming with joy] SKYLIGHT!",
       "lead": 0.35
