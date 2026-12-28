@@ -67,6 +67,8 @@ export default function DataPage(props: {
   onOpenNode: (name: string) => void;
   /** Files chosen here, to be added: to `folder`, or to the one asked for. */
   onAddFiles: (files: File[], folder: string | null) => void;
+  /** Files can be added to a folder: by an editor, on a project whose code is managed elsewhere too. */
+  canAddFiles: boolean;
   /** A query or catalog table saved as a node: it is shown on the graph once the project has it. */
   onNodeMade: (name: string) => void;
 }) {
@@ -123,7 +125,7 @@ export default function DataPage(props: {
               <Heading level={5} accessibilityLevel={2} color="secondary">
                 Files
               </Heading>
-              {props.canEdit && <IconButton size="sm" variant="ghost" label="Add files" tooltip="Add files from your computer" icon={<IconPlus />} onClick={() => pickFiles((files) => props.onAddFiles(files, null))} />}
+              {props.canAddFiles && <IconButton size="sm" variant="ghost" label="Add files" tooltip="Add files from your computer" icon={<IconPlus />} onClick={() => pickFiles((files) => props.onAddFiles(files, null))} />}
             </div>
             <List density="compact">
               {folders.map((n) => (
@@ -303,7 +305,7 @@ export default function DataPage(props: {
           )
         ) : folder && place ? (
           (() => {
-            const goes = { node: folder, nodes: project.nodes, canEdit: props.canEdit, onOpen: props.onTable, onOpenNode: props.onOpenNode, onAdd: (files: File[]) => props.onAddFiles(files, folder.name) };
+            const goes = { node: folder, nodes: project.nodes, canEdit: props.canEdit, canAdd: props.canAddFiles, onOpen: props.onTable, onOpenNode: props.onOpenNode, onAdd: (files: File[]) => props.onAddFiles(files, folder.name) };
             return place.file ? (
               <FilePane key={table} file={place.file} {...goes} />
             ) : (

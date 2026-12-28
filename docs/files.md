@@ -18,12 +18,18 @@ dialog says what will happen before anything is sent:
 - **Already here**: the folder has a file with exactly these contents, under
   this name or another. It is not sent.
 
+Two files of one name in the same drop, from two folders inside the one you
+dropped, are both kept: the second becomes `README (2).md`.
+
 **Run what reads this folder**, ticked to begin with, brings up to date what
 is built on it. All the files of one drop are one change: one new version of
 the folder, and one run of what follows.
 
 Files dropped on the agent's panel are added first, and the prompt then names
 them, so the next thing you type can be a question about them.
+
+In a project whose code is managed elsewhere (`EXUVIA_LOCKED_PROJECTS`, [Deploying](deploying.md)), an editor can still
+add files to the folders it has and take them out, but not make a new folder.
 
 One file may be up to 500 MB (`EXUVIA_FILE_MAX_MB`) and a folder holds up to
 5,000.

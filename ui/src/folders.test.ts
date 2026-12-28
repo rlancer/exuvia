@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileCheck, SourceFileInfo } from "./api";
-import { addedText, droppedFiles, freeName, isDocument, isSpreadsheet, nextSteps, pagesText, sha256, splitKey, tableName, toSend, type Chosen } from "./folders";
+import { addedText, amongThem, droppedFiles, freeName, isDocument, isSpreadsheet, nextSteps, pagesText, sha256, splitKey, tableName, toSend, type Chosen } from "./folders";
 
 const chosen = (id: number, name: string, size: number, check: FileCheck | null): Chosen => ({ id, file: { name, size } as File, sha: null, check, keepBoth: false });
 const info = (id: string, filename: string, more: Partial<SourceFileInfo> = {}): SourceFileInfo => ({ id, filename, size: 1, pages: null, has_text: null, status: "new", ...more });
@@ -32,6 +32,21 @@ describe("what is sent", () => {
   it("passes over what is there and what is too big, and waits for the rest", () => {
     const all = [chosen(1, "new.pdf", 5, { status: "new" }), chosen(2, "same.pdf", 5, { status: "same" }), chosen(3, "big.zip", 50, { status: "new" }), chosen(4, "next.pdf", 5, { status: "changed" }), chosen(5, "asked.pdf", 5, null), chosen(6, "maybe.pdf", 5, { status: "unknown" })];
     expect(toSend(all, 10).map((f) => f.id)).toEqual([1, 4, 6]);
+  });
+
+  it("sends the same contents once, and keeps two files that share a name", () => {
+    const f = (id: number, name: string, sha: string | null, check: FileCheck | null = { status: "new" }) => ({ ...chosen(id, name, 5, check), sha });
+    const got = amongThem([f(1, "a.md", "x"), f(2, "b.md", "x"), f(3, "a.md", "y"), f(4, "a.md", null), f(5, "c.md", "z", { status: "same", as: "c.md" }), f(6, "d.md", "w", null)]);
+    expect(got.map((g) => [g.check?.status, g.keepBoth, g.twin])).toEqual([
+      ["new", false, undefined],
+      ["same", false, "contents"],
+      ["new", true, "name"],
+      ["new", true, "name"],
+      ["same", false, undefined],
+      [undefined, false, undefined],
+    ]);
+    expect(got[1].check?.as).toBe("a.md");
+    expect(toSend(got, 10).map((g) => g.id)).toEqual([1, 3, 4]);
   });
 
   it("hashes as the server does", async () => {
@@ -76,5 +91,10 @@ describe("a drop", () => {
   it("goes through folders to their end, and leaves out what the system keeps in them", async () => {
     const got = await droppedFiles(drop(file("a.pdf"), dir("contracts", [[file("b.pdf"), file(".DS_Store")], [file("~$c.xlsx"), dir("2027", [[file("d.pdf")]])]])));
     expect(got.map((f) => f.name)).toEqual(["a.pdf", "b.pdf", "d.pdf"]);
+  });
+
+  it("gives a folder's files by name, its own before those of the folders in it", async () => {
+    const got = await droppedFiles(drop(dir("invoices", [[dir("2026", [[file("a.pdf")]]), file("no 10.pdf"), file("no 9.pdf")]])));
+    expect(got.map((f) => f.name)).toEqual(["no 9.pdf", "no 10.pdf", "a.pdf"]);
   });
 });

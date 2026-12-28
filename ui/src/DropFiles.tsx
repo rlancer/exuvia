@@ -16,8 +16,11 @@ const overAgent = (e: DragEvent) => e.target instanceof Element && !!e.target.cl
 /**
  * Files dragged from the desktop onto the project, wherever they are let go:
  * the window says where they would go, and a drop on the agent's panel is
- * for the agent. Off while the page has a use of its own for them (a view's
- * pictures) or a dialog is open over it.
+ * for the agent. It comes before what is under the pointer, or an editor would
+ * paste the file into the code. Off while the page has a use of its own for
+ * them (a view's pictures), a dialog is open over it, or the person can't add
+ * any: they are refused then, as a browser left to itself opens a dropped file
+ * in place of the page, and what was on it is lost.
  */
 export function DropFiles(props: { on: boolean; folder: string | null; agent: boolean; onDrop: (files: File[], agent: boolean) => void }) {
   const [over, setOver] = useState<"project" | "agent" | null>(null);
@@ -25,10 +28,22 @@ export function DropFiles(props: { on: boolean; folder: string | null; agent: bo
   now.current = props;
   const { on } = props;
   useEffect(() => {
+    const refuse = (e: DragEvent) => {
+      // Something on the page took it, or it is a field for files, which takes it by itself.
+      if (!hasFiles(e) || e.defaultPrevented || (e.target instanceof Element && e.target.closest("input[type=file]"))) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = "none";
+    };
+    const kinds = ["dragenter", "dragover", "drop"] as const;
+    kinds.forEach((k) => window.addEventListener(k, refuse));
+    return () => kinds.forEach((k) => window.removeEventListener(k, refuse));
+  }, []);
+  useEffect(() => {
     if (!on) return setOver(null);
     const move = (e: DragEvent) => {
       if (!hasFiles(e) || document.querySelector("dialog[open]")) return;
-      e.preventDefault(); // or the browser opens the file in place of the page
+      e.preventDefault();
+      e.stopPropagation();
       e.dataTransfer!.dropEffect = "copy";
       setOver(now.current.agent && overAgent(e) ? "agent" : "project");
     };
@@ -39,22 +54,23 @@ export function DropFiles(props: { on: boolean; folder: string | null; agent: bo
     const drop = (e: DragEvent) => {
       if (!hasFiles(e) || document.querySelector("dialog[open]")) return;
       e.preventDefault();
+      e.stopPropagation();
       setOver(null);
       const agent = now.current.agent && overAgent(e);
       droppedFiles(e.dataTransfer!).then(
-        (files) => files.length && now.current.onDrop(files, agent),
+        (files) => (files.length ? now.current.onDrop(files, agent) : notifyError("There is no file in what you dropped")),
         (err) => notifyError("Couldn't read what was dropped", err),
       );
     };
-    window.addEventListener("dragenter", move);
-    window.addEventListener("dragover", move);
+    window.addEventListener("dragenter", move, true);
+    window.addEventListener("dragover", move, true);
     window.addEventListener("dragleave", leave);
-    window.addEventListener("drop", drop);
+    window.addEventListener("drop", drop, true);
     return () => {
-      window.removeEventListener("dragenter", move);
-      window.removeEventListener("dragover", move);
+      window.removeEventListener("dragenter", move, true);
+      window.removeEventListener("dragover", move, true);
       window.removeEventListener("dragleave", leave);
-      window.removeEventListener("drop", drop);
+      window.removeEventListener("drop", drop, true);
     };
   }, [on]);
   if (!over) return null;

@@ -120,7 +120,10 @@ function useRemoving(folder: Folder | null, onDone: (name: string) => void) {
 interface Goes {
   node: GraphNode;
   nodes: GraphNode[];
+  /** The project's code can be changed: a table can be made of a file. */
   canEdit: boolean;
+  /** Files can be added and taken out: on a project whose code is managed elsewhere too (exuvia/locks.py). */
+  canAdd: boolean;
   /** Open a folder, a file of one (`contracts/rates.xlsx`) or a table. */
   onOpen: (key: string) => void;
   onOpenNode: (name: string) => void;
@@ -143,7 +146,7 @@ function ReadBy({ names, nodes, onOpen, onOpenNode }: { names: string[] } & Pick
 
 /** A folder of files: what is in it, how to add to it, and what is made of it. */
 export function FolderPane(props: Goes & { onQuery: () => void; /** Ask the agent; undefined when it is off for this person. */ onAskAI?: (prompt: string) => void }) {
-  const { node, nodes, canEdit } = props;
+  const { node, nodes, canEdit, canAdd } = props;
   const { folder, error, reload } = useFolder(node);
   const [find, setFind] = useState("");
   // Words to look for inside the files, once there is a table of their text; until then, a file's name.
@@ -174,7 +177,7 @@ export function FolderPane(props: Goes & { onQuery: () => void; /** Ask the agen
     {
       key: "pages",
       header: "Length",
-      width: pixel(150),
+      width: pixel(120),
       renderCell: (f) => (
         <Text type="supporting" color="secondary" maxLines={1}>
           {pagesText(f)}
@@ -184,7 +187,7 @@ export function FolderPane(props: Goes & { onQuery: () => void; /** Ask the agen
     {
       key: "size",
       header: "Size",
-      width: pixel(90),
+      width: pixel(76),
       align: "end",
       renderCell: (f) => (
         <Text type="supporting" color="secondary" hasTabularNumbers maxLines={1}>
@@ -195,7 +198,7 @@ export function FolderPane(props: Goes & { onQuery: () => void; /** Ask the agen
     {
       key: "added_at",
       header: "Added",
-      width: pixel(190),
+      width: proportional(2, { minWidth: 120 }),
       renderCell: (f) => (
         <Text type="supporting" color="secondary" maxLines={1}>
           {[f.version > 1 ? `version ${f.version},` : null, ago(f.added_at), f.added_by ? `by ${f.added_by}` : null].filter(Boolean).join(" ")}
@@ -215,9 +218,9 @@ export function FolderPane(props: Goes & { onQuery: () => void; /** Ask the agen
           items={[
             { id: "open", label: "Open", onClick: () => props.onOpen(fileKey(node.name, f.name)) },
             { id: "download", label: "Download", onClick: () => saveUrl(api.fileUrl(f.file_id)) },
-            ...(canEdit
+            ...(canAdd
               ? [
-                  ...(isSpreadsheet(f.name) ? [{ id: "table", label: "Use as a table", onClick: () => setTable([f.name]) }] : []),
+                  ...(canEdit && isSpreadsheet(f.name) ? [{ id: "table", label: "Use as a table", onClick: () => setTable([f.name]) }] : []),
                   { type: "divider" as const },
                   { id: "remove", label: "Take out of the folder", onClick: () => removing.ask({ name: f.name, versions: f.versions.length, how: "remove" }) },
                   { id: "erase", label: "Delete for good", onClick: () => removing.ask({ name: f.name, versions: f.versions.length, how: "erase" }) },
@@ -240,7 +243,7 @@ export function FolderPane(props: Goes & { onQuery: () => void; /** Ask the agen
             </Text>
           </Heading>
           <span {...stylex.props(styles.grow)} />
-          {canEdit && <Button size="sm" variant="primary" label="Add files" icon={<IconUpload />} onClick={pick} />}
+          {canAdd && <Button size="sm" variant="primary" label="Add files" icon={<IconUpload />} onClick={pick} />}
           <Button size="sm" label="Show in graph" onClick={() => props.onOpenNode(node.name)} />
           <MoreMenu
             size="sm"
@@ -278,8 +281,8 @@ export function FolderPane(props: Goes & { onQuery: () => void; /** Ask the agen
             <EmptyState
               icon={<IconUpload size={32} />}
               title="No files yet"
-              description={canEdit ? "Drop files or a folder anywhere on this page, or choose them." : "Nobody has added a file to this folder."}
-              actions={canEdit ? <Button label="Choose files" onClick={pick} /> : undefined}
+              description={canAdd ? "Drop files or a folder anywhere on this page, or choose them." : "Nobody has added a file to this folder."}
+              actions={canAdd ? <Button label="Choose files" onClick={pick} /> : undefined}
             />
           </div>
         ) : (
@@ -320,7 +323,7 @@ export function FolderPane(props: Goes & { onQuery: () => void; /** Ask the agen
                       endContent={
                         <>
                           {r.versions[0].available && <IconButton size="sm" variant="ghost" label={`Download ${r.name}`} tooltip="Download" icon={<IconDownload />} onClick={() => saveUrl(api.fileUrl(r.versions[0].file_id))} />}
-                          {canEdit && <Button size="sm" variant="ghost" label="Delete for good" onClick={() => removing.ask({ name: r.name, versions: r.versions.length, how: "erase" })} />}
+                          {canAdd && <Button size="sm" variant="ghost" label="Delete for good" onClick={() => removing.ask({ name: r.name, versions: r.versions.length, how: "erase" })} />}
                         </>
                       }
                     />
@@ -398,7 +401,7 @@ function Hits({ node, words, asOf, onOpen }: { node: string; words: string; asOf
 
 /** One file: what is in it, its versions, and what reads its folder. */
 export function FilePane(props: Goes & { file: string }) {
-  const { node, nodes, file, canEdit, onOpen } = props;
+  const { node, nodes, file, canEdit, canAdd, onOpen } = props;
   const { folder, error, reload } = useFolder(node);
   const [table, setTable] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
@@ -421,7 +424,7 @@ export function FilePane(props: Goes & { file: string }) {
               {canEdit && isSpreadsheet(file) && <Button size="sm" variant="primary" label="Use as a table" onClick={() => setTable(true)} />}
               {isPdf && navigator.pdfViewerEnabled && at.available && <Button size="sm" variant="primary" label="Open the pages" tooltip="Open the PDF in a new tab" icon={<IconWindow />} onClick={() => void openPdf(at.file_id, file)} />}
               <Button size="sm" label="Download" icon={<IconDownload />} isDisabled={!at.available} onClick={() => saveUrl(api.fileUrl(at.file_id))} />
-              {canEdit && (
+              {canAdd && (
                 <MoreMenu
                   size="sm"
                   label="More for this file"
@@ -474,7 +477,7 @@ export function FilePane(props: Goes & { file: string }) {
                   />
                 ))}
               </List>
-              {canEdit && (
+              {canAdd && (
                 <Text type="supporting" color="secondary">
                   Drop a file with the same name to add the next one.
                 </Text>

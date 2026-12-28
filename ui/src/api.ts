@@ -1264,6 +1264,7 @@ const folderUrl = (name: string, rest = "") => `/api/folders/${encodeURIComponen
 function stageFile(folder: string, file: File, onSent: (bytes: number) => void, signal: AbortSignal): Promise<SourceFileInfo> {
   if (SNAPSHOT) return Promise.reject(needsServer("Adding files"));
   return new Promise((ok, no) => {
+    signal.throwIfAborted();
     const x = new XMLHttpRequest();
     x.open("POST", apiUrl(folderUrl(folder, `/files?filename=${encodeURIComponent(file.name)}`)));
     x.setRequestHeader("Content-Type", file.type || "application/octet-stream");
@@ -1307,7 +1308,7 @@ export const api = {
   filePreview: (id: string) => req<SourceFilePreviewResponse>("GET", `/api/source-files/${encodeURIComponent(id)}/preview`),
   fileBytes: async (id: string) => (await send("GET", `/api/source-files/${encodeURIComponent(id)}/download`)).arrayBuffer(),
   fileUrl: (id: string) => apiUrl(`/api/source-files/${encodeURIComponent(id)}/download`),
-  config: () => req<{ ai_enabled: boolean; model: string; project: string }>("GET", "/api/config"),
+  config: () => req<{ ai_enabled: boolean; model: string; project: string; file_max_bytes?: number }>("GET", "/api/config"),
   project: (params?: Record<string, unknown>, appView?: string | null) => {
     const q = new URLSearchParams();
     if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));

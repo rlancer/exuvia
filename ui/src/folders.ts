@@ -9,6 +9,8 @@ import type { FileCheck, FolderFile, GraphNode, SourceFileInfo } from "./api";
 export const FIRST_FOLDER = "uploads";
 /** A file is hashed in one piece in memory: a bigger one is compared once it is on the server. */
 const HASH_MAX = 256 * 1024 * 1024;
+/** What a folder holds at most (exuvia/folders.py). */
+export const MAX_FILES = 5000;
 
 export const folderNodes = (nodes: GraphNode[]) => nodes.filter((n) => n.files);
 
@@ -53,17 +55,24 @@ export function pickFiles(onFiles: (files: File[]) => void) {
 /** What an operating system leaves beside a person's files, and an editor's lock file: never what was meant. */
 const isLitter = (name: string) => name.startsWith(".") || name.startsWith("~$") || /^(thumbs\.db|desktop\.ini)$/i.test(name);
 
+/** A folder's own files before the folders in it, each by name: the browser reads them in no order. */
+const inOrder = (a: FileSystemEntry, b: FileSystemEntry) => Number(b.isFile) - Number(a.isFile) || a.name.localeCompare(b.name, undefined, { numeric: true });
+
+/** The files of an entry, those inside a folder too. */
 async function inside(entry: FileSystemEntry): Promise<File[]> {
   if (isLitter(entry.name)) return [];
   if (entry.isFile) return [await new Promise<File>((ok, no) => (entry as FileSystemFileEntry).file(ok, no))];
   const reader = (entry as FileSystemDirectoryEntry).createReader();
-  const out: File[] = [];
+  const all: FileSystemEntry[] = [];
   // Each read gives a hundred entries at most, and none once it is through.
   for (;;) {
     const some = await new Promise<FileSystemEntry[]>((ok, no) => reader.readEntries(ok, no));
-    if (!some.length) return out;
-    for (const e of some) out.push(...(await inside(e)));
+    if (!some.length) break;
+    all.push(...some);
   }
+  const out: File[] = [];
+  for (const e of all.sort(inOrder)) out.push(...(await inside(e)));
+  return out;
 }
 
 /** The files of a drop, those inside dropped folders too. */
@@ -72,7 +81,7 @@ export async function droppedFiles(data: DataTransfer): Promise<File[]> {
   const entries = [...data.items].filter((i) => i.kind === "file").map((i) => i.webkitGetAsEntry?.() ?? null);
   const plain = [...data.files];
   if (entries.some((e) => e === null)) return plain.filter((f) => !isLitter(f.name));
-  return (await Promise.all(entries.map((e) => inside(e!)))).flat();
+  return (await Promise.all((entries as FileSystemEntry[]).sort(inOrder).map(inside))).flat();
 }
 
 /** A file's SHA-256, or null where the page can't make one (plain http) or the file is too big to hold. */
@@ -91,6 +100,26 @@ export interface Chosen {
   check: FileCheck | null;
   /** The name is taken by other contents, and it is to be a file of its own. */
   keepBoth: boolean;
+  /** Another file being added has its name (`name`) or its contents (`contents`, which `check` then says as `same`). */
+  twin?: "name" | "contents";
+}
+
+/**
+ * The files as they stand among themselves: folders inside a dropped one can
+ * hold the same file twice (sent once), or two that share a name (both kept).
+ */
+export function amongThem(files: Chosen[]): Chosen[] {
+  const names = new Set<string>();
+  const contents = new Map<string, string>();
+  return files.map((f) => {
+    if (!f.check || f.check.status === "same") return f;
+    const as = f.sha === null ? undefined : contents.get(f.sha);
+    if (as !== undefined) return { ...f, check: { status: "same", as }, twin: "contents" };
+    if (f.sha !== null) contents.set(f.sha, f.file.name);
+    if (names.has(f.file.name)) return { ...f, check: { status: "new" }, keepBoth: true, twin: "name" };
+    names.add(f.file.name);
+    return f;
+  });
 }
 
 /** The files a send would send: not what the folder has already, nor what is over the limit. */

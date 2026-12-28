@@ -178,7 +178,7 @@ export function Workbench() {
   const [project, setProject] = useState<Project | null>(null);
   // The documents, for the Docs tab's count (and read again with every change to the project).
   const docs = useDocs(project);
-  const [cfg, setCfg] = useState<{ ai_enabled: boolean; model: string } | null>(null);
+  const [cfg, setCfg] = useState<{ ai_enabled: boolean; model: string; file_max_bytes?: number } | null>(null);
   const [selected, setSelected] = useState<string | null>(start.node ?? null);
   const [logs, setLogs] = useState<Record<string, string>>({});
   const [runProgress, setRunProgress] = useState<Record<string, RunProgressSnapshot>>({});
@@ -541,6 +541,8 @@ export function Workbench() {
   const addFiles = useCallback((files: File[], folder: string | null, agent = false) => setAdding({ files, folder, agent, seq: ++addSeq.current }), []);
   const openName = mode === "data" && dataTable ? splitKey(dataTable).folder : null;
   const openFolder = nodes.some((n) => n.files && n.name === openName) ? openName : null;
+  // Where the code is managed elsewhere, an editor adds to the folders it has (exuvia/locks.py).
+  const canAddFiles = canRun && (canEdit || nodes.some((n) => n.files));
   const [draft, setDraft] = useState<PendingPrompt | null>(null);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -1078,6 +1080,7 @@ export function Workbench() {
                     onEnvChanged={() => void refreshEnv()}
                     onOpenNode={openNode}
                     onAddFiles={addFiles}
+                    canAddFiles={canAddFiles}
                     onNodeMade={(name) => void refresh().then(() => openNode(name))}
                   />
                 </Suspense>
@@ -1278,7 +1281,7 @@ export function Workbench() {
                 pendingPrompt={pendingPrompt}
                 onPromptTaken={clearPrompt}
                 draft={draft}
-                onFiles={canEdit ? (files) => addFiles(files, null, true) : undefined}
+                onFiles={canAddFiles ? (files) => addFiles(files, null, true) : undefined}
                 files={<FileTree project={project} current={treeCurrent} onOpen={openFile} />}
                 history={
                   <Suspense fallback={null}>
@@ -1301,13 +1304,15 @@ export function Workbench() {
         </div>
       </div>
 
-      {canEdit && <DropFiles on={!!project && mode !== "views" && !adding} folder={openFolder} agent={agent.ask} onDrop={(files, toAgent) => addFiles(files, toAgent ? null : openFolder, toAgent)} />}
+      <DropFiles on={canAddFiles && !!project && mode !== "views" && !adding} folder={openFolder} agent={agent.ask} onDrop={(files, toAgent) => addFiles(files, toAgent ? null : openFolder, toAgent)} />
       <Suspense fallback={null}>
         {adding && project && (
           <AddFiles
             key={adding.seq}
             files={adding.files}
             folder={adding.folder}
+            maxBytes={cfg?.file_max_bytes}
+            canEdit={canEdit}
             nodes={nodes}
             canPrompt={agent.ask}
             onAskAI={askAI}
