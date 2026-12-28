@@ -649,6 +649,66 @@ section.dark .note {
   font: 400 clamp(40px, 5vw, 68px)/1 "Bowlby", "Arial Black", sans-serif;
 }
 
+.ceremony {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  align-items: center;
+  gap: clamp(20px, 4vw, 64px);
+  padding: clamp(40px, 6vw, 84px) var(--side);
+  background: var(--ink);
+  color: #fff;
+}
+.ceremony :focus-visible {
+  outline-color: var(--screen);
+}
+.ceremony .player {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border: 6px solid #ffc933;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #000 url("./ceremony.webp") center / cover;
+}
+.ceremony .player > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.ceremony .player a:focus-visible {
+  outline-offset: -8px;
+}
+.ceremony .play {
+  position: absolute;
+  top: 32%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  margin: -48px;
+  border: 5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--screen);
+  color: var(--ink);
+  transition: transform 0.15s;
+}
+.ceremony a:hover .play {
+  transform: scale(1.1);
+}
+.ceremony .length {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 2px 9px;
+  border-radius: 5px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+}
+
 .awards {
   --gold: #ffc933;
   padding: 0 var(--side) clamp(56px, 8vw, 110px);
@@ -1126,6 +1186,7 @@ section.dark .note {
   }
   .pairs,
   .impostors,
+  .ceremony,
   .stage,
   .onward {
     grid-template-columns: minmax(0, 1fr);
@@ -1158,6 +1219,16 @@ section.dark .note {
   }
 }
 @media (max-width: 560px) {
+  .ceremony .play {
+    width: 64px;
+    height: 64px;
+    margin: -32px;
+    border-width: 4px;
+  }
+  .ceremony .play svg {
+    width: 24px;
+    height: 24px;
+  }
   .filters {
     grid-template-columns: 1fr 1fr;
   }
