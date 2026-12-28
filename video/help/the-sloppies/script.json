@@ -1,6 +1,6 @@
 {
   "title": "The Sloppies 2026: the awards for the year in slop",
-  "lead": 0.25,
+  "lead": 0.12,
   "voices": {
     "pig": "onwK4e9ZLuTAKqWW03F9",
     "terry": "IKne3meq5aSn9XLyUdCD"
@@ -26,319 +26,687 @@
       "exuvia"
     ]
   },
+  "voice_settings": {
+    "stability": 0.0,
+    "similarity_boost": 0.8
+  },
   "segments": [
     {
       "id": "welcome",
       "who": "terry",
       "chapter": "Good evening",
-      "pad": 0.35,
-      "text": "From the very end of twenty twenty-six! It is the night the whole internet has been committing to! Welcome... to The Sloppies!",
-      "lead": 4.0
+      "pad": 0.15,
+      "text": "Good evening, and welcome to The Sloppies! The only awards show with more commits than viewers!",
+      "say": "[shouting, showbiz announcer] Good evening, and WELCOME... to The Sloppies! The only awards show with more commits than viewers!",
+      "lead": 4.4,
+      "tempo": 1.12
     },
     {
-      "id": "tie",
+      "id": "food",
       "who": "pig",
       "pad": 0.5,
-      "text": "Good evening. I am a pig. This is a computer. We have both been asked to wear a tie."
+      "text": "Good evening. I am a pig. I was told there would be food.",
+      "say": "[deadpan] Good evening. I am a pig. I was told there would be food.",
+      "tempo": 1.08
     },
     {
-      "id": "tonight",
+      "id": "seven",
       "who": "terry",
-      "pad": 0.3,
-      "text": "Tonight! Five winners! One Diamond! And a countdown to midnight!"
+      "pad": 0.05,
+      "text": "Tonight! Seven winners!",
+      "say": "[shouting, thrilled] Tonight! SEVEN winners!",
+      "tempo": 1.1
+    },
+    {
+      "id": "six",
+      "who": "pig",
+      "pad": 0.05,
+      "text": "Six.",
+      "say": "[flat] Six."
+    },
+    {
+      "id": "right1",
+      "who": "terry",
+      "pad": 0.1,
+      "text": "You're absolutely right! Six winners!",
+      "say": "[delighted] You're absolutely right! SIX winners!",
+      "tempo": 1.18
+    },
+    {
+      "id": "long",
+      "who": "pig",
+      "pad": 0.77,
+      "text": "This is going to be a long night.",
+      "say": "[weary sigh] This is going to be a long night."
     },
     {
       "id": "shipped",
       "who": "pig",
-      "pad": 1.3,
-      "text": "They called it slop. It shipped. So we have had a statuette made."
+      "pad": 1.1,
+      "text": "They called it slop. It shipped. So did the statuette. It came in four boxes, with the wrong screws.",
+      "say": "[deadpan] They called it slop. It shipped. So did the statuette. It came in four boxes, with the wrong screws.",
+      "tempo": 1.1
     },
     {
       "id": "born",
       "who": "pig",
-      "chapter": "Previously, in slop",
-      "pad": 0.4,
-      "text": "But first, the year. In January of twenty twenty-five, eighty-four of them were born. In October of this year, one thousand, five hundred and sixty-seven. Nobody is quite sure what they eat."
+      "chapter": "The year in slop",
+      "pad": 0.59,
+      "text": "The year, then. In January of last year, eighty-four of them were born. This October, one thousand, five hundred and sixty-seven. They have no natural predators. Only code review.",
+      "say": "[hushed nature documentary] The year, then. In January of last year, eighty-four of them were born. This October, one thousand, five hundred and sixty-seven. They have no natural predators. [pause] Only code review.",
+      "lead": 0.35,
+      "tempo": 1.14
     },
     {
       "id": "eighth",
       "who": "terry",
-      "pad": 0.3,
-      "text": "Ten thousand, eight hundred and sixty new projects this year, with an agent's mark on at least half of their recent commits! Of everything new on GitHub with fifty stars, that is one in eight!"
+      "pad": 0.1,
+      "text": "Ten thousand, eight hundred and sixty new projects this year, with an agent's mark on at least half their recent commits! One in eight of everything new with fifty stars!",
+      "say": "[shouting, excited] Ten thousand, eight hundred and sixty new projects this year, with an agent's mark on at least half their recent commits! One in EIGHT of everything new with fifty stars!",
+      "tempo": 1.18
     },
     {
       "id": "mark",
       "who": "pig",
-      "pad": 0.8,
-      "text": "A mark says that an agent took part. It does not say that no person did. The person is the one who looks tired."
+      "pad": 0.77,
+      "text": "A mark means an agent took part. It does not mean nobody else did. There is usually a human nearby, saying, no, not like that.",
+      "say": "[deadpan] A mark means an agent took part. It does not mean nobody else did. There is usually a human nearby, saying, [exasperated] no, not like THAT.",
+      "tempo": 1.15
     },
     {
       "id": "rules",
       "who": "pig",
       "chapter": "Field Notes",
-      "pad": 0.4,
-      "text": "The winners were chosen by hand, by what each project says and shows of itself. We have not tested them. We have admired them."
+      "pad": -0.25,
+      "text": "The winners were chosen by hand, by what each project says and shows of itself. We did not test them. For the full methodology, please turn to page forty, where",
+      "say": "[droning, pedantic] The winners were chosen by hand, by what each project says and shows of itself. We did not test them. For the full methodology, please turn to page forty, where",
+      "lead": 0.35,
+      "tempo": 1.22
     },
     {
-      "id": "field",
+      "id": "playoff",
+      "who": "pig",
+      "pad": 0.15,
+      "text": "Are they playing me off?",
+      "say": "[quietly offended] Are they playing me off?"
+    },
+    {
+      "id": "timer",
       "who": "terry",
-      "pad": 0.4,
-      "text": "Our first award! Field Notes, for nature and science! In the running: Desktop Fly, a fruit fly on your desktop, driven by a simulation of part of a real fly's brain map! KiTherm, which shows where a circuit board will get hot, before anybody makes it! And Birdsong!"
+      "pad": 0.3,
+      "text": "The band has a timer!",
+      "say": "[gleeful] The band has a TIMER!"
+    },
+    {
+      "id": "flyline",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "Field Notes! For nature and science! Desktop Fly! A fruit fly on your desktop, driven by a simulation of part of a real fly's brain map!",
+      "say": "[shouting, game show host] Field Notes! For nature and science! Desktop Fly! A fruit fly on your desktop, driven by a simulation of part of a real fly's brain map!",
+      "tempo": 1.22
+    },
+    {
+      "id": "bug",
+      "who": "pig",
+      "pad": 0.59,
+      "text": "Finally. A bug that was put there on purpose.",
+      "say": "[dry] Finally. A bug that was put there on purpose.",
+      "tempo": 1.08
+    },
+    {
+      "id": "kitherm",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "KiTherm! It shows where a circuit board will get hot, before anybody makes it!",
+      "say": "[shouting, game show host] KiTherm! It shows where a circuit board will get HOT, before anybody makes it!",
+      "tempo": 1.2
+    },
+    {
+      "id": "legs",
+      "who": "pig",
+      "pad": 0.51,
+      "text": "I find that out with my legs.",
+      "say": "[dry] I find that out with my legs."
+    },
+    {
+      "id": "birdnom",
+      "who": "terry",
+      "pad": 0.1,
+      "text": "And Birdsong! The Sloppy goes to!",
+      "say": "[shouting] And Birdsong! [dramatic] The Sloppy goes to...",
+      "tempo": 1.1
+    },
+    {
+      "id": "head",
+      "who": "terry",
+      "pad": 0.1,
+      "text": "Less than, less than, less than, HEAD!",
+      "say": "[confused, reading aloud] Less than, less than, less than... HEAD?",
+      "tempo": 1.2
+    },
+    {
+      "id": "conflict",
+      "who": "pig",
+      "pad": 0.15,
+      "text": "There is a merge conflict in the envelope.",
+      "say": "[patient] There is a merge conflict in the envelope."
     },
     {
       "id": "birdsong",
       "who": "pig",
-      "pad": 1.9,
-      "text": "The Sloppy goes to... Birdsong."
+      "pad": 1.27,
+      "text": "It's Birdsong.",
+      "say": "[warmly] It's Birdsong."
     },
     {
       "id": "plate",
       "who": "pig",
-      "pad": 0.3,
-      "text": "A listening station hears the birds, and Birdsong draws them, as one plate of eighteen-hundreds illustrations. Whoever sang the most is drawn the largest."
+      "pad": 0.1,
+      "text": "A listening station hears the birds, and Birdsong draws them all on one plate. Whoever sang the most is drawn the largest.",
+      "say": "[gentle nature documentary] A listening station hears the birds, and Birdsong draws them all on one plate. Whoever sang the most is drawn the largest.",
+      "tempo": 1.15
     },
     {
-      "id": "billing",
+      "id": "loud",
       "who": "terry",
-      "pad": 0.4,
-      "text": "That is exactly how I asked to be billed!"
+      "pad": 0.2,
+      "text": "WHAT IF SOMEBODY IS VERY LOUD?",
+      "say": "[screaming at the top of his voice] WHAT IF SOMEBODY IS VERY LOUD?"
+    },
+    {
+      "id": "bigger",
+      "who": "pig",
+      "pad": 0.68,
+      "text": "Then we would need a bigger plate.",
+      "say": "[deadpan] Then we would need a bigger plate."
     },
     {
       "id": "absent",
       "who": "pig",
-      "pad": 1.9,
-      "text": "The winner could not be here tonight. We have not told them."
-    },
-    {
-      "id": "body",
-      "who": "pig",
-      "chapter": "It Has a Body",
-      "pad": 0.3,
-      "text": "The next award is for hardware and gadgets. It is called, It Has a Body. I try not to take that personally."
+      "pad": 1.7,
+      "text": "The winner could not be here tonight. We have not told them.",
+      "say": "[deadpan] The winner could not be here tonight. [pause] We have not told them.",
+      "tempo": 1.05
     },
     {
       "id": "hardware",
       "who": "terry",
-      "pad": 0.4,
-      "text": "OpenTrailPaper! A bike computer with an electronic-paper screen, and maps that need no signal! esp32sim! It runs real ESP32 firmware, with no ESP32 in sight! And EchoMuse!",
-      "say": "Open Trail Paper! A bike computer with an electronic-paper screen, and maps that need no signal! esp32sim! It runs real ESP32 firmware, with no ESP32 in sight! And Echo Muse!"
+      "chapter": "It Has a Body",
+      "pad": 0.05,
+      "text": "It Has a Body! Hardware and gadgets! OpenTrailPaper! A bike computer with an electronic-paper screen, and maps that need no signal! esp32sim! Real ESP32 firmware, with no ESP32 in sight!",
+      "say": "[shouting, game show host] It Has a Body! Hardware and gadgets! Open Trail Paper! A bike computer with an electronic-paper screen, and maps that need no signal! ESP32 sim! Real ESP32 firmware, with NO ESP32 in sight!",
+      "lead": 0.35,
+      "tempo": 1.28
+    },
+    {
+      "id": "nobody2",
+      "who": "pig",
+      "pad": 0.5,
+      "text": "So that one does not have a body.",
+      "say": "[pedantic] So that one does NOT have a body."
     },
     {
       "id": "echomuse",
       "who": "terry",
-      "pad": 1.7,
-      "text": "The Sloppy goes to... EchoMuse!",
-      "say": "The Sloppy goes to... Echo Muse!"
+      "pad": 1.27,
+      "text": "And the Sloppy goes to EchoMuse!",
+      "say": "[shouting] And the Sloppy goes to... ECHO MUSE!",
+      "tempo": 1.08
     },
     {
       "id": "drawer",
       "who": "pig",
-      "pad": 0.8,
-      "text": "There is an old Amazon Echo in a drawer. EchoMuse takes the Amazon software out, and it wakes up as a voice assistant that answers to your own house. Nothing else in that drawer has a future."
+      "pad": 0.05,
+      "text": "You have an old Amazon Echo in a drawer. EchoMuse takes the Amazon software out, and it wakes up as a voice assistant that answers to your own house.",
+      "say": "[warm, gentle] You have an old Amazon Echo in a drawer. Echo Muse takes the Amazon software out, and it wakes up as a voice assistant that answers to your own house.",
+      "tempo": 1.18
+    },
+    {
+      "id": "indrawer",
+      "who": "terry",
+      "pad": 0.1,
+      "text": "I was in a drawer once! It was dark! There were cables!",
+      "say": "[panicking, traumatised] I was in a drawer once! It was DARK! There were CABLES!",
+      "tempo": 1.08
+    },
+    {
+      "id": "weekend",
+      "who": "pig",
+      "pad": 0.77,
+      "text": "You were in there for a weekend.",
+      "say": "[flat] You were in there for a weekend."
+    },
+    {
+      "id": "tokens",
+      "who": "terry",
+      "chapter": "A word from our sponsor",
+      "pad": 0.4,
+      "text": "The Sloppies are brought to you by Tokens. Tokens! You had some.",
+      "say": "[smooth, breathy perfume advert] The Sloppies are brought to you by... Tokens. [whispering] Tokens. You had some.",
+      "lead": 0.35
+    },
+    {
+      "id": "limit",
+      "who": "pig",
+      "pad": 0.68,
+      "text": "We will be right back, when the limit resets.",
+      "say": "[bright TV announcer, flat] We will be right back, when the limit resets."
     },
     {
       "id": "sleep",
       "who": "pig",
       "chapter": "It does not appear to sleep",
-      "pad": 0.4,
-      "text": "Let us observe the pace. Of last year's new projects, up to October, sixty-four made a thousand commits in their first month. Of this year's, nine hundred and seventy."
+      "pad": 0.05,
+      "text": "It does not appear to sleep. Of last year's new projects, up to October, sixty-four made a thousand commits in their first month. Of this year's, nine hundred and seventy.",
+      "say": "[hushed nature documentary] It does not appear to sleep. Of last year's new projects, up to October, sixty-four made a thousand commits in their first month. Of this year's, nine hundred and seventy.",
+      "lead": 0.35,
+      "tempo": 1.18
+    },
+    {
+      "id": "whosleep",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "Who needs sleep?",
+      "say": "[manic] Who needs SLEEP?"
+    },
+    {
+      "id": "fans",
+      "who": "pig",
+      "pad": 0.1,
+      "text": "You do. Your fans were going all night.",
+      "say": "[dry] You do. Your fans were going all night."
+    },
+    {
+      "id": "havefans",
+      "who": "terry",
+      "pad": 0.77,
+      "text": "I have fans?",
+      "say": "[touched, tearful with joy] I have FANS?"
     },
     {
       "id": "stampede",
       "who": "terry",
-      "pad": 0.3,
-      "text": "And the stars! Ten of last year's reached a thousand stars in their first week! This year's? A hundred and sixty!"
+      "pad": 0.05,
+      "text": "Ten of last year's reached a thousand stars in their first week! This year's? A hundred and sixty!",
+      "say": "[shouting, horse race commentator, very fast] Ten of last year's reached a thousand stars in their first week! This year's? A hundred and SIXTY!",
+      "tempo": 1.12
     },
     {
-      "id": "legs",
+      "id": "inside",
       "who": "pig",
-      "pad": 0.8,
-      "text": "Please keep your legs inside the vehicle."
+      "pad": 0.59,
+      "text": "Please keep your trotters inside the vehicle.",
+      "say": "[calm safari guide] Please keep your trotters inside the vehicle."
     },
     {
       "id": "someone",
       "who": "pig",
       "chapter": "Made for Someone",
-      "pad": 0.9,
-      "text": "The next award is called Made for Someone. OpenHamClock carries on for radio amateurs, where the much-loved HamClock leaves off."
-    },
-    {
-      "id": "transcriber",
-      "who": "pig",
-      "pad": 1.3,
-      "text": "And the Sloppy goes to the Telephone and Conversation Transcriber."
+      "pad": 0.51,
+      "text": "Made for Someone. OpenHamClock carries on for radio amateurs, where the much-loved HamClock leaves off. And the Sloppy goes to the Telephone and Conversation Transcriber.",
+      "say": "[quiet, sincere] Made for Someone. Open Ham Clock carries on for radio amateurs, where the much-loved Ham Clock leaves off. And the Sloppy goes to the Telephone and Conversation Transcriber.",
+      "lead": 0.35,
+      "tempo": 1.1
     },
     {
       "id": "parent",
       "who": "pig",
-      "pad": 1.2,
-      "text": "Somebody has a parent who is very deaf, and the telephone had become difficult. So they built a small screen that writes down what people are saying, as they say it. And then they shared it with everybody."
+      "pad": 1.27,
+      "text": "Somebody has a parent who is very deaf, and the telephone had become difficult. So they built a small screen that writes down what people are saying, as they say it. And then they shared it with everybody.",
+      "say": "[quiet, sincere, slow] Somebody has a parent who is very deaf, and the telephone had become difficult. So they built a small screen that writes down what people are saying, as they say it. And then they shared it with everybody."
     },
     {
-      "id": "nojoke",
-      "who": "pig",
-      "pad": 1.0,
-      "text": "There is no joke in this one."
+      "id": "band",
+      "who": "terry",
+      "pad": 0.85,
+      "text": "Band. Don't you dare.",
+      "say": "[stage whisper, furious] Band! Don't you DARE."
     },
     {
       "id": "condensation",
       "who": "terry",
-      "pad": 0.3,
-      "text": "I am not crying. It is condensation."
+      "pad": 0.1,
+      "text": "I'm not crying! It's condensation!",
+      "say": "[sobbing] I'm not crying! It's CONDENSATION!",
+      "tempo": 1.1
+    },
+    {
+      "id": "puddle",
+      "who": "pig",
+      "pad": 0.68,
+      "text": "You are standing in a puddle, Terry.",
+      "say": "[gently] You are standing in a puddle, Terry."
+    },
+    {
+      "id": "memoriam",
+      "who": "pig",
+      "chapter": "In memoriam",
+      "pad": 0.59,
+      "text": "Every year, we pause to remember what we have lost.",
+      "say": "[solemn] Every year, we pause to remember what we have lost.",
+      "lead": 0.35
+    },
+    {
+      "id": "lost1",
+      "who": "pig",
+      "pad": 0.68,
+      "text": "The weekend.",
+      "say": "[solemn] The weekend."
+    },
+    {
+      "id": "lost2",
+      "who": "pig",
+      "pad": 0.68,
+      "text": "The semicolon we spent all of Tuesday looking for.",
+      "say": "[solemn] The semicolon we spent all of Tuesday looking for."
+    },
+    {
+      "id": "lost3",
+      "who": "pig",
+      "pad": 0.68,
+      "text": "Port three thousand, which was already in use.",
+      "say": "[solemn] Port three thousand, which was already in use."
+    },
+    {
+      "id": "lost4",
+      "who": "pig",
+      "pad": 0.15,
+      "text": "And the quick question. It was not quick.",
+      "say": "[solemn] And the quick question. [pause] It was not quick."
+    },
+    {
+      "id": "knew",
+      "who": "terry",
+      "pad": 0.94,
+      "text": "I knew them all!",
+      "say": "[wailing, sobbing uncontrollably] I KNEW them ALL!"
     },
     {
       "id": "worlds",
       "who": "terry",
       "chapter": "Whole Worlds",
-      "pad": 0.4,
-      "text": "Whole Worlds! For maps, planets and universes! gcdatlas goes from here to the edge of the observable universe, drawn in text characters! World Orogen grows planets in a browser, from their tectonic history up! And BeamNG Earth!",
-      "say": "Whole Worlds! For maps, planets and universes! G C D Atlas goes from here to the edge of the observable universe, drawn in text characters! World Orogen grows planets in a browser, from their tectonic history up! And Beam N G Earth!"
+      "pad": 0.15,
+      "text": "Whole Worlds! gcdatlas goes from here to the edge of the observable universe, in text characters! World Orogen grows planets in a browser! And BeamNG Earth!",
+      "say": "[shouting, game show host] Whole Worlds! G C D Atlas goes from here to the edge of the observable UNIVERSE, in text characters! World Orogen grows PLANETS in a browser! And Beam N G Earth!",
+      "lead": 0.35,
+      "tempo": 1.26
     },
     {
       "id": "beamng",
       "who": "pig",
-      "pad": 1.6,
-      "text": "The Sloppy goes to BeamNG Earth."
+      "pad": 1.19,
+      "text": "The Sloppy goes to BeamNG Earth.",
+      "say": "[warm] The Sloppy goes to Beam N G Earth.",
+      "tempo": 1.08
     },
     {
       "id": "fullsize",
       "who": "pig",
-      "pad": 0.3,
-      "text": "It is the Earth. At full size. With its real hills. To drive across, in BeamNG drive."
+      "pad": 0.1,
+      "text": "It is the Earth. At full size. With its real hills. To drive across, in BeamNG drive.",
+      "say": "[deadpan] It is the Earth. At full size. With its real hills. To drive across, in Beam N G drive.",
+      "tempo": 1.18
     },
     {
-      "id": "howlong",
+      "id": "arewe",
       "who": "terry",
-      "pad": 0.2,
-      "text": "How long does it take to drive all the way round?"
+      "pad": 0.1,
+      "text": "Are we there yet?",
+      "say": "[whining child] Are we there yet?"
     },
     {
-      "id": "havegot",
+      "id": "always",
       "who": "pig",
-      "pad": 0.8,
-      "text": "How long have you got?"
+      "pad": 0.9,
+      "text": "It is the Earth, Terry. We are always there.",
+      "say": "[patient] It is the Earth, Terry. We are always there."
     },
     {
       "id": "games",
       "who": "pig",
       "chapter": "The games cupboard",
-      "pad": 0.4,
-      "text": "It has also found the games cupboard. These projects take a finished program apart, so that it runs on a machine it was never made for. Last year, forty-eight new ones. This year, seven hundred and seventy-eight."
-    },
-    {
-      "id": "hard",
-      "who": "terry",
       "pad": 0.3,
-      "text": "And it is learning the difficult languages! C plus plus, from two percent of its projects to five! C, from one percent to four!"
+      "text": "It has found the games cupboard. Last year, forty-eight new projects took a finished program apart, to run it on a machine it was never made for. This year, seven hundred and seventy-eight.",
+      "say": "[hushed nature documentary] It has found the games cupboard. Last year, forty-eight new projects took a finished program apart, to run it on a machine it was never made for. This year, [alarmed] seven hundred and seventy-eight.",
+      "lead": 0.35,
+      "tempo": 1.17
     },
     {
-      "id": "proud",
+      "id": "fine",
+      "who": "terry",
+      "pad": 0.59,
+      "text": "I'm fine!",
+      "say": "[muffled, strained, in pain] I'm fine!"
+    },
+    {
+      "id": "cpp",
       "who": "pig",
-      "pad": 0.7,
-      "text": "We are very proud, and a little frightened."
+      "pad": 0.68,
+      "text": "It is also learning C plus plus. From two percent of its projects, to five. Nobody knows who hurt it.",
+      "say": "[concerned, hushed] It is also learning C plus plus. From two percent of its projects, to five. [pause] Nobody knows who hurt it.",
+      "tempo": 1.14
     },
     {
       "id": "door",
       "who": "pig",
       "chapter": "Beware of imitations",
-      "pad": 0.8,
-      "text": "A word about the gentleman at the door. He is not on the list. More than a third of December's new projects with fifty stars set off our malware screen. That is a suspicion, and not proof. But if the snout is on a string, do not install it."
+      "pad": 0.05,
+      "text": "A word about the gentleman at the door. More than a third of December's new projects with fifty stars set off our malware screen. That is a suspicion, not proof.",
+      "say": "[low, serious] A word about the gentleman at the door. More than a third of December's new projects with fifty stars set off our malware screen. That is a suspicion, not proof.",
+      "lead": 0.35,
+      "tempo": 1.18
+    },
+    {
+      "id": "says",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "He says he's a pig!",
+      "say": "[trusting, excited] He says he's a PIG!"
+    },
+    {
+      "id": "oink",
+      "who": "pig",
+      "pad": 0.59,
+      "text": "Ask him to oink.",
+      "say": "[suspicious] Ask him to oink."
+    },
+    {
+      "id": "moo",
+      "who": "terry",
+      "pad": 0.3,
+      "text": "He said moo.",
+      "say": "[hesitant] He said... moo."
+    },
+    {
+      "id": "install",
+      "who": "pig",
+      "pad": 0.59,
+      "text": "Do not install him.",
+      "say": "[firm] Do NOT install him."
     },
     {
       "id": "could",
-      "who": "pig",
-      "chapter": "Because They Could",
-      "pad": 0.3,
-      "text": "Our last category is Because They Could. Wonderful ideas that nobody asked for."
-    },
-    {
-      "id": "nobody",
       "who": "terry",
-      "pad": 0.4,
-      "text": "Holoburn! It burns 3D holograms onto blank DVDs! OSoniPodNano! Android, webOS and TempleOS, on an iPod nano! And Tabernetes!",
-      "say": "Holoburn! It burns 3D holograms onto blank DVDs! OSoniPodNano! Android, webOS and TempleOS, on an iPod nano! And Taber-nettees!"
+      "chapter": "Because They Could",
+      "pad": 0.1,
+      "text": "Because They Could! Wonderful ideas that nobody asked for! Holoburn burns 3D holograms onto blank DVDs! OSoniPodNano puts Android, webOS and TempleOS on an iPod nano!",
+      "say": "[shouting, game show host] Because They Could! Wonderful ideas that NOBODY asked for! Holoburn burns 3D holograms onto blank DVDs! OS on iPod Nano puts Android, web OS and Temple OS on an iPod nano!",
+      "lead": 0.35,
+      "tempo": 1.28
     },
     {
       "id": "tabernetes",
       "who": "pig",
-      "pad": 1.7,
-      "text": "The Sloppy goes to Tabernetes.",
-      "say": "The Sloppy goes to Taber-nettees."
+      "pad": 1.19,
+      "text": "And the Sloppy goes to Tabernetes.",
+      "say": "[warm] And the Sloppy goes to Taber-nettees.",
+      "tempo": 1.08
     },
     {
       "id": "cluster",
       "who": "pig",
-      "pad": 0.3,
-      "text": "A Kubernetes cluster whose machines are browser tabs. Close one, and its work moves to another."
+      "pad": 0.1,
+      "text": "A Kubernetes cluster whose machines are browser tabs. Close one, and its work moves to another.",
+      "say": "[deadpan] A Kubernetes cluster whose machines are browser tabs. Close one, and its work moves to another.",
+      "tempo": 1.15
     },
     {
       "id": "tabs",
       "who": "terry",
-      "pad": 0.2,
-      "text": "I have four hundred tabs open!"
+      "pad": 0.05,
+      "text": "I have four hundred tabs open!",
+      "say": "[proud] I have four HUNDRED tabs open!"
     },
     {
-      "id": "datacentre",
+      "id": "closeone",
       "who": "pig",
-      "pad": 0.8,
-      "text": "Then you are a data centre."
+      "pad": 0.05,
+      "text": "Close one.",
+      "say": "[flat] Close one."
+    },
+    {
+      "id": "needit",
+      "who": "terry",
+      "pad": 0.1,
+      "text": "No! I need that one!",
+      "say": "[panicking, screaming] No! I NEED that one!"
+    },
+    {
+      "id": "which",
+      "who": "pig",
+      "pad": 0.3,
+      "text": "Which one is it?",
+      "say": "[suspicious] Which one is it?"
+    },
+    {
+      "id": "music",
+      "who": "terry",
+      "pad": 1.44,
+      "text": "The one that's playing the music.",
+      "say": "[small, guilty] The one that's playing the music."
+    },
+    {
+      "id": "found",
+      "who": "terry",
+      "pad": 0.4,
+      "text": "Found it.",
+      "say": "[tiny, sad] Found it."
     },
     {
       "id": "midnight",
       "who": "terry",
       "chapter": "The countdown",
-      "pad": 0.2,
-      "text": "It is almost midnight! Everybody up! Trotters in the air!"
+      "pad": 0.1,
+      "text": "It's almost midnight! Everybody up! Trotters in the air!",
+      "say": "[shouting, ecstatic] It's almost MIDNIGHT! Everybody up! Trotters in the AIR!",
+      "lead": 0.35,
+      "tempo": 1.1
     },
     {
       "id": "ten",
       "who": "terry",
-      "pad": 0.1,
-      "text": "Ten! Nine! Eight! Seven! Six! Five! Four!"
+      "pad": 0.05,
+      "text": "Ten! Nine! Eight! Six!",
+      "say": "[shouting, counting down] Ten! Nine! Eight! SIX!",
+      "tempo": 1.1
+    },
+    {
+      "id": "sevenp",
+      "who": "pig",
+      "pad": 0.05,
+      "text": "Seven.",
+      "say": "[flat] Seven."
+    },
+    {
+      "id": "right2",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "You're absolutely right! Seven! Six! Five! Four!",
+      "say": "[delighted] You're absolutely right! [shouting, counting down] Seven! Six! Five! Four!",
+      "tempo": 1.12
     },
     {
       "id": "three",
       "who": "pig",
-      "pad": 0.1,
-      "text": "Three. Two. One."
+      "pad": 0.05,
+      "text": "Three. Two. One.",
+      "say": "[deadpan] Three. Two. One."
+    },
+    {
+      "id": "zero",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "Zero!",
+      "say": "[screaming with joy] ZERO!"
     },
     {
       "id": "newyear",
       "who": "terry",
-      "pad": 2.6,
-      "text": "Happy New Year!"
+      "pad": 2.04,
+      "text": "Happy New Year!",
+      "say": "[screaming with joy] HAPPY NEW YEAR!"
     },
     {
       "id": "diamond",
       "who": "terry",
-      "pad": 2.8,
-      "text": "And the Diamond of the Year is... Skylight!",
-      "chapter": "Diamond of the Year"
+      "chapter": "Diamond of the Year",
+      "pad": 2.21,
+      "text": "And the Diamond of the Year is Skylight!",
+      "say": "[breathless, dramatic] And the Diamond of the Year is... [screaming with joy] SKYLIGHT!",
+      "lead": 0.35
     },
     {
       "id": "skylight",
       "who": "pig",
       "pad": 0.5,
-      "text": "A small radio receiver hears the planes passing overhead, and Skylight puts them on your ceiling, as they pass. Behind them are the sun, the moon, the stars, and the space station."
+      "text": "A small radio receiver hears the planes passing overhead, and Skylight puts them on your ceiling, as they pass. Behind them are the sun, the moon, the stars, and the space station.",
+      "say": "[quiet wonder] A small radio receiver hears the planes passing overhead, and Skylight puts them on your ceiling, as they pass. Behind them are the sun, the moon, the stars, and the space station.",
+      "tempo": 1.06
     },
     {
       "id": "roof",
       "who": "pig",
-      "pad": 2.6,
-      "text": "You lie on your back, you look up, and there is no roof."
+      "pad": 0.77,
+      "text": "You lie on your back, you look up, and there is no roof.",
+      "say": "[quiet wonder] You lie on your back, you look up, and there is no roof."
+    },
+    {
+      "id": "hadroof",
+      "who": "terry",
+      "pad": 0.2,
+      "text": "Did we have a roof?",
+      "say": "[whispering] Did we HAVE a roof?"
+    },
+    {
+      "id": "deposit",
+      "who": "pig",
+      "pad": 0.85,
+      "text": "We had a deposit.",
+      "say": "[whispering, deadpan] We had a deposit."
     },
     {
       "id": "goodnight",
       "who": "pig",
-      "chapter": "At last, it sleeps",
-      "pad": 0.5,
-      "text": "There are thirteen thousand and sixteen of them in the Slopdex, at slop dot exuvia dot run. Approach slowly. Most are friendly. Good night."
+      "chapter": "Good night",
+      "pad": 0.4,
+      "text": "All thirteen thousand and sixteen of them are at slop dot exuvia dot run. Approach slowly. Most are friendly. Good night, Terry.",
+      "say": "[sleepy, warm] All thirteen thousand and sixteen of them are at slop dot exuvia dot run. Approach slowly. Most are friendly. [yawning] Good night, Terry.",
+      "lead": 0.35,
+      "tempo": 1.12
+    },
+    {
+      "id": "right3",
+      "who": "terry",
+      "pad": 0.77,
+      "text": "You're absolutely right.",
+      "say": "[softly, sweetly] You're absolutely right."
     },
     {
       "id": "onemore",
       "who": "terry",
-      "pad": 8.0,
-      "text": "I am just going to ship one more thing."
+      "pad": 7.8,
+      "text": "One more commit.",
+      "say": "[whispering, sneaky] One more commit."
     }
   ]
 }

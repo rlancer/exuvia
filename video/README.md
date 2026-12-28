@@ -363,7 +363,7 @@ whoever turns it on. `sound.py music` asks for another take of it.
 `help/the-sloppies` is the awards of [The Sloppies](https://slop.exuvia.run/), 2026: two hosts, five winners, a
 countdown and the Diamond. All of it is drawn in SVG by `film/` (`cast.ts` the hosts, `set.ts` the theatre, `art.ts` our
 own drawing of each project, `page.ts` the page's statuette and wolf), and no maker's artwork is in it. Two voices read
-it: `voices` in its `script.json` names them, `who` says whose line it is, and `say` spells a name the way it sounds.
+it: `voices` in its `script.json` names them, `who` says whose line it is, and `say` spells a name the way it sounds and tells the voice how to act (`[whispering]`). `tempo` hurries a line along.
 
 `sound.py` is the score, written note by note and played by FluidSynth on the FluidR3 soundfont (MIT), the applause and
 the fireworks, the mix, the captions, and `audio/levels.json`, which moves the hosts' mouths. No music is bought.
