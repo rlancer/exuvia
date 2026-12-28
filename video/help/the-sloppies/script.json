@@ -108,10 +108,47 @@
     {
       "id": "mark",
       "who": "pig",
-      "pad": 0.77,
+      "pad": 0.5,
       "text": "A mark means an agent took part. It does not mean nobody else did. There is usually a human nearby, saying, no, not like that.",
       "say": "[deadpan] A mark means an agent took part. It does not mean nobody else did. There is usually a human nearby, saying, [exasperated] no, not like THAT.",
       "tempo": 1.15
+    },
+    {
+      "id": "sign",
+      "who": "pig",
+      "pad": 1.5,
+      "text": "Some of them sign their work. Claude signed in ninety-five percent of these projects. It would sign the furniture.",
+      "say": "[dry, deadpan] Some of them sign their work. Claude signed in ninety-five percent of these projects. [pause] It would sign the furniture.",
+      "tempo": 1.12
+    },
+    {
+      "id": "codex",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "And Codex?",
+      "say": "[eager, gossiping] And CODEX?"
+    },
+    {
+      "id": "window",
+      "who": "pig",
+      "pad": 0.35,
+      "text": "Codex leaves by the window. We found its branches in nine hundred and ninety-three. Mostly, no signature.",
+      "say": "[low, like a detective] Codex leaves by the window. We found its branches in nine hundred and ninety-three. Mostly, no signature.",
+      "tempo": 1.1
+    },
+    {
+      "id": "five",
+      "who": "terry",
+      "pad": 0.05,
+      "text": "One project had five agents!",
+      "say": "[shouting, amazed] One project had FIVE agents!"
+    },
+    {
+      "id": "meeting",
+      "who": "pig",
+      "pad": 1.0,
+      "text": "That is not a project. That is a meeting.",
+      "say": "[flat, weary] That is not a project. That is a MEETING."
     },
     {
       "id": "rules",
@@ -252,6 +289,14 @@
       "text": "And the Sloppy goes to EchoMuse!",
       "say": "[shouting] And the Sloppy goes to... ECHO MUSE!",
       "tempo": 1.08
+    },
+    {
+      "id": "kiro",
+      "who": "pig",
+      "pad": 0.9,
+      "text": "Claude signed eighty of its recent commits. Kiro signed one. Kiro has told everybody.",
+      "say": "[dry, deadpan] Claude signed eighty of its recent commits. Kiro signed one. [pause] Kiro has told EVERYBODY.",
+      "tempo": 1.1
     },
     {
       "id": "drawer",
@@ -477,14 +522,6 @@
       "pad": 0.59,
       "text": "I'm fine!",
       "say": "[muffled, strained, in pain] I'm fine!"
-    },
-    {
-      "id": "cpp",
-      "who": "pig",
-      "pad": 0.68,
-      "text": "It is also learning C plus plus. From two percent of its projects, to five. Nobody knows who hurt it.",
-      "say": "[concerned, hushed] It is also learning C plus plus. From two percent of its projects, to five. [pause] Nobody knows who hurt it.",
-      "tempo": 1.14
     },
     {
       "id": "door",

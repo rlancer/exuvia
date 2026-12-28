@@ -309,6 +309,12 @@ while bar * 4 * beat < c.end - c.at:
     bar += 1
 button("b-born", "born", "stamp")
 light("eighth", "eighth", "eighth", "trio", 138)
+light("sign", "sign", "codex", "groove", 100)
+c = cue("window", begin["window"], end_of("window"), level=3, fade=0.3)
+for i in range(20):  # on tiptoe
+    c.note(i * 0.42, (45, 48, 51, 50)[i % 4], 0.12, 96, PIZZ)
+    if i % 4 == 3:
+        c.note(i * 0.42 + 0.21, 69, 0.2, 72, CLARINET, 88)
 
 # 3. The methodology, and what the band thinks of it.
 c = cue("lift", begin["rules"], end_of("rules") - 1.35, level=-1, fade=0.1)
@@ -484,12 +490,6 @@ for i in range(int((c.end - c.at) / (beat / 2))):
         c.note(i * beat / 2, 42 if i % 4 else 36, 0.05, 102, "drums")
     if i % 16 in (0, 3, 6, 8, 11, 14):
         c.note(i * beat / 2, {0: 79, 3: 76, 6: 84, 8: 81, 11: 79, 14: 76}[i % 16] - 12, 0.2, 88, SQUARE, 84)
-c = cue("hurt", begin["cpp"], end_of("cpp"), level=2, fade=0.2)
-for i in range(30):
-    c.chord(i * 0.24, [45, 48, 51] if i // 8 % 2 else [45, 48, 52], 0.22, 78, STRINGS)
-    if i % 4 == 0:
-        c.note(i * 0.24, 33, 0.9, 100, PIZZ)
-button("b-cpp", "cpp", "meek")
 
 # 11. The gentleman at the door.
 c = cue("door", begin["door"], end_of("oink"), level=3, fade=0.1)
@@ -685,14 +685,14 @@ def click():
     return np.stack([y, y], 1)
 
 
-LAUGHS = {"food": 12, "long": 12, "shipped": 14, "born": 14, "mark": 16, "timer": 12, "bug": 18, "legs": 14, "bigger": 18, "weekend": 18, "limit": 14, "havefans": 20, "always": 18, "fine": 12, "moo": 14, "install": 16, "deposit": 12}
+LAUGHS = {"food": 12, "long": 12, "shipped": 14, "born": 14, "mark": 16, "sign": 14, "meeting": 18, "kiro": 16, "timer": 12, "bug": 18, "legs": 14, "bigger": 18, "weekend": 18, "limit": 14, "havefans": 20, "always": 18, "fine": 12, "moo": 14, "install": 16, "deposit": 12}
 noises = [(1.2, whoosh(1.2), -20), (1.6, applause(3.4, 90), -20), (1.6, cheer(2.4), -24), (word("shipped", "four boxes") - 0.1, crash(), -24)]
 noises += [(end_of(k) + 0.1, oinks(n, 0.9 + n / 40), -20 + n / 6) for k, n in LAUGHS.items() if n]
 noises += [(end_of("absent") + 0.35, crickets(1.2), -30), (end_of("absent") + 1.55, oinks(1, 0.12), -22)]
 noises += [(end_of("birdsong") + 0.5, applause(1.5, 30, 0.4), -25), (end_of("echomuse") + 0.1, applause(1.9, 70), -21)]
 noises += [(end_of("beamng") + 0.1, cheer(1.7), -22), (end_of("tabernetes") + 0.7, applause(1.2, 45), -23), (end_of("tabernetes") + 0.7, cheer(1.2), -25)]
 noises += [(word("games", "seven hundred") + 0.5 + k * 0.45, crash(1.2), -21) for k in range(4)]
-noises += [(begin["indrawer"] - 0.05, crash(0.3), -26), (SHUT - 0.02, click(), -14)]
+noises += [(begin["indrawer"] - 0.05, crash(0.3), -26), (word("window", "window") + 0.35, whoosh(0.5), -22), (SHUT - 0.02, click(), -14)]
 noises += [(begin["newyear"] + t, boom(z), -15) for t, z in ((0, 1), (0.8, 0.6), (1.5, 0.8), (2.1, 0.7))]
 noises += [(begin["newyear"], cheer(4.0), -17), (begin["newyear"], applause(3.8, 120), -19), (begin["newyear"], oinks(30, 2.6), -19)]
 noises += [(end_of("diamond") + t, boom(z), -17) for t, z in ((0, 1), (0.7, 0.7), (4.6, 0.8), (5.2, 0.6))]

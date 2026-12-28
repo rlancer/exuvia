@@ -29,6 +29,21 @@
  "mark": {
   "duration": 8.098
  },
+ "sign": {
+  "duration": 6.922
+ },
+ "codex": {
+  "duration": 0.94
+ },
+ "window": {
+  "duration": 6.583
+ },
+ "five": {
+  "duration": 2.351
+ },
+ "meeting": {
+  "duration": 3.004
+ },
  "rules": {
   "duration": 7.549
  },
@@ -82,6 +97,9 @@
  },
  "echomuse": {
   "duration": 3.03
+ },
+ "kiro": {
+  "duration": 6.478
  },
  "drawer": {
   "duration": 8.385
@@ -169,9 +187,6 @@
  },
  "fine": {
   "duration": 1.254
- },
- "cpp": {
-  "duration": 6.975
  },
  "door": {
   "duration": 9.012
