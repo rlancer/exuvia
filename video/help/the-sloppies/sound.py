@@ -206,9 +206,28 @@ def button(name, after, kind="rim"):
         for i, (p, n) in enumerate(((48, 0.2), (48, 0.2), (42, 1.0))):
             c.chord(i * 0.26, [p, p + 6, p + 12, p + 15], n, 116, BRASS)
             c.note(i * 0.26, p - 12, n, 118, TIMPANI)
-    elif kind == "bang":
-        hit(c, 0, G, 0.12, 112)
-        hit(c, 0.2, C, 0.25, 118)
+    elif kind == "screw":  # the last one, rolling away
+        for i, t in enumerate((0, 0.19, 0.33, 0.43, 0.5, 0.55)):
+            c.note(t, 98 - i, 0.1, 104 - i * 11, GLOCK, 40 + i * 14)
+    elif kind == "stamp":
+        c.note(0, 36, 0.3, 120, "drums")
+        c.note(0, 33, 0.5, 120, TIMPANI)
+    elif kind == "sizzle":
+        for i in range(9):
+            c.note(i * 0.05, 46 if i % 3 else 55, 0.4, 74 - i * 5, "drums")
+    elif kind == "tuba":
+        c.note(0, 34, 0.5, 118, 58)
+    elif kind == "tock":
+        c.note(0.12, 76, 0.1, 112, "drums")
+    elif kind == "bong":
+        c.note(0, 64, 1.2, 104, BELLS)
+        c.note(0.22, 60, 1.2, 104, BELLS)
+    elif kind == "drip":
+        c.note(0.1, 91, 0.2, 96, MUSICBOX)
+        c.note(0.42, 86, 0.2, 88, MUSICBOX)
+    elif kind == "meek":
+        c.note(0, 63, 0.3, 92, BASSOON)
+        c.note(0.34, 62, 0.7, 84, BASSOON)
     elif kind == "aah":
         c.chord(0, [60, 64, 67, 72, 76], 1.5, 112, CHOIR)
         for i, p in enumerate((72, 76, 79, 84, 88, 91)):
@@ -225,7 +244,6 @@ c = cue("sag", begin["food"], end_of("food"), fade=0.2)
 for i, p in enumerate((60, 57, 53, 50, 45)):  # the band falls down the stairs
     c.note(i * 0.17, p, 0.25, 104, BASSOON)
     c.note(i * 0.17, p + 12, 0.25, 88, CLARINET)
-button("b-food", "food")
 band_from("seven", "seven", "seven", 168, 4)
 band_from("right", "right1", "right1", 168, 6)
 button("b-long", "long", "wah")
@@ -234,7 +252,7 @@ for i in range(16):
     c.note(i * 0.36, (45, 52, 50, 52, 43, 52, 48, 50)[i % 8], 0.2, 98, PIZZ)
     if i % 4 == 2:
         c.chord(i * 0.36, [60, 64, 69], 0.12, 84, CLARINET, 88)
-button("b-shipped", "shipped")
+button("b-shipped", "shipped", "screw")
 
 # 2. The nature film.
 c = cue("nature", begin["born"], end_of("born") + 0.1, level=2, fade=0.3)
@@ -250,9 +268,8 @@ while bar * 4 * beat < c.end - c.at:
     for i, p in enumerate((76, 74, 72, 69) if bar % 2 == 0 else (71, 74, 79)):
         c.note((bar * 4 + 0.5 + i * 0.75) * beat, p, 0.5, 92, FLUTE, 90)
     bar += 1
-button("b-born", "born", "dun")
+button("b-born", "born", "stamp")
 band_from("eighth", "eighth", "eighth", 176, 0)
-button("b-mark", "mark")
 
 # 3. The methodology, and what the band thinks of it.
 c = cue("lift", begin["rules"], end_of("rules") - 1.35, level=-1, fade=0.1)
@@ -274,19 +291,39 @@ hit(c, end_of("timer") - c.at + 0.35, C, 0.5)
 band_from("fly", "flyline", "flyline", 168, 0)
 button("b-bug", "bug")
 band_from("kitherm", "kitherm", "kitherm", 168, 4)
-button("b-legs", "legs")
+button("b-legs", "legs", "sizzle")
 c = cue("suspense", begin["birdnom"], word("head", "HEAD"), level=1, fade=0.1)
 roll(c, word("birdnom", "The Sloppy") - c.at, word("head", "Less") - c.at + 0.3, 116)
 for i in range(6):  # and the drummer loses heart
     c.note(word("head", "Less") - c.at + 0.45 + i * (0.16 + i * 0.05), 38, 0.05, 90 - i * 12, "drums")
 
 
-def won(name, line):
-    c = cue(name, end_of(line) - 0.05, stop[line] + 0.6, level=3, fade=0.6)
-    fanfare(c, 0)
+def won(name, line, kind):
+    """Each winner has a sound of its own. The fanfare is kept for the Diamond."""
+    c = cue(name, end_of(line) - 0.05, stop[line] + 0.4, level=3, fade=0.5)
+    if kind == "birds":  # a trill, and an answer from the next tree
+        for i in range(10):
+            c.note(i * 0.055, 91 if i % 2 else 88, 0.05, 104, FLUTE, 34)
+        for i, p in enumerate((95, 91, 96)):
+            c.note(0.68 + i * 0.12, p, 0.1, 96, 72, 98)
+        c.chord(0.05, [53, 60, 65, 69, 76], 1.6, 88, HARP)
+    elif kind == "boot":  # something switched on
+        for i, p in enumerate((48, 55, 60, 67, 72, 79)):
+            c.note(i * 0.09, p, 1.3 - i * 0.09, 82 + i * 6, 5, 30 + i * 14)
+        c.chord(0.56, [72, 76, 79, 83], 1.1, 92, 89)
+    elif kind == "engine":  # one chord, on a guitar, with the window down
+        for t, root, long in ((0, 45, 0.14), (0.2, 45, 0.14), (0.4, 50, 0.3), (0.78, 52, 0.9)):
+            c.chord(t, [root, root + 7, root + 12], long, 112, 29)
+            c.note(t, root - 12, long, 112, 33)
+            c.note(t, 36, 0.2, 116, "drums")
+        c.note(0.78, 49, 1.2, 104, "drums")
+    elif kind == "tabs":  # popping open, all over the place
+        for i, p in enumerate((60, 67, 64, 72, 69, 76, 74, 81, 79, 88)):
+            c.note(i * 0.075, p, 0.08, 96 + i * 2, XYLO if i % 2 else PIZZ, 20 + (i * 37) % 90)
+        c.chord(0.86, [72, 79, 84], 0.2, 106, XYLO)
 
 
-won("won-birdsong", "birdsong")
+won("won-birdsong", "birdsong", "birds")
 c = cue("easy", begin["plate"], end_of("plate"), level=2, fade=0.05, rise=0.3)
 for i in range(12):
     root, kind = [(F, "maj7"), (D, "m7"), (G, "7"), (C, "maj7")][i % 4]
@@ -294,12 +331,14 @@ for i in range(12):
         c.note(i * 1.2 + k * 0.15, p + 12, 1.1, 96, HARP, 40 + k * 14)
     for k, p in enumerate(((84, 88), (86, 81), (83, 86), (88, 91))[i % 4]):
         c.note(i * 1.2 + 0.6 + k * 0.17, p, 0.12, 92, FLUTE, 96)
-button("b-bigger", "bigger")
+button("b-bigger", "bigger", "tuba")
 band_from("hardware", "hardware", "hardware", 168, 2)
-button("b-nobody", "nobody2")
+button("b-nobody2", "nobody2", "tock")
 c = cue("roll-echo", begin["echomuse"], word("echomuse", "ECHO"), level=1, fade=0.05)
-roll(c, 0, c.end - c.at, 116)
-won("won-echo", "echomuse")
+for i in range(12):  # a heart, or a boot
+    c.note(i * 0.42, 38, 0.2, 100 + i * 2, TIMPANI)
+    c.note(i * 0.42 + 0.14, 36, 0.2, 86 + i * 2, TIMPANI)
+won("won-echo", "echomuse", "boot")
 c = cue("wake", begin["drawer"], end_of("drawer"), level=2, rise=0.3, fade=0.05)
 for i in range(24):
     c.note(i * 0.52, [45, 52, 50, 53][i % 4], 0.4, 100, PIZZ)
@@ -323,7 +362,7 @@ for i in range(9):
         c.note(i * 1.4 + k * 0.175, 42 if k % 2 else 70, 0.05, 58, "drums")
     for k, p in enumerate(((77, 76, 74), (71, 74, 77), (79, 76, 72), (74, 72, 69))[i % 4]):
         c.note(i * 1.4 + 0.2 + k * 0.38, p - 12, 0.45, 106, TENOR, 80)
-button("b-limit", "limit")
+button("b-limit", "limit", "bong")
 
 # 6. It does not appear to sleep; its fans; the stampede.
 c = cue("pace", begin["sleep"], end_of("whosleep"), level=2, fade=0.05)
@@ -359,7 +398,7 @@ for i in range(9):
 c = cue("nerve", end_of("parent") + 0.65, lines["band"]["at"] + 0.1, level=2, fade=0.03)
 for i, p in enumerate((79, 84)):
     c.chord(i * 0.3, [p, p - 12, p - 24], 0.28, 108, TRUMPET)
-button("b-puddle", "puddle")
+button("b-puddle", "puddle", "drip")
 
 # 8. In memoriam.
 c = cue("memoriam", begin["memoriam"], end_of("knew") + 0.7, level=4, fade=0.8, rise=0.3)
@@ -374,13 +413,13 @@ for i in range(16):
         c.note(t + k * 0.92, p, 1.0, 100, 40, 80)  # one violin, far too moved
     if i > 4:
         c.chord(t, [p + 24 for p in triad(root, kind)], 1.9, 60 + i * 4, CHOIR)
-button("b-knew", "knew", "wah")
 
 # 9. Whole Worlds; a road song; are we there yet.
 band_from("worlds", "worlds", "worlds", 160, 0)
 c = cue("roll-beam", begin["beamng"], word("beamng", "Beam"), level=1, fade=0.05)
-roll(c, 0, c.end - c.at, 116)
-won("won-beam", "beamng")
+for i in range(40):  # ticking over
+    c.chord(i * 0.11, [33, 40], 0.08, 74 + i, 29)
+won("won-beam", "beamng", "engine")
 c = cue("road", begin["fullsize"], begin["games"] - 0.2, level=1, fade=0.4)
 beat = 60 / 156
 for i in range(int((c.end - c.at) / (beat / 2))):
@@ -411,7 +450,7 @@ for i in range(30):
     c.chord(i * 0.24, [45, 48, 51] if i // 8 % 2 else [45, 48, 52], 0.22, 78, STRINGS)
     if i % 4 == 0:
         c.note(i * 0.24, 33, 0.9, 100, PIZZ)
-button("b-cpp", "cpp", "dun")
+button("b-cpp", "cpp", "meek")
 
 # 11. The gentleman at the door.
 c = cue("door", begin["door"], end_of("oink"), level=3, fade=0.1)
@@ -425,8 +464,11 @@ button("b-install", "install")
 # 12. Because They Could, and the tab that is playing the music.
 band_from("could", "could", "could", 172, 4)
 c = cue("roll-tab", begin["tabernetes"], word("tabernetes", "Taber"), level=1, fade=0.05)
-roll(c, 0, c.end - c.at, 116)
-won("won-tab", "tabernetes")
+t = 0.0
+for i in range(40):  # somebody clicking, faster and faster
+    c.note(t, 75 if i % 2 else 76, 0.05, 92, "drums")
+    t += max(0.05, 0.24 - i * 0.014)
+won("won-tab", "tabernetes", "tabs")
 SHUT = end_of("music") + 0.75
 c = cue("tabmusic", begin["cluster"], SHUT, level=3, fade=0.02, rise=0.02)
 beat = 60 / 138
@@ -488,7 +530,6 @@ for i, (root, kind) in enumerate(HARMONY):
     c.note(start, root - 12, pace * 4, 76, STRINGS, 64)
     for k, p in enumerate(triad(root, kind)[:3]):
         c.note(start + k * pace, p + 24, pace, 66, HARP, 96)
-button("b-deposit", "deposit")
 # 14. It sleeps. The terminal does not.
 c = cue("end", begin["goodnight"], end_of("right3") + 0.5, level=4, fade=0.8, rise=0.4)
 for i in range(12):
@@ -602,13 +643,12 @@ def click():
     return np.stack([y, y], 1)
 
 
-LAUGHS = {"food": 14, "six": 5, "long": 16, "shipped": 16, "born": 18, "mark": 16, "timer": 14, "bug": 20, "legs": 18, "conflict": 0, "bigger": 18, "nobody2": 16, "weekend": 20, "limit": 18,
-          "havefans": 22, "inside": 14, "puddle": 14, "knew": 18, "always": 20, "fine": 18, "cpp": 18, "moo": 12, "install": 18, "sevenp": 0, "deposit": 16}
+LAUGHS = {"food": 12, "long": 12, "shipped": 14, "born": 14, "mark": 16, "timer": 12, "bug": 18, "legs": 14, "bigger": 18, "weekend": 18, "limit": 14, "havefans": 20, "always": 18, "fine": 12, "moo": 14, "install": 16, "deposit": 12}
 noises = [(1.2, whoosh(1.2), -20), (1.6, applause(3.4, 90), -20), (1.6, cheer(2.4), -24), (word("shipped", "four boxes") - 0.1, crash(), -24)]
 noises += [(end_of(k) + 0.1, oinks(n, 0.9 + n / 40), -20 + n / 6) for k, n in LAUGHS.items() if n]
 noises += [(end_of("absent") + 0.35, crickets(1.2), -30), (end_of("absent") + 1.55, oinks(1, 0.12), -22)]
-for name in ("birdsong", "echomuse", "beamng", "tabernetes"):
-    noises += [(end_of(name) - 0.05, applause(2.4, 90), -20), (end_of(name) - 0.05, cheer(1.8), -23)]
+noises += [(end_of("birdsong") + 0.5, applause(1.5, 30, 0.4), -25), (end_of("echomuse") + 0.1, applause(1.9, 70), -21)]
+noises += [(end_of("beamng") + 0.1, cheer(1.7), -22), (end_of("tabernetes") + 0.7, applause(1.2, 45), -23), (end_of("tabernetes") + 0.7, cheer(1.2), -25)]
 noises += [(word("games", "seven hundred") + 0.5 + k * 0.45, crash(1.2), -21) for k in range(4)]
 noises += [(begin["indrawer"] - 0.05, crash(0.3), -26), (SHUT - 0.02, click(), -14)]
 noises += [(begin["newyear"] + t, boom(z), -15) for t, z in ((0, 1), (0.8, 0.6), (1.5, 0.8), (2.1, 0.7))]
