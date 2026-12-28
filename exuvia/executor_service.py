@@ -283,7 +283,8 @@ def create_executor_app() -> FastAPI:
     @app.post("/v1/runs/{run_id}/input-files/{file_id}/failed", dependencies=[Depends(auth)])
     async def input_file_failed(run_id: str, file_id: str, request: Request) -> dict[str, Any]:
         """A file the node asked for can't be had: why."""
-        run_dir(run_id)
+        if not RUN_ID.fullmatch(run_id):
+            raise HTTPException(400, "bad run id")
         body = await request.json()
         if FILE_ID.fullmatch(file_id) and isinstance(body, dict):
             not_had[(run_id, file_id)] = str(body.get("error") or "it is not available")[:300]
@@ -340,8 +341,10 @@ def create_executor_app() -> FastAPI:
             if not isinstance(fid, str) or not FILE_ID.fullmatch(fid) or not isinstance(meta, dict):
                 raise HTTPException(400, "bad input file spec")
             f = (input_files_dir / fid).resolve()
+            if not f.is_relative_to(input_files_dir):
+                raise HTTPException(400, "bad input file spec")
             here = f.is_file()
-            if not f.is_relative_to(input_files_dir) or not (here or meta.get("on_ask")):
+            if not here and not meta.get("on_ask"):
                 raise HTTPException(409, f"input file {fid} not uploaded")
             input_files[fid] = {
                 **{k: v for k, v in meta.items() if k not in ("path", "on_ask")},
