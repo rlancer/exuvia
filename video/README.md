@@ -358,6 +358,26 @@ YouTube's title at the foot or its buttons at the right.
 A feed plays it muted, so it has to work without the sound; the music is for
 whoever turns it on. `sound.py music` asks for another take of it.
 
+### An awards night: `the-sloppies`
+
+`help/the-sloppies` is the awards of [The Sloppies](https://slop.exuvia.run/), 2026: two hosts, five winners, a
+countdown and the Diamond. All of it is drawn in SVG by `film/` (`cast.ts` the hosts, `set.ts` the theatre, `art.ts` our
+own drawing of each project, `page.ts` the page's statuette and wolf), and no maker's artwork is in it. Two voices read
+it: `voices` in its `script.json` names them, `who` says whose line it is, and `say` spells a name the way it sounds.
+
+`sound.py` is the score, written note by note and played by FluidSynth on the FluidR3 soundfont (MIT), the applause and
+the fireworks, the mix, the captions, and `audio/levels.json`, which moves the hosts' mouths. No music is bought.
+
+```bash
+apt install fluidsynth fluid-soundfont-gm && pip install mido numpy scipy
+python tools/audio.py --script help/the-sloppies/script.json     # the voices
+python help/the-sloppies/sound.py                                # always after audio.py, which writes a mix of its own
+node tools/render.mjs --film the-sloppies --workers 4            # about half an hour
+```
+
+The render stops when a winner is no longer in `awards.json`. The figures, spoken and on screen, are the page's of
+28 December 2026: check them there before making it again.
+
 ### Which machine records which
 
 | Videos | Need | Windows | Linux, macOS | The container |

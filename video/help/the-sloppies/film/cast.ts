@@ -43,6 +43,7 @@ const topper = (x: number, y: number, deg: number, band: string) =>
 export function pig(p: Pose = {}) {
   const { mouth = 0, lids = 0.5, look = 0, tilt = 0, left = 8, right = 8, hat = false, holds = "" } = p;
   const eye = (x: number) => {
+    if (lids > 0.94) return `<path d="M${x - 25}-602q25 22 50 0" fill="none" ${line(8)}/>`;
     const lid = -24 + 48 * lids;
     return `<g><circle cx="${x}" cy="-600" r="24" fill="#fff"/><circle cx="${x + look * 9}" cy="-592" r="9.5" fill="${INK}"/>
       <clipPath id="e${x}"><circle cx="${x}" cy="-600" r="24"/></clipPath><rect clip-path="url(#e${x})" x="${x - 26}" y="-626" width="52" height="${lid + 26}" fill="#ff8fbb"/>

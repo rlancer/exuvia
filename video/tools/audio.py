@@ -35,7 +35,8 @@ its lines are laid end to end like the overview's, and its `music` is the
 prompt for its own. With `one_take`, every line is read in one request and cut
 apart after, so the voice keeps one pitch and pace from line to line; a changed
 line then voices them all. `music_at` starts the music that many seconds in, at
-its own tempo, in place of stretching it to the film's length.
+its own tempo, in place of stretching it to the film's length. A script with
+`voices` ({"name": voice id}) has several speakers, and each line's `who` says which.
 
 Standard library and ffmpeg only.
 """
@@ -95,6 +96,8 @@ MUSIC_PROMPT = (
 script = json.loads(SCRIPT.read_text(encoding="utf-8"))
 MATILDA = "XrExE9yKIg1WjnnlVkGX"
 VOICE = os.environ.get("EXUVIA_VIDEO_VOICE_ID") or script.get("voice_id", MATILDA)
+# More than one speaker: `voices` names them, and each segment says `who` speaks it.
+VOICES = script.get("voices", {})
 ONE_TAKE = script.get("one_take", False)
 WANTS_MUSIC = script.get("music", True)
 if isinstance(WANTS_MUSIC, str):
@@ -131,8 +134,17 @@ def made_from():
     return json.loads(MADE_FROM.read_text(encoding="utf-8")) if MADE_FROM.exists() else {}
 
 
+def voice_of(segment):
+    return VOICES[segment["who"]] if VOICES else VOICE
+
+
+def spoken(segment):
+    """The line as it is sent to be read: `say` spells a name the way it sounds, `text` is what the captions show."""
+    return segment.get("say", segment["text"])
+
+
 def made_with(segment):
-    return {"voice": VOICE, "text": segment["text"]}
+    return {"voice": voice_of(segment), "text": spoken(segment)}
 
 
 def stale(only):
@@ -161,7 +173,7 @@ def one_take():
     """Every line in one request, cut apart at the silences between them."""
     url = f"{ELEVENLABS}/text-to-speech/{VOICE}/with-timestamps?output_format=mp3_44100_128"
     body = {
-        "text": "\n\n".join(s["text"] for s in segments),
+        "text": "\n\n".join(spoken(s) for s in segments),
         "model_id": VOICE_MODEL,
         "voice_settings": {"stability": 0.75, "similarity_boost": 0.8},
     }
@@ -212,13 +224,16 @@ def voice(todo):
     if ONE_TAKE and todo:
         return one_take()
     have = made_from()
+    marks_file = AUDIO / "marks.json"
+    marks = json.loads(marks_file.read_text(encoding="utf-8")) if marks_file.exists() else {}
     for segment in todo:
         target = AUDIO / f"voice-{segment['id']}.mp3"
         raw = AUDIO / f"raw-{segment['id']}.mp3"
-        url = f"{ELEVENLABS}/text-to-speech/{VOICE}?output_format=mp3_44100_128"
+        url = f"{ELEVENLABS}/text-to-speech/{voice_of(segment)}/with-timestamps?output_format=mp3_44100_128"
         try:
-            with post(url, {"text": segment["text"], "model_id": VOICE_MODEL}, ELEVENLABS_HEADERS) as response:
-                raw.write_bytes(response.read())
+            with post(url, {"text": spoken(segment), "model_id": VOICE_MODEL}, ELEVENLABS_HEADERS) as response:
+                answer = json.load(response)
+                raw.write_bytes(base64.b64decode(answer["audio_base64"]))
         except Refused as error:
             sys.exit(f"voice {segment['id']}: {error}")
         # Trim the silence the model leaves at either end, so a scene's length is the line's.
@@ -227,6 +242,13 @@ def voice(todo):
             ["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", f"{trim},areverse,{trim},areverse", "-b:a", "192k", str(target)],
             check=True,
         )
+        # When each word starts in the trimmed file, as one_take keeps it.
+        quiet = silences(raw)
+        cut = max(0, quiet[0][1] - 0.03) if quiet and quiet[0][0] <= 0.01 else 0
+        times = (answer.get("alignment") or {}).get("character_start_times_seconds") or []
+        if len(times) == len(spoken(segment)):
+            marks[segment["id"]] = {str(m.start()): round(max(0, times[m.start()] - cut), 3) for m in re.finditer(r"\S+", spoken(segment))}
+            marks_file.write_text(json.dumps(marks) + "\n", encoding="utf-8")
         raw.unlink()
         have[segment["id"]] = made_with(segment)
         MADE_FROM.write_text(json.dumps(have, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

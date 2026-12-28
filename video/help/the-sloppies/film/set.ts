@@ -69,14 +69,14 @@ export function birds(t: number) {
 }
 
 /** The transcriber: a small screen by a telephone. `n` letters have been said. */
-export function captions(n: number) {
+export function captions(n: number, ring = 0) {
   const said = ["Hello, it’s only me.", "I just rang to ask", "how your day was."];
   let left = n;
   const lines = said.map((s, i) => { const part = s.slice(0, Math.max(0, left)); left -= s.length; return `<text class="h" x="250" y="${238 + i * 82}" font-size="60" font-weight="600" fill="#fff">${part}</text>`; }).join("");
   return `<rect width="1180" height="640" fill="#3a2230"/><rect y="500" width="1180" height="140" fill="#8a5a3c"/><rect y="500" width="1180" height="9" fill="#b67f57"/>
     <circle cx="1010" cy="120" r="330" fill="url(#halo)" opacity=".5"/>
     <path d="M330 470h420l40 64H290z" fill="#20131b"/><rect x="190" y="112" width="700" height="386" rx="26" fill="#20131b" stroke="${INK}" stroke-width="8"/><rect x="216" y="138" width="648" height="334" rx="8" fill="#0c0a12"/>${lines}
-    <g transform="translate(1010 520)" stroke="${INK}" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"><path d="M-84 0q0-92 40-104h88q40 12 40 104z" fill="#d8c7a8"/><circle cy="-46" r="31" fill="#f3e8d0"/><circle cy="-46" r="9" fill="${INK}" stroke="none"/><path d="M-104-104q0-54 104-54t104 54l-44 10q-6-22-60-22t-60 22z" fill="#d8c7a8"/></g>`;
+    <g transform="translate(1010 520) rotate(${ring})" stroke="${INK}" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"><path d="M-84 0q0-92 40-104h88q40 12 40 104z" fill="#d8c7a8"/><circle cy="-46" r="31" fill="#f3e8d0"/><circle cy="-46" r="9" fill="${INK}" stroke="none"/><path d="M-104-104q0-54 104-54t104 54l-44 10q-6-22-60-22t-60 22z" fill="#d8c7a8"/></g>`;
 }
 
 const plane = (x: number, y: number, a: number, s: number, tone = "#fff") => `<g transform="translate(${x} ${y}) rotate(${a}) scale(${s})" fill="${tone}"><path d="M0-62q9 6 9 26v22l58 34v13L9 20v26l18 14v10L0 62l-27 8V60l18-14V20l-58 13V20L-9-14v-22q0-20 9-26z"/></g>`;
