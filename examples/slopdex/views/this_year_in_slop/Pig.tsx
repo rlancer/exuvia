@@ -115,10 +115,10 @@ export function Impostor() {
 }
 
 /** The Sloppy: the pig cast in gold, standing guard with a text cursor for a sword. */
-export function Trophy({ small = false }: { small?: boolean }) {
+export function Trophy() {
   const [gold, light, shade, dark] = ["#ffc933", "#ffe69a", "#e0a100", "#b97900"];
   return (
-    <svg className={small ? "trophy small" : "pig trophy"} viewBox="28 26 304 706" {...(small ? { "aria-hidden": true } : { role: "img", "aria-label": "A golden statuette of a pig with half-closed eyes, standing to attention with a giant text cursor held like a sword" })}>
+    <svg className="pig trophy" viewBox="28 26 304 706" role="img" aria-label="A golden statuette of a pig with half-closed eyes, standing to attention with a giant text cursor held like a sword">
       <path d="M236 452c44 14 66-18 46-32-16-10-28 12-10 22 16 8 34 0 38-18" fill="none" stroke={INK} strokeWidth="20" strokeLinecap="round" />
       <path d="M236 452c44 14 66-18 46-32-16-10-28 12-10 22 16 8 34 0 38-18" fill="none" stroke={shade} strokeWidth="8" strokeLinecap="round" />
       {/* legs and body in one casting */}

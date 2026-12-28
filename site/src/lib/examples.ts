@@ -169,7 +169,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       needs: "This project also has a pilot that needs a GitHub token and that the page does not read. Before you push, change the workflow's run command to: uvx exuvia run . arrivals first_month star_race fast_starts recompiled language_shift fakes suspect_list specimens star_curves platform_coverage",
     },
     image: slopdexShot,
-    imageAlt: "A golden statuette of a pig holding a text cursor like a sword, beside the words: The Sloppies 2026. They called it slop. It shipped.",
+    imageAlt: "A pink pig with half-closed eyes typing at an old computer terminal, beside the words: The Sloppies 2026. They called it slop. It shipped.",
     steps: [
       ["Collect the projects", "A free GitHub Action looks for agent credits in recent commits of public non-fork repositories with 50 stars or more, created since 2025. A Python node loads the result.", "nodes"],
       ["Work out the year", "The report covers how fast projects move, the race for stars, the languages, and which projects are suspected malware.", "nodes"],

@@ -73,21 +73,19 @@ export function Awards({ all }: { all: Specimen[] | null }) {
           if (!winner && !runners.length) return null;
           return (
             <article key={c.name}>
-              <Trophy small />
-              <div>
-                <h3>
-                  {c.name} <span>{c.about}</span>
-                </h3>
-                {winner && (
-                  <>
-                    <p className="winner">
-                      <Name pick={c.winner} />
-                    </p>
-                    <p>{c.winner.why}</p>
-                    <Line p={winner} />
-                  </>
-                )}
-              </div>
+              <header>
+                <h3>{c.name}</h3>
+                <p>{c.about}</p>
+              </header>
+              {winner && (
+                <div>
+                  <p className="winner">
+                    <Name pick={c.winner} />
+                  </p>
+                  <p>{c.winner.why}</p>
+                  <Line p={winner} />
+                </div>
+              )}
               {runners.length > 0 && (
                 <div className="runners">
                   <h4>{runners.length > 1 ? "Runners-up" : "Runner-up"}, clapping politely</h4>

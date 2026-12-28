@@ -3,7 +3,7 @@ import { Awards } from "./Awards";
 import type { Fakes, FastStart, Month, Pace, Racer, Recompiled, Shift, Specimen } from "./data";
 import { count, dateOf, monthName, monthOf, siteUrl } from "./data";
 import { Mark } from "./Exuvia";
-import { Impostor, PigAtTerminal, Trophy } from "./Pig";
+import { Impostor, PigAtTerminal } from "./Pig";
 import { picks } from "./picks";
 import { Race } from "./Race";
 import { Share } from "./Share";
@@ -64,7 +64,7 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             </button>
           </p>
         </div>
-        <Trophy />
+        <PigAtTerminal />
       </section>
       <Awards all={all} />
       <Arrivals months={months} now={c2026} before={c2025} />
