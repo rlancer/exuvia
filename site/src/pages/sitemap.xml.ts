@@ -29,8 +29,6 @@ const STATIC_PAGES = [
   "/demos/nyc-taxi/workbench/",
   "/demos/sec-research/",
   "/demos/sec-research/workbench/",
-  "/demos/slopdex/",
-  "/demos/slopdex/workbench/",
   "/compare/",
   "/changelog/",
   "/docs/",

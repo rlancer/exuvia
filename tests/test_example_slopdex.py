@@ -417,9 +417,9 @@ def test_a_projects_page_shows_a_strangers_words_as_text():
     pages = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pages)
     p = {"repo": "a-b/c.d", "built": True, "stars": 1234, "about": '"><script>alert(1)</script> {repo}'}
-    text = pages.page(p, "https://exuvia.run/demos/slopdex/")
+    text = pages.page(p, "https://slop.exuvia.run/")
     assert "<script" not in text and "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt; {repo}" in text
-    assert 'content="https://exuvia.run/demos/slopdex/p/a-b/c.d/card.png"' in text and 'url=../../../#project=a-b/c.d"' in text
+    assert 'content="https://slop.exuvia.run/p/a-b/c.d/card.png"' in text and 'url=../../../#project=a-b/c.d"' in text
     # Without an address there is no picture to name.
     assert "og:image" not in pages.page(p | {"about": ""}, None) and "AI-built, with 1,234 stars." in pages.page(p | {"about": ""}, None)
     assert not pages.NAME.fullmatch('a/b"c') and not pages.NAME.fullmatch("a/../b")

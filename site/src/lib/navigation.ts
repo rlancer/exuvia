@@ -42,7 +42,7 @@ export const menus: Menu[] = [
       ["Live app: satellites", "/demos/satellites/"],
       ["Live app: NYC taxi", "/demos/nyc-taxi/"],
       ["Live app: SEC filings", "/demos/sec-research/"],
-      ["Live app: The Sloppies", "/demos/slopdex/"],
+      ["Live app: The Sloppies", "https://slop.exuvia.run/"],
       ...Object.entries(examples).map(([slug, name]): [string, string] => [name, `/examples/${slug}/`]),
     ],
   },

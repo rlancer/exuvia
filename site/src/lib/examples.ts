@@ -155,7 +155,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
   slopdex: {
     summary: "They called it slop. It shipped. The awards for the year's most wonderful projects made with AI agents, with a report on the year and a catalogue to search.",
     repoPath: "examples/slopdex",
-    liveUrl: "/demos/slopdex/",
+    liveUrl: "https://slop.exuvia.run/",
     glow: "255 172 205",
     live: {
       view: "this_year_in_slop",

@@ -5,8 +5,9 @@
 // `import.meta.env.BASE_URL` is "/" at the root and "/<base>/" otherwise.
 const BASE = import.meta.env.BASE_URL.replace(/\/+$/, "");
 
-/** Prefix a root-relative path ("/docs/", "/#node", "/og/home.png") with the site base. */
+/** Prefix a root-relative path ("/docs/", "/#node", "/og/home.png") with the site base. A whole address stays as it is. */
 export function url(path: string): string {
+  if (path.startsWith("https://")) return path;
   if (!path.startsWith("/")) throw new Error(`url() takes a root-relative path, got "${path}"`);
   return BASE + path;
 }

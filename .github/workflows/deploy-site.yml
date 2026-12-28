@@ -67,6 +67,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'development' }}
     env:
       PRODUCTION_URL: https://exuvia.run
+      SLOP_URL: https://slop.exuvia.run
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER_SEND_METRICS: "false"
@@ -212,7 +213,7 @@ jobs:
           # tools/keep_readings.py has added it.
           nodes=(newest_reports reports_read theme_trends new_topics)
           publish_demo sec_research company_worries 30 90
-          # Only what the page reads: not the awards, which have no winners yet,
+          # Only what the page reads: not the candidates for the awards,
           # nor the pilot, which needs a token. Never from the cache, so that a
           # project left out (data/opt_out.txt) is gone with the next deploy.
           rm -rf "$DEMO_STATE/slopdex"
@@ -220,7 +221,7 @@ jobs:
           publish_demo slopdex this_year_in_slop 30 90
           # The pages and pictures for links to single projects, and the README badges.
           uv run --locked --no-dev --with pillow==13.0.0 python examples/slopdex/tools/pages.py \
-            "$RUNNER_TEMP/slopdex" site/dist/demos/slopdex "${SITE_URL:+$SITE_URL/demos/slopdex/}"
+            "$RUNNER_TEMP/slopdex" site/dist/demos/slopdex "${SITE_URL:+$SLOP_URL/}"
           nodes=()
 
       # Keep the currently-live production build's hashed demo and workbench
@@ -233,6 +234,17 @@ jobs:
           uv run --locked --no-dev python scripts/publish_demo.py --carry-forward \
             site/dist/demos "$PRODUCTION_URL" \
             climate-warming world-soccer satellites nyc-taxi sec-research slopdex
+
+      # The Sloppies have an address of their own (slop/wrangler.jsonc). A
+      # preview keeps them under /demos/ instead. They go first, so that the
+      # site never forwards to an address that is not there yet.
+      - name: Deploy the Sloppies
+        if: github.ref == 'refs/heads/main'
+        run: |
+          rm -rf slop/dist
+          mv dist/demos/slopdex slop/dist
+          printf '%s\n' "/demos/slopdex $SLOP_URL/ 301" "/demos/slopdex/* $SLOP_URL/:splat 301" >> dist/_redirects
+          bun run wrangler deploy --config slop/wrangler.jsonc --message "exuvia slop ${GITHUB_SHA::7}"
 
       - name: Deploy to production
         if: github.ref == 'refs/heads/main'
@@ -248,8 +260,8 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           echo "Deployed: $PRODUCTION_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/satellites/ · $PRODUCTION_URL/demos/nyc-taxi/ · $PRODUCTION_URL/demos/sec-research/ · $PRODUCTION_URL/demos/slopdex/" | tee -a "$GITHUB_STEP_SUMMARY"
-          # The old address is followed to the page it redirects to.
+          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/satellites/ · $PRODUCTION_URL/demos/nyc-taxi/ · $PRODUCTION_URL/demos/sec-research/ · $SLOP_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
+          # An old address is followed to the page it redirects to.
           for url in \
             "$PRODUCTION_URL/docs/getting-started/" \
             "$PRODUCTION_URL/demos/climate-warming/" \
@@ -257,8 +269,8 @@ jobs:
             "$PRODUCTION_URL/demos/satellites/" \
             "$PRODUCTION_URL/demos/nyc-taxi/" \
             "$PRODUCTION_URL/demos/sec-research/" \
-            "$PRODUCTION_URL/demos/slopdex/" \
             "$PRODUCTION_URL/demos/slopdex/badge/ai-built.svg" \
+            "$SLOP_URL/" \
             "https://exuvia.lobster.mp/docs/getting-started/"; do
             for _ in $(seq 1 24); do
               code=$(curl -sL -o /dev/null -w '%{http_code}' "$url" || true)
@@ -271,24 +283,31 @@ jobs:
             curl -sf -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$1" || { echo "$1 did not answer 200"; return 1; }
           }
           export -f answers
+          # Where a demo was built, and where it is served.
+          place() {
+            if [ "$1" = slopdex ]; then folder=slop/dist address=$SLOP_URL
+            else folder=dist/demos/$1 address=$PRODUCTION_URL/demos/$1; fi
+          }
           # A demo's page can be there a moment before the files it names.
           # Check both newly-built and carried-forward hashed assets.
           for demo in climate-warming world-soccer satellites nyc-taxi sec-research slopdex; do
-            files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "dist/demos/$demo/index.html" "dist/demos/$demo/manifest.json" | sort -u)
+            place "$demo"
+            files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "$folder/index.html" "$folder/manifest.json" | sort -u)
             [ -n "$files" ] || { echo "$demo names no files"; exit 1; }
             {
               printf '%s\n' "$files"
-              (cd "dist/demos/$demo" && find assets data -type f 2>/dev/null || true)
+              (cd "$folder" && find assets data -type f 2>/dev/null || true)
             } | sort -u \
-              | sed "s|^|$PRODUCTION_URL/demos/$demo/|" \
+              | sed "s|^|$address/|" \
               | xargs -P 16 -I{} bash -c "answers {}"
           done
           # The same for the workbenches, which name some hundreds of files each.
           for demo in climate-warming world-soccer satellites nyc-taxi sec-research slopdex; do
-            echo "Workbench: $PRODUCTION_URL/demos/$demo/workbench/" | tee -a "$GITHUB_STEP_SUMMARY"
-            (cd "dist/demos/$demo/workbench" && find . -type f ! -name index.html -printf '%P\n') \
-              | sed "s|^|$PRODUCTION_URL/demos/$demo/workbench/|" \
-              | { echo "$PRODUCTION_URL/demos/$demo/workbench/"; cat; } \
+            place "$demo"
+            echo "Workbench: $address/workbench/" | tee -a "$GITHUB_STEP_SUMMARY"
+            (cd "$folder/workbench" && find . -type f ! -name index.html -printf '%P\n') \
+              | sed "s|^|$address/workbench/|" \
+              | { echo "$address/workbench/"; cat; } \
               | xargs -P 16 -I{} bash -c "answers {}"
           done
 

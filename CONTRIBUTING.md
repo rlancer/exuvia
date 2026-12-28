@@ -299,8 +299,10 @@ The public site is https://exuvia.run/: the `exuvia-site`
 Cloudflare Worker (static assets from `site/dist`, `site/wrangler.jsonc`)
 on that custom domain, and on www.exuvia.run. Its old address,
 exuvia.lobster.mp, redirects there (the `exuvia-redirect` Worker,
-`site/redirect/`). `.github/workflows/deploy-site.yml` builds the site on
-every push that touches `site/`, `docs/` or `README.md`: `main` deploys both to
+`site/redirect/`). The Sloppies (`examples/slopdex`) are at
+https://slop.exuvia.run/, the `exuvia-slop` Worker (`site/slop/`), and
+`/demos/slopdex/` forwards there. `.github/workflows/deploy-site.yml` builds the site on
+every push that touches `site/`, `docs/` or `README.md`: `main` deploys them to
 production, other branches upload a preview version whose workers.dev URL is
 in the job summary. By hand, with `wrangler login` done: `mise run
 site-deploy`, or `mise run site-cf-dev` to serve the build locally with
