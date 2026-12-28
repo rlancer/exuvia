@@ -1,149 +1,263 @@
 {
  "welcome": {
-  "duration": 8.673
+  "duration": 6.139
  },
- "tie": {
-  "duration": 6.713
+ "food": {
+  "duration": 4.049
  },
- "tonight": {
-  "duration": 5.094
+ "seven": {
+  "duration": 1.829
+ },
+ "six": {
+  "duration": 0.81
+ },
+ "right1": {
+  "duration": 2.691
+ },
+ "long": {
+  "duration": 3.109
  },
  "shipped": {
-  "duration": 4.78
+  "duration": 6.896
  },
  "born": {
-  "duration": 13.714
+  "duration": 11.886
  },
  "eighth": {
-  "duration": 11.494
+  "duration": 8.333
  },
  "mark": {
-  "duration": 7.915
+  "duration": 8.098
  },
  "rules": {
-  "duration": 8.856
- },
- "field": {
-  "duration": 18.129
- },
- "birdsong": {
-  "duration": 3.082
- },
- "plate": {
-  "duration": 10.867
- },
- "billing": {
-  "duration": 2.743
- },
- "absent": {
-  "duration": 3.5
- },
- "body": {
-  "duration": 7.523
- },
- "hardware": {
-  "duration": 14.968
- },
- "echomuse": {
-  "duration": 3.056
- },
- "drawer": {
-  "duration": 12.774
- },
- "sleep": {
-  "duration": 11.964
- },
- "stampede": {
-  "duration": 7.706
- },
- "legs": {
-  "duration": 2.534
- },
- "someone": {
-  "duration": 8.856
- },
- "transcriber": {
-  "duration": 4.023
- },
- "parent": {
-  "duration": 12.957
- },
- "nojoke": {
-  "duration": 1.802
- },
- "condensation": {
-  "duration": 2.795
- },
- "worlds": {
-  "duration": 17.319
- },
- "beamng": {
-  "duration": 2.795
- },
- "fullsize": {
-  "duration": 7.497
- },
- "howlong": {
-  "duration": 2.456
- },
- "havegot": {
-  "duration": 1.228
- },
- "games": {
-  "duration": 14.446
- },
- "hard": {
   "duration": 9.091
  },
- "proud": {
+ "playoff": {
+  "duration": 1.411
+ },
+ "timer": {
+  "duration": 1.75
+ },
+ "flyline": {
+  "duration": 7.889
+ },
+ "bug": {
+  "duration": 3.239
+ },
+ "kitherm": {
+  "duration": 4.258
+ },
+ "legs": {
+  "duration": 1.907
+ },
+ "birdnom": {
+  "duration": 3.135
+ },
+ "head": {
+  "duration": 3.579
+ },
+ "conflict": {
+  "duration": 2.377
+ },
+ "birdsong": {
+  "duration": 1.463
+ },
+ "plate": {
+  "duration": 7.34
+ },
+ "loud": {
+  "duration": 2.664
+ },
+ "bigger": {
+  "duration": 1.933
+ },
+ "absent": {
+  "duration": 4.101
+ },
+ "hardware": {
+  "duration": 12.356
+ },
+ "nobody2": {
+  "duration": 2.612
+ },
+ "echomuse": {
+  "duration": 3.03
+ },
+ "drawer": {
+  "duration": 8.385
+ },
+ "indrawer": {
+  "duration": 3.631
+ },
+ "weekend": {
+  "duration": 1.672
+ },
+ "tokens": {
+  "duration": 4.989
+ },
+ "limit": {
+  "duration": 2.743
+ },
+ "sleep": {
+  "duration": 10.057
+ },
+ "whosleep": {
+  "duration": 1.228
+ },
+ "fans": {
+  "duration": 2.717
+ },
+ "havefans": {
+  "duration": 1.358
+ },
+ "stampede": {
+  "duration": 5.016
+ },
+ "inside": {
+  "duration": 2.612
+ },
+ "someone": {
+  "duration": 10.344
+ },
+ "parent": {
+  "duration": 12.669
+ },
+ "band": {
+  "duration": 2.064
+ },
+ "condensation": {
+  "duration": 2.847
+ },
+ "puddle": {
+  "duration": 2.064
+ },
+ "memoriam": {
+  "duration": 3.683
+ },
+ "lost1": {
+  "duration": 0.967
+ },
+ "lost2": {
+  "duration": 3.579
+ },
+ "lost3": {
   "duration": 3.396
  },
+ "lost4": {
+  "duration": 3.709
+ },
+ "knew": {
+  "duration": 3.056
+ },
+ "worlds": {
+  "duration": 9.509
+ },
+ "beamng": {
+  "duration": 2.612
+ },
+ "fullsize": {
+  "duration": 6.139
+ },
+ "arewe": {
+  "duration": 1.593
+ },
+ "always": {
+  "duration": 3.239
+ },
+ "games": {
+  "duration": 10.841
+ },
+ "fine": {
+  "duration": 1.254
+ },
+ "cpp": {
+  "duration": 6.975
+ },
  "door": {
-  "duration": 17.058
+  "duration": 9.012
+ },
+ "says": {
+  "duration": 1.437
+ },
+ "oink": {
+  "duration": 1.463
+ },
+ "moo": {
+  "duration": 2.377
+ },
+ "install": {
+  "duration": 1.985
  },
  "could": {
-  "duration": 6.374
- },
- "nobody": {
-  "duration": 12.016
+  "duration": 10.762
  },
  "tabernetes": {
-  "duration": 2.534
+  "duration": 2.664
  },
  "cluster": {
-  "duration": 6.504
+  "duration": 5.564
  },
  "tabs": {
-  "duration": 2.351
- },
- "datacentre": {
-  "duration": 2.194
- },
- "midnight": {
-  "duration": 3.971
- },
- "ten": {
-  "duration": 5.799
- },
- "three": {
   "duration": 2.456
  },
+ "closeone": {
+  "duration": 0.81
+ },
+ "needit": {
+  "duration": 2.194
+ },
+ "which": {
+  "duration": 1.358
+ },
+ "music": {
+  "duration": 1.881
+ },
+ "found": {
+  "duration": 0.731
+ },
+ "midnight": {
+  "duration": 3.579
+ },
+ "ten": {
+  "duration": 3.056
+ },
+ "sevenp": {
+  "duration": 0.627
+ },
+ "right2": {
+  "duration": 4.65
+ },
+ "three": {
+  "duration": 2.795
+ },
+ "zero": {
+  "duration": 1.097
+ },
  "newyear": {
-  "duration": 1.071
+  "duration": 1.855
  },
  "diamond": {
-  "duration": 3.291
+  "duration": 3.265
  },
  "skylight": {
-  "duration": 12.696
+  "duration": 11.729
  },
  "roof": {
-  "duration": 3.866
+  "duration": 4.153
+ },
+ "hadroof": {
+  "duration": 1.202
+ },
+ "deposit": {
+  "duration": 1.437
  },
  "goodnight": {
-  "duration": 10.24
+  "duration": 9.561
+ },
+ "right3": {
+  "duration": 1.646
  },
  "onemore": {
-  "duration": 2.194
+  "duration": 1.28
  }
 }

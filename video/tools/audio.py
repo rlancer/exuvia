@@ -139,12 +139,13 @@ def voice_of(segment):
 
 
 def spoken(segment):
-    """The line as it is sent to be read: `say` spells a name the way it sounds, `text` is what the captions show."""
+    """The line as it is sent to be read: `say` spells a name the way it sounds or says how to act, `text` is what the captions show."""
     return segment.get("say", segment["text"])
 
 
 def made_with(segment):
-    return {"voice": voice_of(segment), "text": spoken(segment)}
+    made = {"voice": voice_of(segment), "text": spoken(segment)}
+    return {**made, "tempo": segment["tempo"]} if "tempo" in segment else made
 
 
 def stale(only):
@@ -231,7 +232,7 @@ def voice(todo):
         raw = AUDIO / f"raw-{segment['id']}.mp3"
         url = f"{ELEVENLABS}/text-to-speech/{voice_of(segment)}/with-timestamps?output_format=mp3_44100_128"
         try:
-            with post(url, {"text": spoken(segment), "model_id": VOICE_MODEL}, ELEVENLABS_HEADERS) as response:
+            with post(url, {"text": spoken(segment), "model_id": VOICE_MODEL, **({"voice_settings": script["voice_settings"]} if "voice_settings" in script else {})}, ELEVENLABS_HEADERS) as response:
                 answer = json.load(response)
                 raw.write_bytes(base64.b64decode(answer["audio_base64"]))
         except Refused as error:
@@ -239,7 +240,7 @@ def voice(todo):
         # Trim the silence the model leaves at either end, so a scene's length is the line's.
         trim = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.03"
         subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", f"{trim},areverse,{trim},areverse", "-b:a", "192k", str(target)],
+            ["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", f"{trim},areverse,{trim},areverse,atempo={segment.get('tempo', 1)}", "-b:a", "192k", str(target)],
             check=True,
         )
         # When each word starts in the trimmed file, as one_take keeps it.
@@ -247,7 +248,7 @@ def voice(todo):
         cut = max(0, quiet[0][1] - 0.03) if quiet and quiet[0][0] <= 0.01 else 0
         times = (answer.get("alignment") or {}).get("character_start_times_seconds") or []
         if len(times) == len(spoken(segment)):
-            marks[segment["id"]] = {str(m.start()): round(max(0, times[m.start()] - cut), 3) for m in re.finditer(r"\S+", spoken(segment))}
+            marks[segment["id"]] = {str(m.start()): round(max(0, times[m.start()] - cut) / segment.get("tempo", 1), 3) for m in re.finditer(r"\S+", spoken(segment))}
             marks_file.write_text(json.dumps(marks) + "\n", encoding="utf-8")
         raw.unlink()
         have[segment["id"]] = made_with(segment)

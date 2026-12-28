@@ -112,30 +112,39 @@ TUNE = [(0, 67, 1), (1, 69, 1), (2, 72, 3), (6, 69, 1), (7, 72, 1), (8, 76, 3), 
 CHANGES = [(C, "6"), (A, "m7"), (D, "m7"), (G, "7"), (C, "6"), (F, "6"), (G, "7"), (C, "6")]
 
 
-def swing(cue, start, bars, bpm=132, tune=True, drive=1.0, first=0):
-    """The house band: walking bass, brushes, piano, and the tune on a muted section."""
+def swing(cue, start, bars, bpm=152, tune=True, drive=1.0, first=0, big=True):
+    """The house band: walking bass, a proper kit, piano, and the tune on saxes and trumpets with the trombones answering."""
     beat = 60 / bpm
     at = lambda bar, step: start + (bar * 4 + step // 2 + (0.64 if step % 2 else 0)) * beat  # noqa: E731
     for bar in range(bars):
         root, kind = CHANGES[(bar + first) % 8]
         tones, after = triad(root, kind), CHANGES[(bar + first + 1) % 8][0]
         for i, p in enumerate([root - 12, tones[1] - 12, tones[2] - 12, after - 12 + (1 if after < root else -1)]):
-            cue.note(at(bar, i * 2), p, beat * 0.9, 84 * drive, BASS)
+            cue.note(at(bar, i * 2), p, beat * 0.9, 104 * drive, BASS)
+            cue.note(at(bar, i * 2), 36, 0.1, (92 if i % 2 == 0 else 66) * drive, "drums")
         for step in (0, 2, 3, 4, 6, 7):
-            cue.note(at(bar, step), 51, 0.2, (58 if step % 4 else 46) * drive, "drums")
+            cue.note(at(bar, step), 51, 0.2, (78 if step % 4 else 62) * drive, "drums")
         for step in (2, 6):
-            cue.note(at(bar, step), 44, 0.1, 62 * drive, "drums")
+            cue.note(at(bar, step), 38, 0.1, 88 * drive, "drums")
+        if bar % 4 == 3:
+            for k, p in enumerate((50, 50, 47, 47, 43, 43)):
+                cue.note(at(bar, 5) + k * beat / 4.2, p, 0.1, (78 + k * 6) * drive, "drums")
         for step in (3, 6) if bar % 2 else (1, 5):
-            cue.chord(at(bar, step), [p + 12 for p in tones[1:]], beat * 0.4, 58 * drive, PIANO, 44)
+            cue.chord(at(bar, step), [p + 12 for p in tones[1:]], beat * 0.4, 80 * drive, PIANO, 44)
+            if big:
+                cue.chord(at(bar, step), [p + 12 for p in tones], beat * 0.3, 78 * drive, TROMBONE, 40)
     if tune:
-        for step, p, long in TUNE:
-            bar = step // 8 - first
-            if 0 <= bar < bars:
-                cue.note(at(bar, step % 8), p, long * beat * 0.46, 82 * drive, TENOR, 84)
-                cue.note(at(bar, step % 8), p + 12, long * beat * 0.4, 48 * drive, XYLO, 84)
+        for turn in range(1 + (bars + first) // 8):
+            for step, p, long in TUNE:
+                bar = step // 8 - first + turn * 8
+                if 0 <= bar < bars:
+                    cue.note(at(bar, step % 8), p, long * beat * 0.46, 104 * drive, TENOR, 84)
+                    if big:
+                        cue.note(at(bar, step % 8), p + 12, long * beat * 0.4, 94 * drive, TRUMPET, 74)
+                    cue.note(at(bar, step % 8), p + 12, long * beat * 0.4, 60 * drive, XYLO, 90)
 
 
-def hit(cue, t, root=C, long=0.5, loud=112):
+def hit(cue, t, root=C, long=0.5, loud=118):
     """The whole band at once."""
     cue.chord(t, [root + 12, root + 16, root + 19, root + 24], long, loud, BRASS)
     cue.chord(t, [root + 24, root + 28, root + 31], long, loud - 6, TRUMPET, 80)
@@ -145,20 +154,22 @@ def hit(cue, t, root=C, long=0.5, loud=112):
     cue.note(t, 36, 0.3, loud, "drums")
 
 
-def fanfare(cue, t, quick=0.13, root=C):
-    """Ta-ta-ta-TAAA."""
+def fanfare(cue, t, quick=0.12, root=C):
+    """Ta-ta-ta-TAAA, and a run up to a last bang."""
     for i in range(3):
-        cue.chord(t + i * quick, [root + 19, root + 24], quick * 0.8, 104, TRUMPET, 76)
-        cue.chord(t + i * quick, [root + 12, root + 16], quick * 0.8, 96, BRASS, 52)
-    hit(cue, t + 3 * quick, root, 1.5)
+        cue.chord(t + i * quick, [root + 19, root + 24], quick * 0.8, 110, TRUMPET, 76)
+        cue.chord(t + i * quick, [root + 12, root + 16], quick * 0.8, 104, BRASS, 52)
+    hit(cue, t + 3 * quick, root, 0.95, 122)
     for i, p in enumerate((0, 4, 7, 12, 16, 19, 24)):
-        cue.note(t + 3 * quick + i * 0.045, root + 24 + p, 0.6, 84, GLOCK, 90)
+        cue.note(t + 3 * quick + i * 0.045, root + 24 + p, 0.6, 90, GLOCK, 90)
+    hit(cue, t + 3 * quick + 1.05, root + 5, 0.16, 112)
+    hit(cue, t + 3 * quick + 1.3, root, 0.3, 122)
 
 
-def roll(cue, start, end, loud=88, drum=38):
+def roll(cue, start, end, loud=104, drum=38):
     n = max(2, int((end - start) * 17))
     for i in range(n):
-        cue.note(start + (end - start) * i / n, drum, 0.05, 26 + (loud - 26) * (i / n) ** 1.4 + rng.integers(-5, 6), "drums")
+        cue.note(start + (end - start) * i / n, drum, 0.05, 40 + (loud - 40) * (i / n) ** 1.2 + rng.integers(-5, 6), "drums")
 
 
 cues = []
@@ -169,186 +180,327 @@ def cue(name, at, end, **more):
     return cues[-1]
 
 
-def reveal(name, line, winner, end):
-    """A drum roll up to the winner's name, then the band."""
-    c = cue(name, begin[line], end, level=0, fade=1.6)
-    c.at -= 0.15
-    named = word(line, winner) - c.at
-    roll(c, 0.1, named - 0.05)
-    fanfare(c, lines[line]["end"] - c.at - 0.05)
+def end_of(name):
+    return lines[name]["end"]
+
+
+def band_from(name, first, last, bpm, phase, **more):
+    """The band under these lines, stopping dead at the end of the last."""
+    c = cue(name, begin[first], end_of(last) + 0.02, level=0, fade=0.08, rise=0.03)
+    swing(c, 0.02, int((c.end - c.at) / (240 / bpm)) + 1, bpm, first=phase, **more)
     return c
 
 
-# 1. Curtain up.
-c = cue("open", 0, begin["born"], fade=1.0)
-roll(c, 0.1, 1.5, 70, 38)
-for i in range(22):
-    c.note(0.1 + i * 0.065, 36, 0.1, 30 + i * 3, TIMPANI)
-hit(c, 1.6, C, 0.35)
-hit(c, 2.0, F, 0.3)
-hit(c, 2.3, G, 0.3)
-hit(c, 2.65, C + 12, 1.3)
-tie = begin["tie"]
-swing(c, 4.0, int((tie - 4.0) / (240 / 132)) + 1, tune=True, drive=0.9)
-c.notes = [n for n in c.notes if n[0] < tie - 0.05]
-for i, p in enumerate((60, 57, 53, 50)):  # the band falls down the stairs when the pig speaks
-    c.note(tie + 0.05 + i * 0.16, p, 0.2, 74, BASSOON)
-hit(c, begin["tonight"] + 0.02, G, 0.2, 98)
-swing(c, begin["tonight"] + 0.45, 3, drive=0.85, tune=True)
-c.notes = [n for n in c.notes if not (begin["shipped"] - 0.05 < n[0])]
-for i, p in enumerate((48, 55, 60, 64, 67)):
-    c.note(word("shipped", "So we") + i * 0.32, p + 12, 2.2, 62, HARP)
-fanfare(c, lines["shipped"]["end"] - 0.35, 0.1)
+def button(name, after, kind="rim"):
+    """What the band makes of a joke, right after it."""
+    t0 = end_of(after) + 0.04
+    c = cue(name, t0, t0 + 1.6, level=1, fade=0.4)
+    if kind == "rim":  # ba-dum, tss
+        for t, p, v in ((0, 38, 112), (0.13, 47, 108), (0.3, 36, 116), (0.3, 49, 108)):
+            c.note(t, p, 0.5, v, "drums")
+    elif kind == "wah":  # the sad trombone
+        for i, p in enumerate((58, 57, 56, 55)):
+            c.note(i * 0.24, p, 0.22 if i < 3 else 0.8, 112, TROMBONE)
+            c.note(i * 0.24, p - 12, 0.22 if i < 3 else 0.8, 96, BASSOON)
+    elif kind == "dun":  # dun, dun, DUUUN
+        for i, (p, n) in enumerate(((48, 0.2), (48, 0.2), (42, 1.0))):
+            c.chord(i * 0.26, [p, p + 6, p + 12, p + 15], n, 116, BRASS)
+            c.note(i * 0.26, p - 12, n, 118, TIMPANI)
+    elif kind == "bang":
+        hit(c, 0, G, 0.12, 112)
+        hit(c, 0.2, C, 0.25, 118)
+    elif kind == "aah":
+        c.chord(0, [60, 64, 67, 72, 76], 1.5, 112, CHOIR)
+        for i, p in enumerate((72, 76, 79, 84, 88, 91)):
+            c.note(i * 0.07, p, 0.9, 92, HARP)
 
-# 2. The nature film: marimba, pizzicato, a bassoon walking behind them.
-c = cue("nature", begin["born"], begin["rules"], level=1)
-beat, bar = 60 / 104, 0
+
+# 1. The overture, and the only awards show with more commits than viewers.
+c = cue("open", 0, lines["welcome"]["end"] + 0.05, level=1, fade=0.1)
+roll(c, 0.05, 1.0, 108)
+hit(c, 1.0, G, 0.16)
+hit(c, 1.25, C, 0.3)
+swing(c, 1.6, int((c.end - 1.6) / (240 / 168)) + 1, 168)
+c = cue("sag", begin["food"], end_of("food"), fade=0.2)
+for i, p in enumerate((60, 57, 53, 50, 45)):  # the band falls down the stairs
+    c.note(i * 0.17, p, 0.25, 104, BASSOON)
+    c.note(i * 0.17, p + 12, 0.25, 88, CLARINET)
+button("b-food", "food")
+band_from("seven", "seven", "seven", 168, 4)
+band_from("right", "right1", "right1", 168, 6)
+button("b-long", "long", "wah")
+c = cue("boxes", begin["shipped"], end_of("shipped"), level=1, fade=0.3)
+for i in range(16):
+    c.note(i * 0.36, (45, 52, 50, 52, 43, 52, 48, 50)[i % 8], 0.2, 98, PIZZ)
+    if i % 4 == 2:
+        c.chord(i * 0.36, [60, 64, 69], 0.12, 84, CLARINET, 88)
+button("b-shipped", "shipped")
+
+# 2. The nature film.
+c = cue("nature", begin["born"], end_of("born") + 0.1, level=2, fade=0.3)
+beat, bar = 60 / 112, 0
 while bar * 4 * beat < c.end - c.at:
     root, kind = [(A, "m7"), (F, "maj7"), (C, "maj7"), (G, "")][bar % 4]
     tones = triad(root, kind)
     for i, k in enumerate((0, 2, 1, 2, 0, 2, 1, 2)):
-        c.note((bar * 4 + i / 2) * beat, tones[k] + 12, 0.25, 66 if i % 4 else 78, MARIMBA, 40 + i * 6)
-    c.note(bar * 4 * beat, root - 12, 0.5, 76, PIZZ)
-    c.note((bar * 4 + 2) * beat, root - 5, 0.5, 66, PIZZ)
-    if bar % 4 in (1, 3):
-        for i, p in enumerate((76, 74, 72, 69) if bar % 4 == 1 else (71, 74, 79)):
-            c.note((bar * 4 + 1 + i * 0.75) * beat, p, 0.5, 62, FLUTE, 90)
+        c.note((bar * 4 + i / 2) * beat, tones[k] + 12, 0.25, 92 if i % 4 else 106, MARIMBA, 40 + i * 6)
+        c.note((bar * 4 + i / 2) * beat, 70, 0.05, 62 if i % 2 else 80, "drums")
+    c.note(bar * 4 * beat, root - 12, 0.5, 108, PIZZ)
+    c.note((bar * 4 + 2) * beat, root - 5, 0.5, 98, PIZZ)
+    for i, p in enumerate((76, 74, 72, 69) if bar % 2 == 0 else (71, 74, 79)):
+        c.note((bar * 4 + 0.5 + i * 0.75) * beat, p, 0.5, 92, FLUTE, 90)
     bar += 1
+button("b-born", "born", "dun")
+band_from("eighth", "eighth", "eighth", 176, 0)
+button("b-mark", "mark")
 
-# 3. The awards: the band under the nominees, a roll, a fanfare.
-AWARDS = [("rules", "field", "birdsong", "Birdsong", "body", 0), ("body", "hardware", "echomuse", "Echo Muse", "sleep", 2), ("could", "nobody", "tabernetes", "Taber", "midnight", 4), ("worlds", "worlds", "beamng", "Beam", "games", 0)]
-for i, (first, _, line, winner, end, phase) in enumerate(AWARDS):
-    c = cue(f"band{i}", begin[first], begin[line] - 0.1, level=-1.5, fade=0.5)
-    bpm = (126, 138, 144, 120)[i]
-    swing(c, 0.05, int((c.end - c.at) / (240 / bpm)) + 1, bpm, True, 0.8, phase)
-    c = reveal(f"win{i}", line, winner, begin[end] if line != "echomuse" else begin["drawer"])
-c = cue("worldwide", begin["fullsize"], begin["games"], level=0, fade=1.8, rise=0.8)
-for i, (root, kind) in enumerate([(C, ""), (G, ""), (A, "m"), (F, "maj7")] * 3):
-    c.chord(i * 2.1, [p + 12 for p in triad(root, kind)], 2.3, 66, STRINGS)
-    c.note(i * 2.1, root - 12, 2.2, 66, STRINGS)
-    c.note(i * 2.1 + 0.05, [76, 74, 72, 77][i % 4], 1.9, 70, HORN, 50)
-c = cue("easy", begin["plate"], begin["body"], level=-1, fade=1.5, rise=0.8)
-for i in range(18):
+# 3. The methodology, and what the band thinks of it.
+c = cue("lift", begin["rules"], end_of("rules") - 1.35, level=-1, fade=0.1)
+for i in range(40):
+    c.note(i * 0.34, triad([C, A, D, G][i // 8 % 4], ["maj7", "m7", "m7", "7"][i // 8 % 4])[i % 4] + 12, 0.3, 82, MARIMBA)
+    if i % 8 == 0:
+        c.note(i * 0.34, [C, A, D, G][i // 8 % 4] - 12, 1.2, 92, BASS)
+c = cue("playoff", end_of("rules") - 1.35, end_of("timer") + 1.3, level=2, fade=0.4, rise=0.25)
+for i, (root, kind) in enumerate([(C, ""), (F, ""), (G, ""), (C, ""), (F, ""), (G, "")]):  # soaring, and not asking
+    c.chord(i * 1.1, [p + 12 for p in triad(root, kind)] + [root + 24], 1.15, 108, STRINGS)
+    c.note(i * 1.1, root - 12, 1.1, 112, TROMBONE)
+    for k, p in enumerate((79, 84, 86) if i % 2 == 0 else (88, 86, 84)):
+        c.note(i * 1.1 + k * 0.36, p, 0.4, 112, TRUMPET, 76)
+    c.note(i * 1.1, 49, 1, 84, "drums")
+hit(c, end_of("timer") - c.at + 0.1, G, 0.12)
+hit(c, end_of("timer") - c.at + 0.35, C, 0.5)
+
+# 4. The awards.
+band_from("fly", "flyline", "flyline", 168, 0)
+button("b-bug", "bug")
+band_from("kitherm", "kitherm", "kitherm", 168, 4)
+button("b-legs", "legs")
+c = cue("suspense", begin["birdnom"], word("head", "HEAD"), level=1, fade=0.1)
+roll(c, word("birdnom", "The Sloppy") - c.at, word("head", "Less") - c.at + 0.3, 116)
+for i in range(6):  # and the drummer loses heart
+    c.note(word("head", "Less") - c.at + 0.45 + i * (0.16 + i * 0.05), 38, 0.05, 90 - i * 12, "drums")
+
+
+def won(name, line):
+    c = cue(name, end_of(line) - 0.05, stop[line] + 0.6, level=3, fade=0.6)
+    fanfare(c, 0)
+
+
+won("won-birdsong", "birdsong")
+c = cue("easy", begin["plate"], end_of("plate"), level=2, fade=0.05, rise=0.3)
+for i in range(12):
     root, kind = [(F, "maj7"), (D, "m7"), (G, "7"), (C, "maj7")][i % 4]
     for k, p in enumerate(triad(root, kind)):
-        c.note(i * 1.5 + k * 0.19, p + 12, 1.2, 60, HARP, 40 + k * 14)
-    c.note(i * 1.5 + 0.75, (84, 86, 83, 88)[i % 4], 0.12, 52, FLUTE, 96)
-    c.note(i * 1.5 + 0.95, (88, 81, 86, 91)[i % 4], 0.1, 48, FLUTE, 96)
-c.notes = [n for n in c.notes if n[0] < begin["absent"] - c.at]
-c = cue("drawer", begin["drawer"], begin["sleep"], level=-1, rise=0.5)
-for i in range(16):
-    c.note(i * 0.9, [45, 52, 50, 53][i % 4], 0.5, 64, PIZZ)
-    c.note(i * 0.9 + 0.45, [60, 59, 57, 64][i % 4], 0.3, 54, CLARINET, 86)
+        c.note(i * 1.2 + k * 0.15, p + 12, 1.1, 96, HARP, 40 + k * 14)
+    for k, p in enumerate(((84, 88), (86, 81), (83, 86), (88, 91))[i % 4]):
+        c.note(i * 1.2 + 0.6 + k * 0.17, p, 0.12, 92, FLUTE, 96)
+button("b-bigger", "bigger")
+band_from("hardware", "hardware", "hardware", 168, 2)
+button("b-nobody", "nobody2")
+c = cue("roll-echo", begin["echomuse"], word("echomuse", "ECHO"), level=1, fade=0.05)
+roll(c, 0, c.end - c.at, 116)
+won("won-echo", "echomuse")
+c = cue("wake", begin["drawer"], end_of("drawer"), level=2, rise=0.3, fade=0.05)
+for i in range(24):
+    c.note(i * 0.52, [45, 52, 50, 53][i % 4], 0.4, 100, PIZZ)
+    c.note(i * 0.52 + 0.26, [60, 64, 62, 65][i % 4] + 12, 0.25, 84, CLARINET, 86)
 for i, p in enumerate((60, 64, 67, 72, 76)):
-    c.note(word("drawer", "wakes") - c.at + i * 0.09, p + 12, 0.9, 74, GLOCK)
+    c.note(word("drawer", "wakes") - c.at + i * 0.08, p + 12, 0.9, 108, GLOCK)
+c = cue("horror", begin["indrawer"], end_of("indrawer") + 0.05, level=3, fade=0.05)
+for i in range(60):  # strings with a knife
+    c.chord(i * 0.09, [81, 82, 87], 0.07, 112, STRINGS)
+    if i % 6 == 0:
+        c.note(i * 0.09, 40, 0.4, 118, TIMPANI)
+button("b-weekend", "weekend")
 
-# 4. It does not appear to sleep; then the stampede.
-c = cue("pace", begin["sleep"], begin["stampede"], level=0, fade=0.4)
+# 5. A word from our sponsor.
+c = cue("tokens", begin["tokens"] - 0.1, end_of("limit"), level=3, fade=0.4, rise=0.3)
+for i in range(9):
+    root, kind = [(D, "m7"), (G, "7"), (C, "maj7"), (A, "m7")][i % 4]
+    c.chord(i * 1.4, [p + 12 for p in triad(root, kind)], 1.4, 82, STRINGS)
+    c.note(i * 1.4, root - 12, 1.3, 98, BASS)
+    for k in range(8):
+        c.note(i * 1.4 + k * 0.175, 42 if k % 2 else 70, 0.05, 58, "drums")
+    for k, p in enumerate(((77, 76, 74), (71, 74, 77), (79, 76, 72), (74, 72, 69))[i % 4]):
+        c.note(i * 1.4 + 0.2 + k * 0.38, p - 12, 0.45, 106, TENOR, 80)
+button("b-limit", "limit")
+
+# 6. It does not appear to sleep; its fans; the stampede.
+c = cue("pace", begin["sleep"], end_of("whosleep"), level=2, fade=0.05)
 t, step = 0.0, 0
 while t < c.end - c.at:
-    c.note(t, 76 if step % 2 else 77, 0.05, 74, "drums")
-    c.note(t, [45, 57, 52, 57, 48, 57, 52, 60][step % 8], 0.12, 58 + step // 3, PIZZ)
-    t += 0.42 - 0.27 * min(1, t / (c.end - c.at))
+    c.note(t, 76 if step % 2 else 77, 0.05, 98, "drums")
+    c.note(t, [45, 57, 52, 57, 48, 57, 52, 60][step % 8] + (step // 24) * 2, 0.12, 94 + step // 4, PIZZ)
+    t += 0.36 - 0.25 * min(1, t / (c.end - c.at))
     step += 1
-c = cue("stampede", begin["stampede"], begin["someone"] - 0.6, level=1, fade=0.9)
-beat = 60 / 168
+button("b-fans", "havefans", "aah")
+c = cue("stampede", begin["stampede"], begin["someone"] - 0.5, level=2, fade=0.7)
+beat = 60 / 184
 for i in range(int((c.end - c.at) / beat)):
     root = [A, A, F, G][i // 4 % 4]
     for k, off in enumerate((0, 0.5, 0.75)):
-        c.note((i + off) * beat, root - 12 + (7 if k == 1 else 0), 0.1, 88, PIZZ)
-        c.note((i + off) * beat, 37 if k else 36, 0.05, 84 - k * 14, "drums")
-    c.chord((i + 0.5) * beat, [p + 12 for p in triad(root, "m" if root == A else "")], 0.1, 70, STRINGS)
+        c.note((i + off) * beat, root - 12 + (7 if k == 1 else 0), 0.1, 112, PIZZ)
+        c.note((i + off) * beat, 37 if k else 36, 0.05, 108 - k * 14, "drums")
+    c.note(i * beat, 38 if i % 2 else 36, 0.05, 104, "drums")
+    c.chord((i + 0.5) * beat, [p + 12 for p in triad(root, "m" if root == A else "")], 0.1, 100, BRASS)
     if i % 16 in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 14):
-        c.note(i * beat, {0: 81, 1: 81, 2: 84, 4: 81, 5: 79, 6: 76, 8: 77, 9: 81, 10: 84, 12: 86, 14: 83}[i % 16], beat * 0.8, 92, TRUMPET, 78)
+        c.note(i * beat, {0: 81, 1: 81, 2: 84, 4: 81, 5: 79, 6: 76, 8: 77, 9: 81, 10: 84, 12: 86, 14: 83}[i % 16], beat * 0.8, 118, TRUMPET, 78)
 
-# 5. Made for Someone. Nothing, and then a piano.
-c = cue("someone", begin["transcriber"] + 0.2, begin["condensation"] - 0.2, level=1, fade=2.2, rise=0.4)
-for i, (root, kind, high) in enumerate([(C, "maj7", 76), (A, "m7", 72), (F, "maj7", 69), (G, "", 71), (C, "maj7", 79), (A, "m7", 76), (F, "maj7", 72), (C, "", 72)]):
-    t = 0.6 + i * 2.75
-    c.note(t, root - 12, 2.8, 50, PIANO)
+# 7. Made for Someone: a piano. The band thinks about it, and is told.
+c = cue("someone", word("someone", "And the Sloppy") - 0.4, end_of("parent") + 0.5, level=4, fade=0.8, rise=0.4)
+for i in range(9):
+    root, kind, high = [(C, "maj7", 76), (A, "m7", 72), (F, "maj7", 69), (G, "", 71), (C, "maj7", 79), (A, "m7", 76), (F, "maj7", 72), (C, "", 72), (C, "", 76)][i]
+    t = 0.2 + i * 2.5
+    c.note(t, root - 12, 2.6, 66, PIANO)
     for k, p in enumerate(triad(root, kind)[1:]):
-        c.note(t + 0.35 + k * 0.34, p + 12, 2.2, 42, PIANO)
-    c.note(t + 0.02, high, 2.6, 60, PIANO)
-    c.note(t + 1.72, high - 2 if i % 2 else high + 3, 0.9, 50, PIANO)
+        c.note(t + 0.32 + k * 0.31, p + 12, 2.0, 58, PIANO)
+    c.note(t + 0.02, high, 2.4, 78, PIANO)
+    c.note(t + 1.56, high - 2 if i % 2 else high + 3, 0.9, 68, PIANO)
+c = cue("nerve", end_of("parent") + 0.65, lines["band"]["at"] + 0.1, level=2, fade=0.03)
+for i, p in enumerate((79, 84)):
+    c.chord(i * 0.3, [p, p - 12, p - 24], 0.28, 108, TRUMPET)
+button("b-puddle", "puddle")
 
-# 6. The games cupboard, on the wrong machine.
-c = cue("games", begin["games"], begin["door"] - 0.3, level=-7, fade=0.5)
-beat = 60 / 150
+# 8. In memoriam.
+c = cue("memoriam", begin["memoriam"], end_of("knew") + 0.7, level=4, fade=0.8, rise=0.3)
+for i in range(16):
+    root, kind = [(A, "m"), (F, ""), (C, ""), (G, "")][i % 4]
+    t = i * 1.85
+    c.chord(t, [p + 12 for p in triad(root, kind)], 1.95, 70 + i * 3, STRINGS)
+    c.note(t, root - 12, 1.9, 84, STRINGS)
+    for k in range(6):
+        c.note(t + k * 0.308, triad(root, kind)[k % 3] + 12 * (k // 3), 0.5, 84, PIANO)
+    for k, p in enumerate(((76, 81), (84, 81), (79, 76), (74, 71))[i % 4]):
+        c.note(t + k * 0.92, p, 1.0, 100, 40, 80)  # one violin, far too moved
+    if i > 4:
+        c.chord(t, [p + 24 for p in triad(root, kind)], 1.9, 60 + i * 4, CHOIR)
+button("b-knew", "knew", "wah")
+
+# 9. Whole Worlds; a road song; are we there yet.
+band_from("worlds", "worlds", "worlds", 160, 0)
+c = cue("roll-beam", begin["beamng"], word("beamng", "Beam"), level=1, fade=0.05)
+roll(c, 0, c.end - c.at, 116)
+won("won-beam", "beamng")
+c = cue("road", begin["fullsize"], begin["games"] - 0.2, level=1, fade=0.4)
+beat = 60 / 156
+for i in range(int((c.end - c.at) / (beat / 2))):
+    root = [45, 45, 50, 45, 52, 50, 45, 52][i // 8 % 8]
+    c.note(i * beat / 2, root - 12, 0.18, 112, 33)
+    c.chord(i * beat / 2, [root, root + (7 if i % 4 < 2 else 9)], 0.16, 100, 29, 46)
+    c.note(i * beat / 2, 42, 0.05, 82, "drums")
+    if i % 4 == 2:
+        c.note(i * beat / 2, 38, 0.1, 110, "drums")
+    if i % 8 in (0, 5):
+        c.note(i * beat / 2, 36, 0.1, 114, "drums")
+    if i % 16 in (0, 3, 6, 8, 10, 12):
+        c.note(i * beat / 2, {0: 69, 3: 72, 6: 74, 8: 75, 10: 74, 12: 72}[i % 16], 0.3, 104, 27, 84)
+
+# 10. The games cupboard, on the wrong machine; and what it says about C++.
+c = cue("games", begin["games"], end_of("games") + 0.4, level=-5, fade=0.2)
+beat = 60 / 160
 for i in range(int((c.end - c.at) / (beat / 2))):
     root, kind = [(C, ""), (A, "m"), (F, ""), (G, "")][i // 16 % 4]
-    c.note(i * beat / 2, triad(root, kind)[i % 3] + 24, 0.09, 66, SQUARE, 50)
+    c.note(i * beat / 2, triad(root, kind)[i % 3] + 24, 0.09, 92, SQUARE, 50)
     if i % 2 == 0:
-        c.note(i * beat / 2, root - 12, 0.14, 78, SAW, 64)
-        c.note(i * beat / 2, 42 if i % 4 else 36, 0.05, 72, "drums")
+        c.note(i * beat / 2, root - 12, 0.14, 104, SAW, 64)
+        c.note(i * beat / 2, 42 if i % 4 else 36, 0.05, 102, "drums")
     if i % 16 in (0, 3, 6, 8, 11, 14):
-        c.note(i * beat / 2, [79, 0, 0, 76, 0, 0, 84, 0, 81, 0, 0, 79, 0, 0, 76, 0][i % 16] + (0 if i // 16 % 2 else -3 * (i // 16 % 4 == 2)), 0.2, 82, SQUARE, 84)
+        c.note(i * beat / 2, {0: 79, 3: 76, 6: 84, 8: 81, 11: 79, 14: 76}[i % 16], 0.2, 112, SQUARE, 84)
+c = cue("hurt", begin["cpp"], end_of("cpp"), level=2, fade=0.2)
+for i in range(30):
+    c.chord(i * 0.24, [45, 48, 51] if i // 8 % 2 else [45, 48, 52], 0.22, 78, STRINGS)
+    if i % 4 == 0:
+        c.note(i * 0.24, 33, 0.9, 100, PIZZ)
+button("b-cpp", "cpp", "dun")
 
-# 7. The gentleman at the door.
-c = cue("door", begin["door"], begin["could"] - 0.1, level=1, fade=1.0)
-for i in range(int((c.end - c.at) / 0.46)):
-    c.note(i * 0.46, [40, 0, 43, 0, 46, 0, 45, 43][i % 8] or 40, 0.2, 80 if i % 2 == 0 else 34, PIZZ)
+# 11. The gentleman at the door.
+c = cue("door", begin["door"], end_of("oink"), level=3, fade=0.1)
+for i in range(int((c.end - c.at) / 0.4)):
+    c.note(i * 0.4, [40, 43, 46, 45][i // 2 % 4] if i % 2 == 0 else 52, 0.2, 110 if i % 2 == 0 else 74, PIZZ)
     if i % 8 in (5, 6, 7):
-        c.note(i * 0.46, [0, 0, 0, 0, 0, 70, 69, 64][i % 8], 0.34, 58, CLARINET, 88)
-c.chord(word("door", "do not install") - c.at - 0.25, [40, 46, 52, 58], 1.2, 88, TROMBONE)
-for name in ("cluster",):
-    c = cue(name, begin[name], begin["midnight"], level=-1, fade=0.8, rise=0.5)
-    for i in range(int((c.end - c.at) / 0.24)):
-        c.note(i * 0.24, triad([C, F, A, G][i // 8 % 4], ["", "", "m", ""][i // 8 % 4])[i % 3] + 24, 0.12, 58, MARIMBA, 34 + (i % 4) * 20)
-        if i % 8 == 0:
-            c.note(i * 0.24, [C, F, A, G][i // 8 % 4] - 12, 0.5, 74, BASS)
+        c.note(i * 0.4, {5: 70, 6: 69, 7: 64}[i % 8], 0.3, 96, CLARINET, 88)
+button("b-moo", "moo", "dun")
+button("b-install", "install")
 
-# 8. The countdown.
-c = cue("count", begin["midnight"], begin["newyear"] + 0.15, level=1, fade=0.1)
-ticks = [word("ten", w) for w in ("Ten", "Nine", "Eight", "Seven", "Six", "Five", "Four")] + [word("three", w) for w in ("Three", "Two", "One")]
-roll(c, ticks[0] - c.at, c.end - c.at - 0.1, 104)
-for i in range(8):
-    c.chord(i * 0.55, [57 + i, 60 + i, 64 + i], 0.3, 62 + i * 3, STRINGS)
-for i, t in enumerate(ticks):
-    c.note(t - c.at, 36, 0.4, 90 + i * 3, TIMPANI)
-    c.chord(t - c.at, [48 + i, 55 + i, 60 + i], 0.4, 70 + i * 5, BRASS)
-    c.note(t - c.at, 84, 0.4, 96, BELLS)
+# 12. Because They Could, and the tab that is playing the music.
+band_from("could", "could", "could", 172, 4)
+c = cue("roll-tab", begin["tabernetes"], word("tabernetes", "Taber"), level=1, fade=0.05)
+roll(c, 0, c.end - c.at, 116)
+won("won-tab", "tabernetes")
+SHUT = end_of("music") + 0.75
+c = cue("tabmusic", begin["cluster"], SHUT, level=3, fade=0.02, rise=0.02)
+beat = 60 / 138
+for i in range(int((c.end - c.at) / (beat / 2))):  # the hold music of somebody's tab
+    root, kind = [(C, "maj7"), (A, "m7"), (D, "m7"), (G, "7")][i // 8 % 4]
+    if i % 2 == 0:
+        c.note(i * beat / 2, [root - 12, root - 5][i // 2 % 2], 0.3, 104, BASS)
+    if i % 8 in (0, 3, 6):
+        c.chord(i * beat / 2, [p + 12 for p in triad(root, kind)], 0.2, 88, 4)
+    c.note(i * beat / 2, 70 if i % 2 else 42, 0.05, 82, "drums")
+    if i % 32 in (0, 2, 3, 5, 8, 10, 12, 16, 18, 19, 21, 24, 26, 28, 30):
+        c.note(i * beat / 2, {0: 76, 2: 79, 3: 84, 5: 83, 8: 81, 10: 79, 12: 76, 16: 77, 18: 81, 19: 86, 21: 84, 24: 83, 26: 81, 28: 79, 30: 74}[i % 32], 0.32, 106, FLUTE, 80)
+        c.note(i * beat / 2, {0: 76, 2: 79, 3: 84, 5: 83, 8: 81, 10: 79, 12: 76, 16: 77, 18: 81, 19: 86, 21: 84, 24: 83, 26: 81, 28: 79, 30: 74}[i % 32], 0.32, 88, GLOCK, 60)
+
+# 13. The countdown, in no particular order.
+band_from("midnight", "midnight", "midnight", 176, 4)
+c = cue("count", begin["ten"], begin["newyear"] - 0.02, level=2, fade=0.05)
+SAID = [("ten", "Ten"), ("ten", "Nine"), ("ten", "Eight"), ("ten", "SIX"), ("sevenp", "Seven"), ("right2", "Seven"), ("right2", "Six"), ("right2", "Five"), ("right2", "Four"), ("three", "Three"), ("three", "Two"), ("three", "One"), ("zero", "ZERO")]
+for i, (name, w) in enumerate(SAID):
+    t = word(name, w) - c.at
+    if name == "sevenp":
+        c.note(t - 0.1, 55, 0.3, 110, BASSOON)
+        continue
+    c.note(t, 36, 0.4, 116, TIMPANI)
+    c.chord(t, [48 + i, 55 + i, 60 + i], 0.35, 92 + i * 2, BRASS)
+    c.note(t, 84, 0.4, 118, BELLS)
+roll(c, word("ten", "Ten") - c.at, word("ten", "SIX") - c.at, 96)
+roll(c, word("right2", "Seven") - c.at, c.end - c.at, 122)
 AULD = [(60, 1), (65, 1.5), (65, 0.5), (65, 1), (69, 1), (67, 1.5), (65, 0.5), (67, 1), (69, 1), (65, 1.5), (65, 0.5), (69, 1), (72, 1), (74, 3), (74, 1),
         (72, 1.5), (69, 0.5), (69, 1), (65, 1), (67, 1.5), (65, 0.5), (67, 1), (69, 1), (65, 1.5), (62, 0.5), (62, 1), (60, 1), (65, 3)]
 HARMONY = [(F, ""), (C, "7"), (F, ""), (B - 1, ""), (F, ""), (C, "7"), (D, "m"), (F, "")]
-c = cue("newyear", begin["newyear"], begin["diamond"] + 0.3, level=2, fade=0.7)
-hit(c, 0.1, F, 1.0, 122)
-for i, (root, _) in enumerate([(F, ""), (C, ""), (F, "")]):
-    c.chord(0.1 + i * 1.2, [root + 12, root + 16, root + 19], 1.1, 100, BRASS)
-t = 0.1
+c = cue("newyear", begin["newyear"], begin["diamond"] + 0.2, level=3, fade=0.3)
+hit(c, 0.05, F, 0.6, 126)
+t = 0.05
 for p, n in AULD[1:9]:
-    c.chord(t, [p, p + 12], n * 0.36, 112, TRUMPET, 76)
-    c.note(t, p + 24, n * 0.4, 90, BELLS)
-    t += n * 0.38
-c = cue("diamond", begin["diamond"] + 0.35, begin["skylight"], level=2, fade=1.4)
-named = word("diamond", "Skylight") - c.at
-roll(c, 0, named - 0.05, 100)
-fanfare(c, lines["diamond"]["end"] - c.at - 0.1, 0.12, F)
-hit(c, lines["diamond"]["end"] - c.at + 1.5, F + 5, 0.4)
-hit(c, lines["diamond"]["end"] - c.at + 1.9, F, 1.2)
+    c.chord(t, [p, p + 12], n * 0.34, 124, TRUMPET, 76)
+    c.chord(t, [p - 12, p - 8], n * 0.34, 112, BRASS, 50)
+    c.note(t, p + 24, n * 0.4, 108, BELLS)
+    c.note(t, 49 if n > 1 else 38, 0.3, 112, "drums")
+    c.note(t, 36, 0.3, 116, "drums")
+    t += n * 0.34
+c = cue("diamond", begin["diamond"] + 0.2, word("diamond", "SKYLIGHT"), level=2, fade=0.05)
+roll(c, 0, c.end - c.at, 122)
+c = cue("won-diamond", end_of("diamond") - 0.1, begin["skylight"], level=4, fade=0.9)
+fanfare(c, 0, 0.12, F)
+hit(c, 2.0, F + 5, 0.2, 120)
+hit(c, 2.3, F, 1.0, 126)
 # The same old song, on a music box, with the roof off.
-c = cue("sky", begin["skylight"], begin["goodnight"] + 1.0, level=3, fade=2.5, rise=0.6)
-pace = (c.end - c.at - 1.0) / 32.5
-t = 0.4
+c = cue("sky", begin["skylight"], end_of("roof") + 0.35, level=6, fade=0.5, rise=0.6)
+pace = (c.end - c.at) / 32.5
+t = 0.2
 for p, n in AULD:
-    c.note(t, p + 12, n * pace * 1.1, 70, MUSICBOX, 74)
-    c.note(t, p, n * pace, 44, STRINGS, 60)
+    c.note(t, p + 12, n * pace * 1.1, 98, MUSICBOX, 74)
+    c.note(t, p, n * pace, 68, STRINGS, 60)
     t += n * pace
 for i, (root, kind) in enumerate(HARMONY):
-    start = 0.4 + pace * (1 + i * 4)
-    c.chord(start, [p + 12 for p in triad(root, kind)], pace * 4.1, 42, STRINGS, 50)
-    c.note(start, root - 12, pace * 4, 52, STRINGS, 64)
+    start = 0.2 + pace * (1 + i * 4)
+    c.chord(start, [p + 12 for p in triad(root, kind)], pace * 4.1, 66, STRINGS, 50)
+    c.note(start, root - 12, pace * 4, 76, STRINGS, 64)
     for k, p in enumerate(triad(root, kind)[:3]):
-        c.note(start + k * pace, p + 24, pace, 40, HARP, 96)
-# 9. It sleeps. The terminal does not.
-c = cue("end", begin["goodnight"] + 0.6, total, level=0, fade=3.0, rise=0.8)
-for i in range(7):
-    root, kind = [(C, "maj7"), (F, "maj7")][i % 2]
+        c.note(start + k * pace, p + 24, pace, 66, HARP, 96)
+button("b-deposit", "deposit")
+# 14. It sleeps. The terminal does not.
+c = cue("end", begin["goodnight"], end_of("right3") + 0.5, level=4, fade=0.8, rise=0.4)
+for i in range(12):
+    root, kind = [(C, "maj7"), (A, "m7"), (F, "maj7"), (G, "7")][i % 4]
     for k, p in enumerate(triad(root, kind)):
-        c.note(i * 1.9 + k * 0.4, p + 12, 1.8, 48, PIANO)
-last = lines["onemore"]["end"] + 0.6 - c.at
-swing(c, last, 2, 120, True, 0.75, 6)
-hit(c, last + 8 * 0.5, C + 12, 0.25, 96)
-c.note(last + 9 * 0.5, 96, 0.8, 80, GLOCK)
+        c.note(i * 1.5 + k * 0.33, p + 12, 1.4, 78, PIANO)
+    c.note(i * 1.5, root - 12, 1.4, 84, BASS)
+    c.note(i * 1.5 + 0.5, (76, 72, 69, 74)[i % 4], 0.9, 84, TENOR, 80)
+c = cue("curtain", end_of("onemore") + 0.45, total, level=2, fade=0.4)
+swing(c, 0.05, 5, 176)
+hit(c, 5 * 240 / 176 + 0.05, G, 0.15)
+hit(c, 5 * 240 / 176 + 0.3, C, 0.9, 124)
 
 
 # The theatre's own noises.
@@ -410,18 +562,60 @@ def keys(long):
     return out / np.abs(out).max()
 
 
-noises = [(1.2, whoosh(1.6), -20), (2.6, applause(4.2, 90), -17), (2.6, cheer(2.6), -23)]
-noises += [(lines["shipped"]["end"] - 0.1, applause(1.7, 60), -18)]
-for name, more in (("birdsong", 2.8), ("echomuse", 2.6), ("beamng", 2.6), ("tabernetes", 2.8)):
-    noises += [(lines[name]["end"] - 0.05, applause(more, 80), -18), (lines[name]["end"] - 0.05, cheer(1.7), -25)]
-noises += [(lines["transcriber"]["end"] + 0.25, applause(1.6, 26, 0.5), -28)]
-noises += [(lines["absent"]["end"] + 0.15, crickets(1.7), -34)]
-noises += [(lines["havegot"]["end"] + 0.1, applause(1.0, 18), -26), (lines["datacentre"]["end"] + 0.05, applause(1.0, 18), -26)]
-noises += [(begin["newyear"] + 0.05 + t, boom(s), -15) for t, s in ((0, 1), (0.8, 0.6), (1.5, 0.8), (2.1, 0.5), (2.7, 0.7))]
-noises += [(begin["newyear"] + 0.1, cheer(4.5), -17), (begin["newyear"] + 0.1, applause(4.2, 120), -18)]
-noises += [(lines["diamond"]["end"] + t, boom(s), -17) for t, s in ((0, 1), (0.7, 0.7), (1.5, 0.8))]
-noises += [(lines["diamond"]["end"] - 0.05, cheer(3.4), -18), (lines["diamond"]["end"] - 0.05, applause(3.6, 120), -18)]
-noises += [(lines["goodnight"]["end"] - 2.5, keys(8.4), -31)]
+def oinks(n, long=1.3, wild=0.5):
+    """The audience laughing: `n` pigs, each a few snorts, no two the same size."""
+    size = round((long + 0.6) * SR)
+    out = np.zeros((size, 2))
+    for _ in range(n):
+        f0, side, loud = rng.uniform(95, 260), rng.uniform(0.1, 0.9), rng.uniform(0.35, 1)
+        t = rng.uniform(0, 0.28)
+        while t < long:
+            d = rng.uniform(0.09, 0.2)
+            x = np.arange(round(d * SR)) / SR
+            f = f0 * (1.35 - 0.6 * x / d) * rng.uniform(0.9, 1.15 + wild * 0.3)
+            buzz = 2 * ((np.cumsum(f) / SR) % 1) - 1
+            rough = 0.55 + 0.45 * np.sign(np.sin(2 * np.pi * rng.uniform(26, 44) * x))
+            y = band(buzz * rough + rng.normal(size=len(x)) * 0.7, 420, 1500) + 0.6 * band(buzz, 1500, 2900)
+            y *= np.sin(np.pi * x / d) ** 0.6 * loud * (1 - 0.7 * t / long)
+            k = round(t * SR)
+            m = min(len(y), size - k)
+            out[k : k + m] += y[:m, None] * [1 - side, side]
+            t += d + rng.uniform(0.02, 0.14)
+    return out / (np.abs(out).max() + 1e-9)
+
+
+def crash(long=1.4):
+    """A statuette, in kit form."""
+    out = np.zeros((round((long + 0.5) * SR), 2))
+    for _ in range(26):
+        t0, f, d = rng.uniform(0, long) ** 1.3 * 0.8, rng.uniform(500, 4200), rng.uniform(0.05, 0.4)
+        x = np.arange(round(d * SR)) / SR
+        y = (np.sin(2 * np.pi * f * x) + 0.6 * np.sin(2 * np.pi * f * 2.76 * x)) * np.exp(-x * 9 / d) + rng.normal(size=len(x)) * np.exp(-x * 90)
+        k = round(t0 * SR)
+        out[k : k + len(y)] += y[:, None] * rng.uniform(0.2, 1, 2)
+    return out / np.abs(out).max()
+
+
+def click():
+    x = np.arange(2600) / SR
+    y = rng.normal(size=2600) * np.exp(-x * 900) + np.sin(2 * np.pi * 1900 * x) * np.exp(-x * 260)
+    return np.stack([y, y], 1)
+
+
+LAUGHS = {"food": 14, "six": 5, "long": 16, "shipped": 16, "born": 18, "mark": 16, "timer": 14, "bug": 20, "legs": 18, "conflict": 0, "bigger": 18, "nobody2": 16, "weekend": 20, "limit": 18,
+          "havefans": 22, "inside": 14, "puddle": 14, "knew": 18, "always": 20, "fine": 18, "cpp": 18, "moo": 12, "install": 18, "sevenp": 0, "deposit": 16}
+noises = [(1.2, whoosh(1.2), -20), (1.6, applause(3.4, 90), -20), (1.6, cheer(2.4), -24), (word("shipped", "four boxes") - 0.1, crash(), -24)]
+noises += [(end_of(k) + 0.1, oinks(n, 0.9 + n / 40), -20 + n / 6) for k, n in LAUGHS.items() if n]
+noises += [(end_of("absent") + 0.35, crickets(1.2), -30), (end_of("absent") + 1.55, oinks(1, 0.12), -22)]
+for name in ("birdsong", "echomuse", "beamng", "tabernetes"):
+    noises += [(end_of(name) - 0.05, applause(2.4, 90), -20), (end_of(name) - 0.05, cheer(1.8), -23)]
+noises += [(word("games", "seven hundred") + 0.5 + k * 0.45, crash(1.2), -21) for k in range(4)]
+noises += [(begin["indrawer"] - 0.05, crash(0.3), -26), (SHUT - 0.02, click(), -14)]
+noises += [(begin["newyear"] + t, boom(z), -15) for t, z in ((0, 1), (0.8, 0.6), (1.5, 0.8), (2.1, 0.7))]
+noises += [(begin["newyear"], cheer(4.0), -17), (begin["newyear"], applause(3.8, 120), -19), (begin["newyear"], oinks(30, 2.6), -19)]
+noises += [(end_of("diamond") + t, boom(z), -17) for t, z in ((0, 1), (0.7, 0.7), (1.5, 0.8))]
+noises += [(end_of("diamond") - 0.05, cheer(3.0), -18), (end_of("diamond") - 0.05, applause(3.2, 120), -19)]
+noises += [(begin["onemore"] - 0.6, keys(2.6), -27), (end_of("onemore") + 1.0, applause(6.5, 90, 0.6), -23)]
 
 
 def lufs(x):
@@ -436,6 +630,10 @@ def put(on, at, x, gain=1.0):
         on[i : i + n] += x[:n] * gain
 
 
+# Said under the breath.
+QUIET = {"band", "hadroof", "deposit", "right3", "onemore", "found", "fine"}
+
+
 def main():
     size = round(total * SR)
     with ThreadPoolExecutor(4) as pool:
@@ -444,37 +642,39 @@ def main():
     music, noise, said = (np.zeros((size, 2)) for _ in range(3))
     for c, x in zip(cues, played, strict=True):
         put(music, c.at, x)
-    music *= 10 ** ((-19 - lufs(music)) / 20)
+    music *= 10 ** ((-14.5 - lufs(music)) / 20)
     for at, x, db in noises:
         rms = np.sqrt(np.mean(x**2)) + 1e-9
         put(noise, at, x, 10 ** (db / 20) * min(0.1 / rms, 3) * 3)
     levels = {}
     for name, v in lines.items():
-        x = v["voice"] * 10 ** ((-16 - loud[name]) / 20)
+        x = v["voice"] * 10 ** ((-14 - (5 if name in QUIET else 0) - loud[name]) / 20)
         put(said, v["at"], x)
         frames = [np.sqrt(np.mean(x[i : i + SR // 30] ** 2)) for i in range(0, len(x), SR // 30)]
         top = np.percentile(frames, 92)
         levels[name] = [round(float(min(1, f / top)), 2) for f in frames]
     (AUDIO / "levels.json").write_text(json.dumps(levels), encoding="utf-8")
-    # Under a voice the band drops by 11 dB, a little ahead of the word, and comes back slowly.
+    # Under a voice the band drops by 6.5 dB, a little ahead of the word, and is back at once when it ends.
     speaking = np.zeros(size)
     for v in lines.values():
-        speaking[max(0, round((v["at"] - 0.12) * SR)) : round((v["end"] + 0.1) * SR)] = 1
+        speaking[max(0, round((v["at"] - 0.12) * SR)) : round((v["end"] + 0.02) * SR)] = 1
     step = 480
     env, now = np.zeros(size // step + 1), 0.0
     for i in range(len(env)):
         want = speaking[min(size - 1, i * step)]
-        now += (want - now) * (0.09 if want > now else 0.035)
+        now += (want - now) * (0.14 if want > now else 0.1)
         env[i] = now
     duck = np.interp(np.arange(size), np.arange(len(env)) * step, env)
-    out = said + music * (10 ** (-11 * duck / 20))[:, None] + noise * (10 ** (-6 * duck / 20))[:, None]
+    out = said + music * (10 ** (-6.5 * duck / 20))[:, None] + noise * (10 ** (-3 * duck / 20))[:, None]
     out[-round(1.5 * SR) :] *= np.linspace(1, 0, round(1.5 * SR))[:, None]
     gain = -14 - lufs(out)
     p = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-", "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:attack=4:release=70:level=0", str(AUDIO / "mix.wav")], input=out.astype(np.float32).tobytes())
     p.check_returncode()
     captions()
-    quiet = music[speaking == 0]
-    print(f"mix.wav {total:.2f} s, {gain:+.1f} dB; {len(cues)} cues; music where nobody speaks {20 * np.log10(np.sqrt(np.mean(quiet**2))):.1f} dB")
+    level = lambda x: 20 * np.log10(np.sqrt(np.mean(x**2)) + 1e-9)  # noqa: E731
+    bed = music * (10 ** (-6.5 * duck / 20))[:, None]
+    talking = speaking == 1
+    print(f"mix.wav {total:.2f} s, {gain:+.1f} dB; {len(cues)} cues; under the voices the band is {level(said[talking]) - level(bed[talking]):.1f} dB below them; between them it is {level(said[talking]) - level(bed[~talking]):.1f} dB below")
 
 
 def captions():
@@ -483,7 +683,9 @@ def captions():
     rows, who = [], None
     for name, v in lines.items():
         text, say = v["s"]["text"], v["s"].get("say", v["s"]["text"])
-        words, times = text.split(), [marks[name][k] for k in sorted(marks[name], key=int)]
+        acting = [m.span() for m in re.finditer(r"\[[^\]]*\]", say)]
+        words = text.split()
+        times = [marks[name][k] for k in sorted(marks[name], key=int) if not any(a <= int(k) < b for a, b in acting)]
         ratio = len(times) / len(words)
         pieces, now = [], []
         for i, w in enumerate(words):
@@ -498,7 +700,6 @@ def captions():
                 pieces[-1] += now
             else:
                 pieces.append(now)
-        assert say or text
         for k, piece in enumerate(pieces):
             start = v["at"] + times[min(len(times) - 1, round(piece[0] * ratio))]
             end = v["at"] + times[min(len(times) - 1, round(pieces[k + 1][0] * ratio))] - 0.04 if k + 1 < len(pieces) else v["end"] + 0.15
@@ -508,9 +709,11 @@ def captions():
             if len(line) > 44:
                 half = min((i for i, ch in enumerate(line) if ch == " "), key=lambda i: abs(i - len(line) / 2))
                 line = f"{line[:half]}\n{line[half + 1:]}"
-            rows.append(f"{len(rows) + 1}\n{stamp(start)} --> {stamp(end)}\n{line}\n")
+            rows.append([start, end, line])
+    for row, after in zip(rows, [*rows[1:], [total, 0, ""]], strict=True):  # long enough to read, and never two at once
+        row[1] = min(max(row[1], row[0] + 0.9), after[0] - 0.02)
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "the-sloppies.srt").write_text("\n".join(rows), encoding="utf-8")
+    (OUT / "the-sloppies.srt").write_text("\n".join(f"{i}\n{stamp(a)} --> {stamp(b)}\n{line}\n" for i, (a, b, line) in enumerate(rows, 1)), encoding="utf-8")
 
 
 main()
