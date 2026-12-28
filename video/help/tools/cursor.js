@@ -22,7 +22,9 @@
   function mount() {
     const root = document.createElement("div");
     root.setAttribute("aria-hidden", "true");
-    root.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
+    root.style.cssText =
+      "position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;background:none;overflow:visible;" +
+      "pointer-events:none;z-index:2147483647;";
     const arrow = document.createElement("div");
     arrow.innerHTML = SVG;
     arrow.style.cssText =
@@ -30,6 +32,21 @@
       "filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));transition:opacity .2s;";
     root.appendChild(arrow);
     document.documentElement.appendChild(root);
+    // A dialog opened as a modal is in the browser's top layer, over any z-index: the pointer goes there too, as
+    // a popover, and is put on top again whenever something else has opened.
+    root.popover = "manual";
+    let tops = "";
+    const raise = () => {
+      const now = [...document.querySelectorAll("dialog[open], [popover]:popover-open")].filter((el) => el !== root);
+      const key = now.map((el) => (el.__helpTop ??= Math.random())).join();
+      if (key === tops && root.matches(":popover-open")) return;
+      tops = key;
+      if (root.matches(":popover-open")) root.hidePopover();
+      root.showPopover();
+    };
+    raise();
+    addEventListener("toggle", (e) => e.target !== root && raise(), true);
+    new MutationObserver(raise).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
     let x = -100, y = -100;
     const place = () => (arrow.style.transform = `translate(${x - 3}px, ${y - 2}px)`);
     // One pointer on screen. This script runs in every frame, a view's sandboxed frame included, and each

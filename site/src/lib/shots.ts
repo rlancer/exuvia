@@ -50,6 +50,7 @@ export const DOCS_CROPS: Record<string, Crop> = {
   "data-tab": [256, 88, 844, 480],
   "data-table": [262, 88, 838, 520],
   files: [1106, 60, 334, 450],
+  folder: [262, 88, 838, 380],
   "data-sources": [262, 88, 838, 570],
   notebook: [230, 88, 620, 560],
   "docs-tab": [236, 88, 850, 590],

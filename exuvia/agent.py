@@ -24,7 +24,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, AsyncIterator, NamedTuple
 
-from . import asked, auth, datafiles, docs, feedback, shown, timeline
+from . import asked, auth, datafiles, docs, feedback, folders, shown, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
 from .llm import DYNAMIC_SYSTEM_SPLIT, AnthropicProvider, OpenAICompatProvider, Provider, resolve_provider
@@ -695,6 +695,26 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "input_schema": {
             "type": "object",
             "properties": {"path": {"type": "string", "description": "e.g. data/orders.csv"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "read_source_file",
+        "read_only": True,
+        "editor_only": True,
+        "handler": "_tool_read_source_file",
+        "description": (
+            "Read what people uploaded to a folder of files (a node with `files=True`). `folder` alone lists its files; "
+            "with `name`, the text of one, by page (`from_page` for more), or a spreadsheet's sheets, column types and "
+            "first rows (`sheet`). Do this before writing a node that reads the folder."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "folder": {"type": "string"}, "name": {"type": "string", "description": "e.g. rates.xlsx"},
+                "sheet": {"type": "string"}, "from_page": {"type": "integer"},
+            },
+            "required": ["folder"],
             "additionalProperties": False,
         },
     },
@@ -1994,6 +2014,18 @@ class Agent:
         if len(shown) < len(hits):
             text += f"\n(the first {len(shown)} of {len(hits)} returned hits; narrow `filters` or reduce `limit`)"
         return True, text, {}
+
+    async def _tool_read_source_file(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        try:
+            said = await asyncio.to_thread(
+                folders.read_for_agent, self.ws, str(args.get("folder") or ""), args.get("name"),
+                sheet=args.get("sheet"), from_page=int(args.get("from_page") or 1),
+            )
+        except KeyError as e:
+            return False, f"{e.args[0]}. Folders of files here: {', '.join(folders.folder_names(self.ws)) or 'none'}.", {}
+        except (ValueError, LookupError) as e:
+            return False, str(e), {}
+        return True, json.dumps(said, ensure_ascii=False, default=str), {}
 
     async def _tool_read_data_file(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         root = self.ws.project.root

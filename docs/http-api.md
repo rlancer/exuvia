@@ -6,7 +6,7 @@ headlessly or iframe the UI:
 | Route | |
 |---|---|
 | `GET /api/project` | graph + per-node status, and every view with its state (`?params={...}` for one parameter set) |
-| `GET /api/config` | `{ai_enabled, model, project, executor, scheduler, version}`: whether the agent has a model and which, the project's name, the executor's kind and the scheduler (`internal` or `external`) |
+| `GET /api/config` | `{ai_enabled, model, project, executor, scheduler, version, file_max_bytes}`: whether the agent has a model and which, the project's name, the executor's kind, the scheduler (`internal` or `external`) and the biggest file a folder takes |
 | `PATCH /api/project` | rename (`name`: one line, at most 100 characters; empty goes back to the id), say what it is about (`description`: at most 500 characters; `tags`: the whole list, at most 12 of 30 characters; empty takes them out), set the timezone |
 | `GET /api/params`, `PUT/DELETE /api/params/{name}` | run parameters and the values that have run |
 | `GET /api/env` | the project's environment variables, the requests to set one and the proposed changes waiting for approval (`{variables: [{name, secret, value, readable, updated_at, updated_by}], requests: [{name, reason, origin, at}], changes: [{name, value, current, source?, reason, origin, at}]}`); a secret's `value` is always `null`, and `readable` is false for one the server cannot decrypt |
@@ -42,6 +42,16 @@ headlessly or iframe the UI:
 | `POST /api/nodes` | create from a template |
 | `POST /api/nodes/{name}/run` | run a node; `{"wait": seconds}` waits and returns the same report the agent's `run_node` gets (status, error + log tail, or schema, rows and first rows; `running: true` if still going) |
 | `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body (or empty when `?drop_partitions=` is given), `?params=` a JSON object, `?note=` a line for the log, `?drop_partitions=` a JSON array of partition values to remove on a partitioned push node, `?cascade=false` to start nothing downstream (see [Push nodes](push-nodes.md)); when the output is new, `cascade` in the answer lists what it started, `up_to_date` and `already_running` what it left alone, as for `POST /api/cascade`; when the data is what was there already (`receipt.changed` is false), nothing is started and all three are empty; 422 when the data can't be read |
+| `POST /api/folders` | make a folder of files, `{name, description}`: a node with `files=True` (see [Files](files.md)) |
+| `GET /api/folders/{name}` | its files, each with its `versions`, what `read_by`, and what was taken out but is kept for earlier runs |
+| `DELETE /api/folders/{name}` | take back a folder nothing was ever added to; 400 when it has or had a file, or a node reads it |
+| `POST /api/folders/{name}/check` | what adding files would do, before any is sent: `{files: [{name, size, sha256}]}` answers a `status` for each, `new`, `changed`, `same` or, without a `sha256`, `unknown` |
+| `POST /api/folders/{name}/files?filename=` | upload one file, the request's body, to be added by `change`; 413 over `EXUVIA_FILE_MAX_MB` |
+| `POST /api/folders/{name}/change` | `{add: [{id, keep_both}], remove: [names], cascade}`: add uploaded files and take others out, as one new version of the folder; the second of two files with one name is kept beside the first, as `name (2)` |
+| `POST /api/folders/{name}/discard` | `{ids}`: give up uploads that were not added; those left alone go after a day |
+| `POST /api/folders/{name}/erase` | `{name, cascade}`: delete a file and all its versions for good, for earlier runs too |
+| `GET /api/folders/{name}/table?file=&sheet=` | a spreadsheet of the folder as a table: its `sheets`, `columns` and first `rows` |
+| `POST /api/folders/{name}/table`, `POST /api/folders/{name}/text` | make the node that reads one spreadsheet, `{file, sheet, name}`, or the text of every file, `{name}` |
 | `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh, `already_running` what a run already going brings up to date (`{node: run id}`); with `wait`, reports as `POST /api/run` does |
 | `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP. `topics` names its parts, `?topic=` returns one of them, and `brief` is the few lines an MCP client gets as it connects |

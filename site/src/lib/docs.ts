@@ -124,6 +124,13 @@ const PAGES: PageSpec[] = [
     summary: "Report structured in-node progress with exuvia.progress() for views and the workbench, out-of-band across local and remote execution.",
   },
   {
+    slug: "files",
+    group: "Connecting data",
+    source: { doc: "files.md" },
+    title: "Files",
+    summary: "Drop PDFs, spreadsheets and documents on the workbench: kept once per project with their versions, read as tables, searched by page, and read again only when they change.",
+  },
+  {
     slug: "data-sources",
     group: "Connecting data",
     source: { doc: "data-sources.md" },
@@ -337,8 +344,16 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "files",
       after: "The workbench's side panel has three tabs",
-      alt: "The Files tab of the side panel: nodes/, lib/ and views/vol_board/ as one tree. lib/stats.py is open in place of the graph, used by rolling_vol.",
-      caption: "The Files tab, with a helper picked. It opens in place of the graph, with the nodes that import it.",
+      alt: "The Code tab of the side panel: nodes/, lib/ and views/vol_board/ as one tree. lib/stats.py is open in place of the graph, used by rolling_vol.",
+      caption: "The Code tab, with a helper picked. It opens in place of the graph, with the nodes that import it.",
+    },
+  ],
+  files: [
+    {
+      shot: "folder",
+      after: "Folders are at the top of the **Data** tab",
+      alt: "The folder contracts in the Data tab: its files with their length, size and when they were added, one of them on its second version, read by contracts_text and freight_rates.",
+      caption: "A folder's page: its files and their versions, what reads it, and a search over what the files say.",
     },
   ],
   "data-sources": [

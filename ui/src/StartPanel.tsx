@@ -11,15 +11,17 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Mark } from "./Brand";
 import { STARTERS } from "./chat";
-import { IconCode, IconLayers, IconSpark } from "./icons";
+import { pickFiles } from "./folders";
+import { IconCode, IconLayers, IconSpark, IconUpload } from "./icons";
 
 /** Where the project's conversation with the agent is: none yet, in sight beside this, or saved with its panel closed. */
 export type StartChat = "none" | "open" | "closed";
 
 /**
  * The main area of a project with nothing in it, in place of the canvas and
- * the inspector: one question, the agent's box to answer it in, and the two
- * ways to start without the agent. The first node (or view) brings the
+ * the inspector: one question, the agent's box to answer it in, and the
+ * ways to start without the agent: files (dropped anywhere, too), a step, a
+ * data source. The first node (or view) brings the
  * workbench.
  */
 export function StartPanel(props: {
@@ -31,6 +33,7 @@ export function StartPanel(props: {
   onOpenAgent: () => void;
   onNewNode: () => void;
   onSources: () => void;
+  onFiles: (files: File[]) => void;
 }) {
   const { canEdit, aiOn, chat } = props;
   const [input, setInput] = useState("");
@@ -69,10 +72,11 @@ export function StartPanel(props: {
         <VStack gap={2} hAlign="center">
           {aiOn && (
             <Text type="supporting" color="secondary">
-              Or start yourself
+              Or start yourself: drop files here, or
             </Text>
           )}
           <HStack gap={2} wrap="wrap" hAlign="center">
+            <Button label="Add files" icon={<IconUpload />} onClick={() => pickFiles(props.onFiles)} />
             <Button variant={lead ? "primary" : "secondary"} label="Python or SQL step" icon={<IconCode />} onClick={props.onNewNode} />
             <Button label="Connect a data source" icon={<IconLayers />} onClick={props.onSources} />
           </HStack>

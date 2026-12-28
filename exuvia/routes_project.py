@@ -22,6 +22,7 @@ from .npm import NpmError
 from .packages import PackagesError
 from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
 from .routes_base import Ctx, EnvChangeApprove, EnvVarReq, FileWrite, _need
+from .source_files import upload_max_bytes
 from .store import clean_origin
 from .workspace import Workspace, scheduler_mode
 
@@ -140,6 +141,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             "executor": type(ctx.ws.executor).__name__,
             "scheduler": scheduler_mode(),
             "version": __version__,
+            "file_max_bytes": upload_max_bytes(),
         }
 
     @r.get("/access")

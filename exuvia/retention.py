@@ -312,6 +312,11 @@ def _analyze(
         if r.get("version") is not None and r["version"] > 0:
             kept_versions_by_group.setdefault((r["node"], r.get("params_key") or ""), set()).add(int(r["version"]))
 
+    # Files are shared by what they contain (folders.py), so an upload waiting to
+    # be added, or in a run that failed, may be all that needs the bytes.
+    kept_non_part.update(
+        sf["rel_path"] for sf in sf_rows if sf.get("expired_at") is None and sf["run_id"] not in expiring_ids
+    )
     still_used = kept_non_part | kept_part_chunks
 
     cand_non_part: set[str] = set()

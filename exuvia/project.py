@@ -167,6 +167,9 @@ class Node:
     # Its output is uploaded (``exuvia push``), never computed here: for data
     # only another machine has or can read, such as a licensed terminal's.
     push: bool = False
+    # A folder of files people add in the workbench (folders.py): a push node
+    # whose output lists them, one row a file.
+    files: bool = False
     # Optional declared table schema ({column: type_name}) checked on push (#740).
     schema: dict[str, str] | None = None
     # The label of the runners (``exuvia runner --label``) that run it on
@@ -1369,6 +1372,10 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
                 if not isinstance(value, bool):
                     raise ValueError(f"`push` must be True or False, not {value!r}.")
                 node.push = value
+            elif kw.arg == "files":
+                if not isinstance(value, bool):
+                    raise ValueError(f"`files` must be True or False, not {value!r}.")
+                node.files = value
             elif kw.arg == "schema":
                 node.schema = _schema_value(value)
             elif kw.arg == "runs_on":
@@ -1394,6 +1401,8 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
                     "`attach` is for SQL nodes: a Python node attaches with DuckDB itself "
                     "(`con = duckdb.connect(); con.execute(\"ATTACH ...\")`), reading secrets from os.environ."
                 )
+    if node.files:
+        _check_files(node)
     _check_key(node)
     if node.push:
         _check_push(node)
@@ -1452,6 +1461,24 @@ def _schema_value(value: Any) -> dict[str, str] | None:
             raise ValueError("`schema` cannot be empty.")
         return out
     raise ValueError("`schema` must be a dict of {column: type} or a list of column names.")
+
+
+def _check_files(node: Node) -> None:
+    """A folder of files: its output is the list of what people added to it
+    (folders.py), so nothing else decides what that table holds. It is a push
+    node in everything else: never run here, no upstream nodes, no schedule."""
+    set_too = [
+        name for name, on in (
+            ("params", node.params), ("partition_by", node.partition_by), ("key", node.key), ("merge", node.merge),
+            ("schema", node.schema), ("search", node.search), ("runs_on", node.runs_on),
+        ) if on
+    ]
+    if set_too:
+        raise ValueError(
+            f"A folder of files (`files=True`) lists the files people add to it, so it can't have {', '.join(set_too)}. "
+            "Put that on a node that reads the folder."
+        )
+    node.push = True
 
 
 def _check_push(node: Node) -> None:

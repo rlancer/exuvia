@@ -114,11 +114,13 @@ def test_mcp_offers_only_what_the_lock_allows(hub):
 def test_allowed_paths():
     for method, rest in [("GET", "/nodes/x"), ("POST", "/nodes/x/run"), ("POST", "/run"), ("POST", "/runs/r1/cancel"),
                          ("POST", "/backfill"), ("DELETE", "/backfill"), ("POST", "/query"), ("POST", "/views/v/refresh"),
-                         ("POST", "/agent"), ("DELETE", "/agent/s1"), ("POST", "/tools/write_node"), ("POST", "/schedule/tick")]:
+                         ("POST", "/agent"), ("DELETE", "/agent/s1"), ("POST", "/tools/write_node"), ("POST", "/schedule/tick"),
+                         ("POST", "/folders/f/files"), ("POST", "/folders/f/change"), ("POST", "/folders/f/erase")]:
         assert locks.allows(method, rest), (method, rest)
     for method, rest in [("PUT", "/nodes/x"), ("POST", "/nodes"), ("DELETE", "/nodes/x"), ("PATCH", "/project"),
                          ("POST", "/nodes/x/schedule"), ("POST", "/code/tags"), ("POST", "/nodes/x/restore"),
-                         ("PUT", "/views/v/files/a.tsx"), ("POST", "/npm"), ("PUT", "/packages/manifest")]:
+                         ("PUT", "/views/v/files/a.tsx"), ("POST", "/npm"), ("PUT", "/packages/manifest"),
+                         ("POST", "/folders"), ("DELETE", "/folders/f"), ("POST", "/folders/f/table"), ("POST", "/folders/f/text")]:
         assert not locks.allows(method, rest), (method, rest)
 
 

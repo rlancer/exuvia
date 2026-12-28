@@ -620,7 +620,7 @@ const NodeCell = memo(function NodeCell(props: {
   const prog = node.state === "running" ? node.progress ?? null : null;
   const hasTotal = prog !== null && prog.total !== null && prog.total > 0;
   const problem = node.parse_error || (node.state === "failed" || node.state === "error" ? node.reason : null);
-  const meta = [node.rows != null ? `${fmtNum(node.rows)} rows` : null, node.output_kind === "multi" ? `${node.schema?.length ?? 0} outputs` : null].filter(Boolean);
+  const meta = [node.rows != null ? `${fmtNum(node.rows)} ${node.files ? "files" : "rows"}` : null, node.output_kind === "multi" ? `${node.schema?.length ?? 0} outputs` : null].filter(Boolean);
   const finished = !busy && !!node.finished_at;
   const ref = (e: HTMLElement | null) => {
     setEl(e);
@@ -642,7 +642,7 @@ const NodeCell = memo(function NodeCell(props: {
         <span {...stylex.props(styles.name)} title={node.name}>
           {node.name}
         </span>
-        <Badge label={node.kind === "python" ? "py" : "sql"} />
+        <Badge label={node.files ? "files" : node.kind === "python" ? "py" : "sql"} />
         <Text type="supporting" weight="medium" xstyle={statusText[status]}>
           {node.state}
         </Text>
@@ -655,14 +655,16 @@ const NodeCell = memo(function NodeCell(props: {
         {canRun && (
           <HStack gap={1} vAlign="center">
             {canEdit && <Button size="sm" variant="ghost" label="Edit" icon={<IconCode />} tooltip="Change its code in the inspector" onClick={() => onEdit(node.name)} />}
-            <Button
-              size="sm"
-              label={busy ? "Running…" : "Run"}
-              icon={busy ? undefined : <IconPlay size={11} />}
-              isDisabled={busy || !!node.parse_error}
-              tooltip="Run this node (and what is stale upstream of it)"
-              onClick={() => api.run(node.name).catch(failed(`Couldn't run ${node.name}`))}
-            />
+            {!node.files && (
+              <Button
+                size="sm"
+                label={busy ? "Running…" : "Run"}
+                icon={busy ? undefined : <IconPlay size={11} />}
+                isDisabled={busy || !!node.parse_error}
+                tooltip="Run this node (and what is stale upstream of it)"
+                onClick={() => api.run(node.name).catch(failed(`Couldn't run ${node.name}`))}
+              />
+            )}
           </HStack>
         )}
       </div>

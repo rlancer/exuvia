@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import zipfile
 from contextlib import asynccontextmanager
@@ -42,13 +43,14 @@ from . import __version__, envvars
 from .envvars import EnvError
 from .executor import POOL_HEADER, CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip, pack_manifest_bundle
 from .project import MAX_TIMEOUT, NODE_NAME
-from .source_files import MAX_SOURCE_FILE_BYTES, STORED_NAME
+from .source_files import STORED_NAME, upload_max_bytes
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 BUNDLE_ID = re.compile(r"^[0-9a-f]{24}$")
 CHUNK_ID = re.compile(r"^[0-9a-f]{16}$")
 FILE_ID = re.compile(r"^exf_[0-9a-f]{16}$")
 RUN_TTL_S = 2 * 3600
+FILE_WAIT_S = 600.0  # for a source file to come from the hub
 
 
 def _timeout(value: Any) -> float | None:
@@ -76,6 +78,7 @@ def create_executor_app() -> FastAPI:
     local = LocalExecutor(base, workers, packages_dir=base / "packages")
     slots = asyncio.Semaphore(workers)
     results: dict[str, dict[str, Any]] = {}
+    not_had: dict[tuple[str, str], str] = {}  # (run, source file): why the hub could not send it
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -136,7 +139,7 @@ def create_executor_app() -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict[str, Any]:
-        return {"ok": True, "version": __version__, "workers": workers, "auth": bool(token), "chunks": True, "pool": pool}
+        return {"ok": True, "version": __version__, "workers": workers, "auth": bool(token), "chunks": True, "files_on_ask": True, "pool": pool}
 
     @app.post("/v1/chunks/missing", dependencies=[Depends(auth)])
     async def missing_chunks(request: Request) -> dict[str, Any]:
@@ -261,23 +264,30 @@ def create_executor_app() -> FastAPI:
             raise HTTPException(400, "bad input file id")
         d.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".incoming-")
-        size = 0
+        size, limit = 0, upload_max_bytes()
         try:
             with os.fdopen(fd, "wb") as out:
                 async for part in request.stream():
                     if part:
                         size += len(part)
-                        if size > MAX_SOURCE_FILE_BYTES:
-                            raise HTTPException(
-                                413,
-                                f"input file exceeds maximum size ({MAX_SOURCE_FILE_BYTES // (1 << 20)} MB)",
-                            )
+                        if size > limit:
+                            raise HTTPException(413, f"input file exceeds maximum size ({limit // (1 << 20)} MB)")
                         out.write(part)
             os.replace(tmp, target)
         except BaseException:
             if os.path.exists(tmp):
                 os.unlink(tmp)
             raise
+        return {"ok": True}
+
+    @app.post("/v1/runs/{run_id}/input-files/{file_id}/failed", dependencies=[Depends(auth)])
+    async def input_file_failed(run_id: str, file_id: str, request: Request) -> dict[str, Any]:
+        """A file the node asked for can't be had: why."""
+        if not RUN_ID.fullmatch(run_id):
+            raise HTTPException(400, "bad run id")
+        body = await request.json()
+        if FILE_ID.fullmatch(file_id) and isinstance(body, dict):
+            not_had[(run_id, file_id)] = str(body.get("error") or "it is not available")[:300]
         return {"ok": True}
 
     @app.post("/v1/runs/{run_id}", dependencies=[Depends(auth)])
@@ -330,12 +340,15 @@ def create_executor_app() -> FastAPI:
         for fid, meta in raw_input_files.items():
             if not isinstance(fid, str) or not FILE_ID.fullmatch(fid) or not isinstance(meta, dict):
                 raise HTTPException(400, "bad input file spec")
-            f = (input_files_dir / fid).resolve()
-            if not f.is_relative_to(input_files_dir) or not f.is_file():
+            f = os.path.realpath(os.path.join(input_files_dir, fid))
+            if not f.startswith(f"{input_files_dir}{os.sep}"):
+                raise HTTPException(400, "bad input file spec")
+            here = os.path.isfile(f)
+            if not here and not meta.get("on_ask"):
                 raise HTTPException(409, f"input file {fid} not uploaded")
             input_files[fid] = {
-                **{k: v for k, v in meta.items() if k != "path"},
-                "path": str(f),
+                **{k: v for k, v in meta.items() if k not in ("path", "on_ask")},
+                "path": f if here else None,
             }
         params = spec.get("params") or {}
         if not isinstance(params, dict) or not all(NODE_NAME.match(str(k)) for k in params):
@@ -360,6 +373,20 @@ def create_executor_app() -> FastAPI:
         def on_progress(progress: dict[str, Any]) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, json.dumps({"type": "progress", "progress": progress}) + "\n")
 
+        over = threading.Event()
+
+        def fetch_file(fid: str) -> str:
+            """Ask the hub, which reads this run's stream, for a file the node opened."""
+            f = input_files_dir / fid
+            loop.call_soon_threadsafe(queue.put_nowait, json.dumps({"type": "file", "id": fid}) + "\n")
+            until = time.monotonic() + FILE_WAIT_S
+            while not f.is_file():
+                if (why := not_had.pop((run_id, fid), None)) is not None:
+                    raise FileNotFoundError(why)
+                if over.wait(0.05) or time.monotonic() > until:
+                    raise FileNotFoundError(f"source file {fid} did not arrive from the hub")
+            return str(f)
+
         req = ExecRequest(
             run_id=run_id,
             node=spec["node"],
@@ -369,6 +396,8 @@ def create_executor_app() -> FastAPI:
             out_dir=rd / "out",
             inputs=inputs,
             input_files=input_files,
+            fetch_file=fetch_file,
+            code=spec.get("code") if isinstance(spec.get("code"), str) else None,
             params=params,
             env=env,
             partition_by=spec.get("partition_by") if isinstance(spec.get("partition_by"), str) else None,
@@ -387,6 +416,7 @@ def create_executor_app() -> FastAPI:
             try:
                 return local.execute(req, log)
             finally:
+                over.set()
                 log.close()  # on this thread, so the tail is queued before the result
 
         async def work() -> None:

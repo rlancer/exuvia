@@ -1,0 +1,22 @@
+{
+  "title": "Work with your files",
+  "docs": "files",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, as in the other films. The companies and figures are invented (samples.mjs), and video.mjs stops a take that shows others.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Drop your files", "pad": 0.4, "text": "Contracts, rates, a scan or two. Your files can be part of an exuvia project."},
+    {"id": "drop", "pad": 0.4, "text": "Just drop the whole folder on it. You see what's going in before anything is sent. Give it a name, and add them."},
+    {"id": "next", "chapter": "Put them to work", "pad": 0.4, "text": "Then it asks what you'd like to do with them. It also points out that one is a scan, with no text to read."},
+    {"id": "sheet", "pad": 0.5, "text": "Let's start with the workbook. Pick a sheet, check the rows, and it's a table."},
+    {"id": "text", "pad": 0.4, "text": "Next, make the documents searchable."},
+    {"id": "search", "pad": 0.7, "text": "Now look for a phrase, and you get every page it's on. Norrvik wants sixty days of notice."},
+    {"id": "later", "chapter": "When a file changes", "pad": 0.5, "text": "A month later, that contract is amended. Drop the same folder again. Four files are already here, so only the new version is added."},
+    {"id": "again", "pad": 0.6, "text": "Search once more, and it says ninety."},
+    {"id": "ask", "chapter": "Ask about them", "pad": 0.3, "text": "You can ask the agent, too. Which contract gives us the longest to pay?"},
+    {"id": "answer", "pad": 0.8, "text": "Halden Shipping, with forty-five days."},
+    {"id": "graph", "chapter": "What was built from what", "pad": 0.6, "text": "And it's all on the graph: your folder, and what's built from it. When that one contract changed, it was the only file read again."},
+    {"id": "outro", "pad": 0.6, "text": "So, what's in your folder?"}
+  ]
+}

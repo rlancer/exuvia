@@ -56,6 +56,7 @@ from .routes_mirrors import _mirror_routes
 from .routes_auth import _browser_open, _install_common, _operator_or_admin, _token_ok
 from .routes_base import Ctx, _AppContextMiddleware, _StateProxy, _origin, current_state, state_call
 from .routes_data import QueryReq, _deny_link_if_policy_protected, data_routes, query_routes
+from .routes_folders import folder_routes
 from .routes_hub import _hub_routes, _visible_projects_for
 from .integrations import IntegrationStore
 from .isolation import Isolation
@@ -170,6 +171,7 @@ def project_router(
     # within an area the order is as it always was.
     project_routes(r, get_ctx)
     run_routes(r, get_ctx)
+    folder_routes(r, get_ctx)
     data = data_routes(r, get_ctx)
     view_routes(r, get_ctx, data, cache=view_cache)
 

@@ -31,6 +31,7 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { movedFrom, usePersisted } from "./ui/usePersisted";
 import type { GraphNode, NodeStage, Project, ProjectView } from "./api";
+import { filesText } from "./folders";
 import { ago, fmtNum, summary, until } from "./util";
 import { formatRunProgress } from "./runProgress";
 import { IconClock, IconCollapse, IconContents, IconLayers, IconPost, IconUncollapse, IconWindow } from "./icons";
@@ -78,7 +79,7 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
         <span {...stylex.props(styles.name)} title={g.name}>{g.name}</span>
         {unsaved && <StatusDot variant="accent" label="Unsaved changes" tooltip="Unsaved changes" />}
         <span {...stylex.props(styles.kind)}>
-          <Badge label={g.kind === "python" ? "py" : "sql"} />
+          <Badge label={g.files ? "files" : g.kind === "python" ? "py" : "sql"} />
         </span>
       </div>
       {g.description ? <div {...stylex.props(styles.desc)}>{summary(g.description)}</div> : null}
@@ -89,7 +90,7 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
       )}
       <div {...stylex.props(styles.meta)}>
         <span {...stylex.props(styles.state, statusText[status])}>{g.state}</span>
-        {g.rows != null && <span>{fmtNum(g.rows)} rows</span>}
+        {g.rows != null && <span>{g.files ? filesText(g.rows) : `${fmtNum(g.rows)} rows`}</span>}
         {g.output_kind === "multi" ? (
           <span title={(g.schema ?? []).map((p) => p.name).join(", ")}>{g.schema?.length ?? 0} outputs</span>
         ) : (

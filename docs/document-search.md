@@ -19,7 +19,8 @@ question ──▶ asked ────┘
 
 ## Before you start
 
-- Put some PDFs in `data/documents/`.
+- Put some PDFs in `data/documents/`. (To search documents you drop on the
+  workbench, by their words and with no code, see [Files](files.md).)
 - Add `pypdf` and `openai` to the project's [packages](packages.md).
 - Save a key: `exuvia env set OPENROUTER_API_KEY`. It pays for the embeddings
   and the answers, and the text of your documents is sent to the model

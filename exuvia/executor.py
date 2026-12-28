@@ -149,8 +149,10 @@ class ExecRequest:
     out_dir: Path  # where the artifact must end up (control-plane side)
     inputs: dict[str, dict[str, Any]] = field(default_factory=dict)  # dep -> {path, kind, artifact_id}
     # Allowed upstream source files (exuvia.open_file / exuvia.read_file, #852):
-    # file_id -> {path, filename, media_type, size, sha256}.
+    # file_id -> {path, filename, media_type, size, sha256}. ``path`` is None for one
+    # that is not on this machine: ``fetch_file`` gets it (its path) if the node opens it.
     input_files: dict[str, dict[str, Any]] = field(default_factory=dict)
+    fetch_file: Callable[[str], str] | None = None
     params: dict[str, Any] = field(default_factory=dict)  # the run parameters this node declared
     # The project's environment variables (envvars.py), set in the node's
     # process on top of the environment it starts with.
@@ -167,6 +169,8 @@ class ExecRequest:
     run_identity: dict[str, Any] | None = None
     # Seconds the attempt may take (the node's ``timeout``); None: RUN_TIMEOUT_S.
     timeout: float | None = None
+    # A hash of what the node's code does (its logic_hash), for exuvia.changed_files.
+    code: str | None = None
     # Whether the run was cancelled before its process started (the control
     # plane's view): checked before starting it, so a cancel that arrives
     # while inputs are read or packages install is not lost.
@@ -301,6 +305,40 @@ class _Output:
         return not left
 
 
+class FileFetcher:
+    """Gets the source files a running node opens that are not on this machine.
+    The node leaves ``<file id>.want`` in ``folder`` (exuvia.open_file) and
+    waits for ``<file id>.got``: the path, or why there is none."""
+
+    def __init__(self, folder: Path, req: ExecRequest):
+        self.folder, self.req = folder, req
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=2.0)
+
+    def _loop(self) -> None:
+        while not self._stop.wait(0.05):
+            for want in self.folder.glob("*.want"):
+                fid = want.stem
+                want.unlink(missing_ok=True)
+                try:
+                    if fid not in self.req.input_files or self.req.fetch_file is None:
+                        raise FileNotFoundError(f"source file {fid} is not available")
+                    answer = {"path": self.req.fetch_file(fid)}
+                except Exception as e:  # noqa: BLE001 - the node gets the reason
+                    answer = {"error": str(e)}
+                part = self.folder / f"{fid}.part"
+                with contextlib.suppress(OSError):  # the run is over and its folder gone
+                    part.write_text(json.dumps(answer), encoding="utf-8")
+                    part.replace(self.folder / f"{fid}.got")
+
+
 class LocalExecutor:
     def __init__(
         self, cwd: Path, workers: int, packages_dir: Path | None = None, pool: WarmPool | None = None,
@@ -386,6 +424,8 @@ class LocalExecutor:
                 "partitions": req.partitions,
                 "state": req.state,
                 "run_identity": req.run_identity,
+                "code": req.code,
+                "fetch_dir": tmp if any(not m.get("path") for m in req.input_files.values()) else None,
                 "duckdb_memory_limit": os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip() or None,
                 "out_dir": str(req.out_dir),
                 "result_path": str(result_path),
@@ -403,6 +443,9 @@ class LocalExecutor:
             watcher = ProgressWatcher(progress_path, req.on_progress) if req.on_progress is not None else None
             if watcher is not None:
                 watcher.start()
+            fetcher = FileFetcher(Path(tmp), req) if spec["fetch_dir"] else None
+            if fetcher is not None:
+                fetcher.start()
             with contextlib.suppress(OSError):
                 proc.stdin.write(f"{spec_path}\n".encode())
             with contextlib.suppress(OSError):
@@ -433,6 +476,8 @@ class LocalExecutor:
                     timer.cancel()
                 if watcher is not None:
                     watcher.stop()
+                if fetcher is not None:
+                    fetcher.stop()
                 with self._lock:
                     self._procs.pop(req.run_id, None)
 
@@ -617,6 +662,7 @@ class RemoteExecutor:
         self._bundle_cache: tuple[tuple, str, bytes] | None = None
         self._lock = threading.Lock()
         self._chunks_ok: bool | None = None
+        self._on_ask: bool | None = None  # whether it asks for source files as they are opened
 
     def start(self) -> None:
         pass
@@ -674,6 +720,32 @@ class RemoteExecutor:
                     self.http.put(f"/v1/chunks/{i}", content=f, headers={"Content-Length": str(size)}).raise_for_status()
         return ids
 
+    def _sends_on_ask(self) -> bool:
+        """Whether the executor asks for a source file when the node opens it."""
+        if self._on_ask is None:
+            try:
+                self._on_ask = bool(self.http.get("/healthz").json().get("files_on_ask"))
+            except Exception:  # noqa: BLE001 - an executor that doesn't say so is sent every file first
+                return False
+        return self._on_ask
+
+    def _send_file(self, req: ExecRequest, fid: str) -> None:
+        path = req.input_files[fid].get("path") or (req.fetch_file(fid) if req.fetch_file else None)
+        if not path:
+            raise FileNotFoundError(f"source file {fid} is not available")
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            self.http.put(
+                f"/v1/runs/{req.run_id}/input-files/{fid}", content=f, headers={"Content-Length": str(size)}
+            ).raise_for_status()
+
+    def _answer_file(self, req: ExecRequest, fid: str) -> None:
+        """Send a file the node is waiting for, or say why it can't be had."""
+        try:
+            self._send_file(req, fid)
+        except Exception as e:  # noqa: BLE001 - the node gets the reason, and may go on without the file
+            self.http.post(f"/v1/runs/{req.run_id}/input-files/{fid}/failed", json={"error": str(e)[:300]}).raise_for_status()
+
     def execute(self, req: ExecRequest, on_log: LogFn) -> ExecResult:
         if self.pool and (why := self.check()):
             return ExecResult(
@@ -717,12 +789,11 @@ class RemoteExecutor:
                             self.http.put(
                                 f"/v1/runs/{req.run_id}/inputs/{dep}", content=f, headers={"Content-Length": str(size)}
                             ).raise_for_status()
-            for fid, meta in req.input_files.items():
-                with open(meta["path"], "rb") as f:
-                    size = os.fstat(f.fileno()).st_size
-                    self.http.put(
-                        f"/v1/runs/{req.run_id}/input-files/{fid}", content=f, headers={"Content-Length": str(size)}
-                    ).raise_for_status()
+            # A file goes there when the node opens it; an older executor takes them all first.
+            on_ask = bool(req.input_files) and self._sends_on_ask()
+            if not on_ask:
+                for fid in req.input_files:
+                    self._send_file(req, fid)
             spec = {
                 "bundle": digest,
                 "node": req.node,
@@ -741,9 +812,10 @@ class RemoteExecutor:
                     for d, i in req.inputs.items()
                 },
                 "input_files": {
-                    fid: {k: v for k, v in meta.items() if k != "path"}
+                    fid: {**{k: v for k, v in meta.items() if k != "path"}, **({"on_ask": True} if on_ask else {})}
                     for fid, meta in req.input_files.items()
                 },
+                "code": req.code,
                 "params": req.params,
                 "env": req.env,
                 "partition_by": req.partition_by,
@@ -771,6 +843,8 @@ class RemoteExecutor:
                     elif ev["type"] == "progress" and req.on_progress is not None:
                         if isinstance(ev.get("progress"), dict):
                             req.on_progress(ev["progress"])
+                    elif ev["type"] == "file" and ev.get("id") in req.input_files:  # only what the run was given
+                        self._answer_file(req, ev["id"])
                     elif ev["type"] == "result":
                         result = ev["result"]
             if result is None:

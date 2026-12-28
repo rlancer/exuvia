@@ -1618,6 +1618,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_RUNNER_INPUT_MAX_KB` | 1024 | the most the JSON inputs of one run of a `runs_on` node may be together (see "Runners") |
 | `EXUVIA_BUNDLE_MAX_MB` | 50 | max project size shipped to a remote executor |
 | `EXUVIA_PUSH_MAX_MB` | 1024 | the largest upload a push node takes (see [Push nodes](push-nodes.md)) |
+| `EXUVIA_FILE_MAX_MB` | 500 | the largest file a person may add to a folder of files (see [Files](files.md)) |
 | `EXUVIA_AGENT_PACKAGES` | `ask` | what the agent may do with packages: `ask` (requests wait for a person to approve them), `install`, or `off` (see "Packages") |
 | `EXUVIA_PACKAGES_CONCURRENCY` | 2 | package installs that run at once (a hub starting with many projects to install) |
 | `EXUVIA_PACKAGES_TIMEOUT` | 900 | seconds before a package install is stopped |

@@ -19,12 +19,13 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type GraphNode } from "./api";
 import { useAccess } from "./Access";
 import { onPageEvent } from "./pageEvents";
+import { pickFiles } from "./folders";
 import { createChatSession, mergeDraft, type ChatSessionDeps, type PendingPrompt } from "./agentSession";
 import { agentPlaceholder, agentSuggestions, approvedText, blocks, chatKey, requestsOf, usageText, type Item, type Usage } from "./chat";
 import { useAsked } from "./asked";
 import { AgentMcpDialog } from "./AgentMcp";
 import type { OnScreen } from "./onScreen";
-import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSpark, IconWindow } from "./icons";
+import { IconChevronRight, IconClock, IconCode, IconPlug, IconPlus, IconUpload, IconSpark, IconWindow } from "./icons";
 import { stepDetail, toolLabel, type ToolStep } from "./toolWords";
 import { ago } from "./util";
 import { Markdown } from "./ui/Markdown";
@@ -107,7 +108,7 @@ function keepChat(id: string | null) {
   }
 }
 
-/** What the side panel shows: the agent's chat, the project's files or its code history. */
+/** What the side panel shows: the agent's chat, the project's code (`files`) or its history. */
 export type SideTab = "agent" | "files" | "history";
 
 /** What the conversation has used, in one quiet line that opens to the figures. */
@@ -141,7 +142,7 @@ function UsageLine({ usage }: { usage: Usage }) {
 }
 
 /**
- * The side panel: the agent's chat, the project's files and its code
+ * The side panel: the agent's chat, the project's code and its
  * history, one tab each. On a narrow window (`sheet`) it is a sheet over
  * the main area.
  */
@@ -163,6 +164,8 @@ export function SidePanel({
   agent = true,
   pendingPrompt,
   onPromptTaken,
+  draft,
+  onFiles,
   takeFocus,
 }: {
   enabled: boolean;
@@ -180,7 +183,7 @@ export function SidePanel({
   sheet?: boolean;
   tab: SideTab;
   onTab?: (tab: SideTab) => void;
-  /** The Files and History tabs' contents; without them the panel is the chat alone (a view shown as an app). The chat stays mounted under them, so a reply keeps streaming. */
+  /** The Code and History tabs' contents; without them the panel is the chat alone (a view shown as an app). The chat stays mounted under them, so a reply keeps streaming. */
   files?: ReactNode;
   history?: ReactNode;
   /** Whether this page has the Agent tab: not for a viewer of a shared project (editors on a locked project still get its read and run tools). */
@@ -188,6 +191,10 @@ export function SidePanel({
   /** A prompt queued from elsewhere (Ctrl+K, StartPanel, Inspector), sent once the panel is ready. */
   pendingPrompt?: PendingPrompt | null;
   onPromptTaken?: (id: number) => void;
+  /** Words put in the box for the person to go on from, once per id: which files they dropped here. */
+  draft?: PendingPrompt | null;
+  /** Files chosen to ask about: they are added to the project, then named in the box. Not given: no such button. */
+  onFiles?: (files: File[]) => void;
   /** Opened by a button that is gone now: the focus goes to the panel, not to the top of the page. */
   takeFocus?: boolean;
 }) {
@@ -265,6 +272,15 @@ export function SidePanel({
     if (!pendingPrompt || !enabled || !agent || !ready || opening) return;
     void chat.deliver(pendingPrompt, onPromptTaken);
   }, [chat, pendingPrompt, onPromptTaken, enabled, agent, ready, opening]);
+
+  const drafted = draft?.id;
+  useEffect(() => {
+    if (!draft) return;
+    setInput((cur) => mergeDraft(cur, draft.text));
+    panel.current?.querySelector<HTMLElement>("[role=textbox]")?.focus();
+    // Once for each: what it says does not change after.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drafted]);
 
   // What was just asked is in view, also when the chat was scrolled up (to look at a chart, say).
   // ChatLayout follows its newest message until someone scrolls away, and only its own button
@@ -348,7 +364,7 @@ export function SidePanel({
                 endContent={news ? <StatusDot variant="accent" isPulsing={busy} label={busy ? "The agent is working" : "New in the chat"} /> : undefined}
               />
             )}
-            <Tab value="files" label="Files" icon={<IconFolder />} isLabelHidden={tab !== "files"} />
+            <Tab value="files" label="Code" icon={<IconCode />} isLabelHidden={tab !== "files"} />
             <Tab value="history" label="History" icon={<IconClock />} isLabelHidden={tab !== "history"} />
           </TabList>
         ) : (
@@ -386,7 +402,7 @@ export function SidePanel({
       {tab === "files" && files}
       {tab === "history" && history}
       {/* The chat stays mounted under the other tabs, so a reply keeps streaming. */}
-      <div {...stylex.props(styles.body, (tab !== "agent" || !agent) && styles.hidden)}>
+      <div data-drop="agent" {...stylex.props(styles.body, (tab !== "agent" || !agent) && styles.hidden)}>
         {!enabled ? (
           <AgentOff />
         ) : (
@@ -417,11 +433,14 @@ export function SidePanel({
                   ) : undefined
                 }
                 footerActions={
-                  model ? (
-                    <Text type="code" size="sm" color="secondary" maxLines={1}>
-                      {model}
-                    </Text>
-                  ) : undefined
+                  <>
+                    {onFiles && <IconButton size="sm" variant="ghost" label="Add files" tooltip="Add files to ask about" icon={<IconUpload />} onClick={() => pickFiles(onFiles)} />}
+                    {model && (
+                      <Text type="code" size="sm" color="secondary" maxLines={1}>
+                        {model}
+                      </Text>
+                    )}
+                  </>
                 }
               />
             }
@@ -554,7 +573,7 @@ export function SideRail(props: {
   }, []);
   const tabs: { tab: SideTab; label: string; tip: string; icon: ReactNode }[] = [
     ...(props.agent ? [{ tab: "agent" as const, label: "Agent", tip: "Open the agent", icon: <IconSpark /> }] : []),
-    { tab: "files", label: "Files", tip: "Open the files of the graph and the views", icon: <IconFolder /> },
+    { tab: "files", label: "Code", tip: "Open the code of the graph and the views", icon: <IconCode /> },
     { tab: "history", label: "History", tip: "Open the code's history", icon: <IconClock /> },
   ];
   return (

@@ -76,7 +76,7 @@ export function Views(props: {
   nodes: GraphNode[];
   dark: boolean;
   onOpenNode: (name: string) => void;
-  /** A view (and file) picked elsewhere, in the side panel's Files tab. */
+  /** A view (and file) picked elsewhere, in the side panel's Code tab. */
   open?: OpenView | null;
   /** Told which view is shown. */
   onShown?: (view: string | null) => void;

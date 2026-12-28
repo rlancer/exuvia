@@ -1,11 +1,11 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
 import type { Asked, AskedState, SavedEvent, Shown, Usage } from "./chat";
 import type { OnScreen } from "./onScreen";
-import type { CompiledBundle, RequestSeen, StepResult, ViewActionEntry, ViewStep } from "./views/protocol";
+import type { CompiledBundle, RequestSeen, SearchResult, SourceFilePreviewResponse, StepResult, ViewActionEntry, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
 import { runAllowed } from "./runGate";
-import { apiFetch, SNAPSHOT } from "./snapshot";
+import { apiFetch, needsServer, SNAPSHOT } from "./snapshot";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
 
@@ -424,6 +424,8 @@ export interface GraphNode {
   missing_package?: { module: string; package: string } | null;
   /** Its output is uploaded with `exuvia push`, never computed here. */
   push?: boolean;
+  /** A folder of files people upload (folders.ts): its rows are the files. */
+  files?: boolean;
   /** Its newest post to the timeline from a run exuvia started (`at`, epoch seconds) and how many it has; null: none. */
   posted?: { at: number; count: number } | null;
 }
@@ -1181,8 +1183,134 @@ export interface RetentionResponse {
   limits: string;
 }
 
+/** One version of a folder's file. `available`: its bytes are still kept. */
+export interface FileVersion {
+  file_id: string;
+  version: number;
+  size: number;
+  added_at: number;
+  added_by: string | null;
+  available: boolean;
+}
+
+export interface FolderFile {
+  name: string;
+  type: string;
+  media_type: string;
+  size: number;
+  version: number;
+  pages: number | null;
+  has_text: boolean | null;
+  sha256: string;
+  file_id: string;
+  added_at: number;
+  added_by: string | null;
+  /** Newest first, with those taken out in between. */
+  versions: FileVersion[];
+}
+
+/** A folder of files: GET /api/folders/{name} (exuvia/folders.py). */
+export interface Folder {
+  name: string;
+  description: string;
+  files: FolderFile[];
+  /** Files no longer in it that earlier runs still have. */
+  removed: { name: string; versions: FileVersion[] }[];
+  bytes: number;
+  updated_at: number | null;
+  read_by: string[];
+  /** The node with the text of its files, a row a page, to search them in; null: none yet. */
+  searched_by: string | null;
+  max_bytes: number;
+}
+
+/** What adding a file would do: `same` means the folder has its contents, as the file `as`; `unknown`, that the browser could not tell. */
+export interface FileCheck {
+  status: "new" | "changed" | "same" | "unknown";
+  as?: string;
+  version?: number;
+  added_at?: number;
+}
+
+/** An uploaded file waiting to be added. */
+export interface SourceFileInfo extends FileCheck {
+  id: string;
+  filename: string;
+  size: number;
+  pages: number | null;
+  has_text: boolean | null;
+}
+
+export interface FolderChange {
+  files: { file_id: string | null; name: string; status: "new" | "changed" | "same"; as?: string; version?: number }[];
+  removed: string[];
+  run: { id: string } | null;
+  /** The nodes that run again because of it. */
+  cascade: string[];
+}
+
+/** A spreadsheet of a folder as the table it reads as. */
+export interface SheetPreview {
+  sheets: string[];
+  sheet: string | null;
+  columns: Column[];
+  rows: unknown[][];
+  more: boolean;
+}
+
+const folderUrl = (name: string, rest = "") => `/api/folders/${encodeURIComponent(name)}${rest}`;
+
+/** Send one file's bytes, saying how many have gone. A request of its own kind: fetch can't tell. */
+function stageFile(folder: string, file: File, onSent: (bytes: number) => void, signal: AbortSignal): Promise<SourceFileInfo> {
+  if (SNAPSHOT) return Promise.reject(needsServer("Adding files"));
+  return new Promise((ok, no) => {
+    signal.throwIfAborted();
+    const x = new XMLHttpRequest();
+    x.open("POST", apiUrl(folderUrl(folder, `/files?filename=${encodeURIComponent(file.name)}`)));
+    x.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    x.setRequestHeader("X-Exuvia-Origin", UI_ORIGIN);
+    x.responseType = "json";
+    x.upload.onprogress = (e) => onSent(e.loaded);
+    x.onload = () => {
+      noteAnswer(x.status);
+      const said = x.response as (SourceFileInfo & { detail?: unknown }) | null;
+      if (x.status < 300 && said) return ok(said);
+      no(new ApiError(typeof said?.detail === "string" ? said.detail : x.statusText || `The server answered ${x.status}`, x.status));
+    };
+    x.onerror = () => no(new ApiError("The connection was lost", 0));
+    x.onabort = () => no(new DOMException("Stopped", "AbortError"));
+    signal.addEventListener("abort", () => x.abort(), { once: true });
+    x.send(file);
+  });
+}
+
 export const api = {
-  config: () => req<{ ai_enabled: boolean; model: string; project: string }>("GET", "/api/config"),
+  folder: (name: string) => req<Folder>("GET", folderUrl(name)),
+  createFolder: (name: string, description = "") => req<Folder>("POST", "/api/folders", { name, description }),
+  /** Take back a folder nothing was ever added to; refused for any other. */
+  removeUnusedFolder: (name: string) => req<{ ok: boolean }>("DELETE", folderUrl(name)),
+  checkFiles: (folder: string, files: { name: string; size: number; sha256: string | null }[]) =>
+    req<{ files: FileCheck[]; read_by: string[]; max_bytes: number }>("POST", folderUrl(folder, "/check"), { files }),
+  stageFile,
+  /** Add uploaded files and take others out, in one step. `cascade` runs what reads the folder. */
+  changeFolder: (folder: string, change: { add?: { id: string; keep_both: boolean }[]; remove?: string[]; cascade: boolean }) =>
+    (change.cascade ? runReq : req)<FolderChange>("POST", folderUrl(folder, "/change"), change),
+  discardFiles: (folder: string, ids: string[]) => req<{ ok: boolean }>("POST", folderUrl(folder, "/discard"), { ids }),
+  /** Delete a file for good: every version, for earlier runs too. */
+  eraseFile: (folder: string, name: string) =>
+    runReq<{ versions: number; also_in: { folder: string; name: string }[] }>("POST", folderUrl(folder, "/erase"), { name }),
+  sheet: (folder: string, file: string, sheet: string | null) =>
+    req<SheetPreview>("GET", folderUrl(folder, `/table?${new URLSearchParams({ file, ...(sheet && { sheet }) })}`)),
+  folderTable: (folder: string, file: string, sheet: string | null, name: string) =>
+    req<{ node: string }>("POST", folderUrl(folder, "/table"), { file, sheet, name }),
+  /** Search the text of a folder's files, in the node made for it (`searched_by`). */
+  searchFiles: (node: string, q: string) =>
+    req<SearchResult<{ name: string; page: number; file_id: string }>>("POST", `/api/nodes/${encodeURIComponent(node)}/search`, { q, limit: 50 }),
+  folderText: (folder: string, name: string) => req<{ node: string }>("POST", folderUrl(folder, "/text"), { name }),
+  filePreview: (id: string) => req<SourceFilePreviewResponse>("GET", `/api/source-files/${encodeURIComponent(id)}/preview`),
+  fileBytes: async (id: string) => (await send("GET", `/api/source-files/${encodeURIComponent(id)}/download`)).arrayBuffer(),
+  fileUrl: (id: string) => apiUrl(`/api/source-files/${encodeURIComponent(id)}/download`),
+  config: () => req<{ ai_enabled: boolean; model: string; project: string; file_max_bytes?: number }>("GET", "/api/config"),
   project: (params?: Record<string, unknown>, appView?: string | null) => {
     const q = new URLSearchParams();
     if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));

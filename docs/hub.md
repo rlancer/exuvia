@@ -167,7 +167,7 @@ rules hold for agents: an agent token works as its person, so the hub's MCP
 endpoint lists only that person's projects, and in a project they can only
 view, the agent gets only the read-only tools (`list_*`, `read_*`,
 `query_data`, `screenshot_view`, `docs`, `version`, `report_issue`), without
-`read_data_file` and `list_resources`, which are for editors. Hub export and import cover every project,
+`read_data_file`, `read_source_file` and `list_resources`, which are for editors. Hub export and import cover every project,
 so on a hub with sharing they are for admins (and the API token). The export
 carries the sharing settings beside the user list, and an import restores
 them.

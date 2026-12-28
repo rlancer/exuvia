@@ -18,6 +18,8 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { api, type GraphNode, type Project } from "./api";
 import { NO_FIND, type Dataset } from "./dataCatalog";
 import { InstallCatalogDialog, SourceExplorerPane, SourcesOverviewPane, useDataSources } from "./DataSources";
+import { FilePane, FolderPane } from "./FolderPage";
+import { folderNodes, pickFiles, splitKey } from "./folders";
 import { DataTab } from "./Inspector";
 import { RowsTable, useAskedRows, useTableStatsRead, type OutputPart } from "./NodeOutput";
 import { QUERY } from "./OutputTable";
@@ -31,7 +33,7 @@ import { CopyButton } from "./ui/CopyButton";
 import { StateDot } from "./ui/state";
 import { oneOf, usePersisted } from "./ui/usePersisted";
 import { ago, fmtBytes, fmtNum } from "./util";
-import { IconChevronLeft, IconChevronRight, IconPlus, MOD } from "./icons";
+import { IconChevronLeft, IconChevronRight, IconFolder, IconPlus, MOD } from "./icons";
 
 /** Under this width the lists go over the page rather than beside it. */
 const NARROW = "@media (max-width: 1100px)";
@@ -41,9 +43,10 @@ const KEPT = oneOf<Kept>("open", "closed");
 const acceptId = (v: unknown) => (typeof v === "string" ? v : undefined);
 
 /**
- * The Data tab: the tables the graph builds, external data sources (public
- * catalogs and OAuth connections), and ad-hoc queries over local tables.
- * `table` is the table open (`#data/<node>[.<output>]`); `source` is the
+ * The Data tab: the files people upload, the tables the graph builds,
+ * external data sources (public catalogs and OAuth connections), and ad-hoc
+ * queries over local tables. `table` is the table open (`#data/<node>[.<output>]`),
+ * or the folder of files (`#data/<folder>[/<file>]`); `source` is the
  * external source open (`""` for `#sources` overview, `<id>` for `#sources/<id>`);
  * both null opens the query workspace.
  */
@@ -56,17 +59,23 @@ export default function DataPage(props: {
   canEdit: boolean;
   canConnect?: boolean;
   canPrompt: boolean;
+  onAskAI: (prompt: string) => void;
   onTable: (table: string | null) => void;
   onSource: (source: string | null) => void;
   onEnvironment: (name?: string) => void;
   onEnvChanged: () => void;
   onOpenNode: (name: string) => void;
+  /** Files chosen here, to be added: to `folder`, or to the one asked for. */
+  onAddFiles: (files: File[], folder: string | null) => void;
+  /** Files can be added to a folder: by an editor, on a project whose code is managed elsewhere too. */
+  canAddFiles: boolean;
   /** A query or catalog table saved as a node: it is shown on the graph once the project has it. */
   onNodeMade: (name: string) => void;
 }) {
   const { project, dark, table, source } = props;
   const showToast = useToast();
   const tables = useMemo(() => dataTables(project.nodes), [project.nodes]);
+  const folders = useMemo(() => folderNodes(project.nodes), [project.nodes]);
   const ds = useDataSources(props.envRefreshKey, props.onEnvChanged);
   const [installing, setInstalling] = useState(false);
   // Kept here, so that Back from a dataset is to the search it was found in.
@@ -84,6 +93,9 @@ export default function DataPage(props: {
   }, [queries.length, first, setQueries]);
   // A node's name opens its first table: a link to the node, or an address from before it had several outputs.
   const shown = source === null && table ? findTable(tables, table) : null;
+  // A folder of files, or one file of it.
+  const place = source === null && table ? splitKey(table) : null;
+  const folder = place ? (folders.find((n) => n.name === place.folder) ?? null) : null;
   const node = source === null && table && !shown ? (project.nodes.find((n) => n.name === table) ?? null) : null;
   const activeSource = source ? (ds.sources.find((s) => s.id === source) ?? null) : null;
 
@@ -106,7 +118,42 @@ export default function DataPage(props: {
 
   return (
     <div {...stylex.props(styles.page)}>
-      <aside {...stylex.props(styles.list)} aria-label="Tables, sources, and queries">
+      <aside {...stylex.props(styles.list)} aria-label="Files, tables, sources, and queries">
+        {(folders.length > 0 || props.canEdit) && (
+          <>
+            <div {...stylex.props(styles.listHead, styles.listFirst)}>
+              <Heading level={5} accessibilityLevel={2} color="secondary">
+                Files
+              </Heading>
+              {props.canAddFiles && <IconButton size="sm" variant="ghost" label="Add files" tooltip="Add files from your computer" icon={<IconPlus />} onClick={() => pickFiles((files) => props.onAddFiles(files, null))} />}
+            </div>
+            <List density="compact">
+              {folders.map((n) => (
+                <ListItem
+                  key={n.name}
+                  isSelected={folder?.name === n.name}
+                  onClick={() => props.onTable(n.name)}
+                  startContent={<IconFolder />}
+                  label={
+                    <Text type="code" maxLines={1}>
+                      {n.name}
+                    </Text>
+                  }
+                  endContent={
+                    <Text type="supporting" color="secondary" hasTabularNumbers>
+                      {fmtNum(n.rows ?? 0)}
+                    </Text>
+                  }
+                />
+              ))}
+            </List>
+            {folders.length === 0 && (
+              <Text type="supporting" color="secondary" xstyle={styles.listNote}>
+                Drop files anywhere here to work with them.
+              </Text>
+            )}
+          </>
+        )}
         <List
           density="compact"
           header={
@@ -256,6 +303,15 @@ export default function DataPage(props: {
               onInstall={() => setInstalling(true)}
             />
           )
+        ) : folder && place ? (
+          (() => {
+            const goes = { node: folder, nodes: project.nodes, canEdit: props.canEdit, canAdd: props.canAddFiles, onOpen: props.onTable, onOpenNode: props.onOpenNode, onAdd: (files: File[]) => props.onAddFiles(files, folder.name) };
+            return place.file ? (
+              <FilePane key={table} file={place.file} {...goes} />
+            ) : (
+              <FolderPane key={folder.name} {...goes} onAskAI={props.canPrompt ? props.onAskAI : undefined} onQuery={() => addQuery(firstRows(folder.name), folder.name)} />
+            );
+          })()
         ) : table ? (
           shown ? (
             <TablePane
@@ -270,12 +326,16 @@ export default function DataPage(props: {
             />
           ) : (
             <div {...stylex.props(styles.center)}>
+              {node && (node.state === "running" || node.state === "queued") ? (
+                <Spinner label={`Making ${table}`} />
+              ) : (
               <EmptyState
                 isCompact
                 title={node ? `${table} has no table yet` : `No table ${table}`}
                 description={node ? "Run the node: its rows show here once it returns a table." : "There is no node by that name."}
                 actions={node ? <Button label="Show in graph" onClick={() => props.onOpenNode(node.name)} /> : undefined}
               />
+              )}
             </div>
           )
         ) : open ? (
@@ -725,6 +785,7 @@ const styles = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: colorVars["--color-border"],
   },
+  listFirst: { borderTopWidth: 0, paddingTop: 0 },
   listNote: { paddingInline: spacingVars["--spacing-2"] },
   main: { display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 },
   // On a narrow window it scrolls once its rows are down to their least height.

@@ -1,0 +1,38 @@
+{
+ "intro": {
+  "duration": 5.642
+ },
+ "drop": {
+  "duration": 6.792
+ },
+ "next": {
+  "duration": 6.661
+ },
+ "sheet": {
+  "duration": 5.042
+ },
+ "text": {
+  "duration": 2.56
+ },
+ "search": {
+  "duration": 6.269
+ },
+ "later": {
+  "duration": 9.064
+ },
+ "again": {
+  "duration": 2.664
+ },
+ "ask": {
+  "duration": 4.598
+ },
+ "answer": {
+  "duration": 2.769
+ },
+ "graph": {
+  "duration": 8.594
+ },
+ "outro": {
+  "duration": 1.855
+ }
+}
