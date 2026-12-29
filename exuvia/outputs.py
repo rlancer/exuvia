@@ -21,7 +21,7 @@ import threading
 import time as _time
 import weakref
 from collections import OrderedDict
-from datetime import date, datetime, time
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -1184,45 +1184,60 @@ def jsonable(rows: list[list[Any]]) -> list[list[Any]]:
     return [[json_value(v) for v in r] for r in rows]
 
 
+# The DuckDB types, at any depth of a column's type, that pydantic_core
+# writes in a format of its own: a UTC offset as ``Z`` or without its seconds,
+# an interval as ``P1D``, a blob as text, a MAP's keys, and a DECIMAL with
+# seven or more decimal places as ``1E-7`` when it is small.
+_WRITTEN_DIFFERENTLY = re.compile(
+    r"TIME ZONE|TIMESTAMPTZ|INTERVAL|BLOB|VARIANT|MAP\(|DECIMAL\(\d+,\s*(?:[7-9]|[1-3]\d)\)"
+)
+
+
 def encode_json(content: Any) -> bytes:
     """``content`` as compact UTF-8 JSON, each value written as
     ``json_value`` writes it, whether or not it went through ``jsonable``
     first: a data answer's rows can stay as DuckDB fetched them (``raw``).
 
-    orjson writes it, in native code: for a large answer that is several
-    times faster than ``jsonable`` and ``json.dumps``, and it holds the GIL
-    for less. Its output is the same bytes, but for a few values it cannot
-    write that way, and those take the slower path instead of changing the
-    format: an integer beyond 64 bits (HUGEINT), a dict key that is not a
-    string (a MAP's), a time with a time zone. A float between 1e-9 and
-    1e-4 is spelled differently (``1e-7`` or ``0.00001`` for ``1e-07`` and
-    ``1e-05``), the same number to any JSON reader. With a time zone
-    column, its timestamps are written by ``isoformat``: orjson drops the
-    seconds of an offset (``-04:56:02``, a zone's local mean time before
-    1900)."""
-    import orjson
+    pydantic_core writes it, in native code: for a large answer that is
+    several times faster than ``jsonable`` and ``json.dumps``. Its output is
+    the same bytes once the columns of ``_WRITTEN_DIFFERENTLY`` have been
+    through ``json_value``, and what it refuses (nesting past its limit)
+    takes the slower path. A float between 1e-9 and 1e-4 is spelled
+    differently from ``json.dumps`` (``1e-7`` or ``0.00001`` for ``1e-07``
+    and ``1e-05``), the same number to any JSON reader. Content without
+    column types (a JSON output, a project's state) is JSON's own values
+    already."""
+    from pydantic_core import PydanticSerializationError, to_json
 
     try:
-        if _has_time_zone(content):
-            return orjson.dumps(content, default=_exact_datetime, option=orjson.OPT_PASSTHROUGH_DATETIME)
-        return orjson.dumps(content, default=_json_default)
-    except orjson.JSONEncodeError:
+        return to_json(_plain_columns(content), inf_nan_mode="null", fallback=_json_default)
+    except PydanticSerializationError:
         return json.dumps(
             json_value(content), ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=str
         ).encode()
 
 
 def _json_default(v: Any) -> Any:
-    """What orjson writes for a value it has no encoding of: ``json_value``'s."""
+    """What pydantic_core writes for a value it has no encoding of: ``json_value``'s."""
     return format(v, "f") if isinstance(v, Decimal) else str(v)
 
 
-def _exact_datetime(v: Any) -> Any:
-    return v.isoformat() if isinstance(v, (datetime, date, time)) else _json_default(v)
-
-
-def _has_time_zone(content: Any) -> bool:
-    """Whether a data answer (``columns`` of DuckDB types) has a column
-    with a time zone, at any depth (a list or a struct of them)."""
-    cols = content.get("columns") if isinstance(content, dict) else None
-    return isinstance(cols, list) and any(isinstance(c, dict) and "TIME ZONE" in str(c.get("type")) for c in cols)
+def _plain_columns(content: Any) -> Any:
+    """A data answer (``columns`` of DuckDB types, and ``rows``) with the
+    columns of ``_WRITTEN_DIFFERENTLY`` through ``json_value``; anything
+    else as it is."""
+    if not isinstance(content, dict):
+        return content
+    cols, rows = content.get("columns"), content.get("rows")
+    if not isinstance(cols, list) or not isinstance(rows, list):
+        return content
+    at = [i for i, c in enumerate(cols) if isinstance(c, dict) and _WRITTEN_DIFFERENTLY.search(str(c.get("type")))]
+    if not at:
+        return content
+    plain = []
+    for r in rows:
+        cells = list(r)
+        for i in at:
+            cells[i] = json_value(cells[i])
+        plain.append(cells)
+    return {**content, "rows": plain}

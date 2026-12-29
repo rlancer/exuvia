@@ -1,0 +1,33 @@
+{
+  "name": "JSON encoding benchmarks",
+  "description": "Times the JSON writers a data answer could use, on answers shaped like real ones: the encoder alone, the whole function, and a request to a running workbench.",
+  "tags": ["benchmarks", "json", "duckdb"],
+  "params": {
+    "repeats": {
+      "type": "integer",
+      "default": 7,
+      "label": "Timed repeats per encoder and payload (the median is kept)"
+    },
+    "big_rows": {
+      "type": "integer",
+      "default": 100000,
+      "label": "Rows in the large answer (encoder only: a JSON answer stops at 5,000)"
+    },
+    "requests": {
+      "type": "integer",
+      "default": 15,
+      "label": "Requests per encoder and payload"
+    }
+  },
+  "stages": {
+    "Correctness": {
+      "nodes": ["check_values"]
+    },
+    "Benchmarks": {
+      "nodes": ["bench_encoder", "bench_memory", "bench_requests"]
+    },
+    "Summary": {
+      "nodes": ["summary"]
+    }
+  }
+}
