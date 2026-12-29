@@ -153,7 +153,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     prompt: "Open examples/sec_research in this checkout. Ask me for the email address to give the SEC and have me set SEC_CONTACT with exuvia env set. Run the nodes newest_reports, reports_read, theme_trends and new_topics, which need no model, and open the What could go wrong view. Then run exuvia publish-view examples/sec_research company_worries --chrome none --out dist to build a standalone static bundle.",
   },
   slopdex: {
-    summary: "Made with agents. Judged by a pig. The awards for the year's most wonderful projects made with AI agents, with a report on the year and a catalogue to search.",
+    summary: "See how far AI has come. Discover the year's most wonderful projects by independent makers and their AI agents, judged by a pig: planes on your ceiling, old Amazon Echoes with a second life, the whole Earth to drive across. Then explore thousands more.",
     repoPath: "examples/slopdex",
     liveUrl: "https://slop.exuvia.run/",
     glow: "255 172 205",
