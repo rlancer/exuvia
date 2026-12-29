@@ -173,6 +173,105 @@ def test_sql_deps_ignore_strings_and_comments():
     assert sql_deps("select 'prices' -- returns\n from universe", {"prices", "returns", "universe"}) == ["universe"]
 
 
+def test_sql_deps_ignore_aliases_columns_ctes_and_expressions():
+    names = {"a", "b", "slow", "projects", "tables", "httpfs", "community", "c1", "c2"}
+    # Explicit and implicit column aliases (#883)
+    assert sql_deps("select count(*) as projects from a group by 1", names) == ["a"]
+    assert sql_deps("select count(*) projects from a", names) == ["a"]
+    # Column references, EXCLUDE/REPLACE/RENAME, expressions with FROM keyword
+    assert sql_deps("select projects, a.projects, a.slow from a where slow > 0 order by projects", names) == ["a"]
+    assert sql_deps("select a.* exclude (projects) from a", names) == ["a"]
+    assert sql_deps("select a.* replace (1 as projects) from a", names) == ["a"]
+    assert sql_deps("select a.* rename (x as projects) from a", names) == ["a"]
+    assert sql_deps("select extract(year from slow), trim(both ' ' from projects) from a", names) == ["a"]
+    assert sql_deps("select slow(x), {'projects': 1}, list_transform(xs, slow -> slow + 1) from a where x = $slow", names) == ["a"]
+    # Table aliases
+    assert sql_deps("select projects.x from a as projects", names) == ["a"]
+    assert sql_deps("select projects.x from a projects", names) == ["a"]
+    assert sql_deps("select projects.x from (select * from a) projects", names) == ["a"]
+    assert sql_deps("select * from a as slow join b as projects using (slow)", names) == ["a", "b"]
+    # CTEs: normal, chained, nested, self-reading, recursive, and qualified main.<table> bypass
+    assert sql_deps("with projects as (select * from a) select * from projects", names) == ["a"]
+    assert sql_deps("with a as (select * from a) select * from a", names) == ["a"]
+    assert sql_deps("with c1 as (select * from a), c2 as (select * from c1) select * from c2", names) == ["a"]
+    assert sql_deps("with projects as (select * from a) select * from main.projects", names) == ["a", "projects"]
+    assert sql_deps("with c1 as (select * from a) select * from c1 union all select * from b", names) == ["a", "b"]
+    assert sql_deps("select * from (with slow as (select * from a) select * from slow) t", names) == ["a"]
+    assert sql_deps(
+        "with recursive slow as (select * from a union all select * from slow join b on 1=1) select * from slow",
+        names,
+    ) == ["a", "b"]
+    assert sql_deps(
+        "with recursive slow as (select * from slow union all select * from slow) select * from slow",
+        names,
+    ) == ["slow"]
+    # Utility statements, local temp tables/views, and non-table SHOW
+    assert sql_deps("show tables", names) == []
+    assert sql_deps("install httpfs from community; load httpfs; select * from a", names) == ["a"]
+    assert sql_deps("create secret slow (type s3); select * from a", names) == ["a"]
+    assert sql_deps("create temp table slow as select * from a; select * from slow join b using (id)", names) == ["a", "b"]
+    assert sql_deps("create temp table a as select * from a; select * from a", names) == ["a"]
+    assert sql_deps("create temp view slow as select * from a; select * from slow", names) == ["a"]
+
+
+def test_sql_deps_finds_all_real_table_references():
+    names = {"a", "b", "c", "d", "slow", "projects", "rewrites", "by_year", "year", "language"}
+    # DuckDB FROM-first, comma joins, join variants, lateral, subqueries, set operations
+    assert sql_deps("from a select count(*) as slow", names) == ["a"]
+    assert sql_deps("from a, b", names) == ["a", "b"]
+    assert sql_deps("from a semi join b using (id) anti join c using (id)", names) == ["a", "b", "c"]
+    assert sql_deps("select * from a, lateral (select * from b where b.x = a.x) t", names) == ["a", "b"]
+    assert set(
+        sql_deps(
+            "select (select max(x) from b) as slow from a where id in (select id from c) and exists (select 1 from d)",
+            names,
+        )
+    ) == {"a", "b", "c", "d"}
+    assert sql_deps(
+        "select * from a union all select * from b intersect select * from c except select * from d",
+        names,
+    ) == ["a", "b", "c", "d"]
+    # Multi-output nodes (schema.part and quoted "node.part") and qualified memory.main.a
+    assert sql_deps("select * from rewrites.by_year", names) == ["rewrites"]
+    assert sql_deps('select * from "rewrites.by_year"', names) == ["rewrites"]
+    assert sql_deps("select * from memory.rewrites.by_year", names) == ["rewrites"]
+    assert sql_deps("select * from memory.main.a", names) == ["a"]
+    # PIVOT / UNPIVOT / DESCRIBE / SUMMARIZE / SHOW / TABLE / query_table
+    assert sql_deps("pivot rewrites.by_year on year using sum(rewrites) group by language", names) == ["rewrites"]
+    assert sql_deps("pivot (select count(*) as slow from a) on x using sum(slow)", names) == ["a"]
+    assert sql_deps("with slow as (select * from a) pivot slow on x using sum(y)", names) == ["a"]
+    assert sql_deps("select * from (pivot a on slow using sum(projects)) join b using (id)", names) == ["a", "b"]
+    assert sql_deps("unpivot a on slow, projects into name k value v", names) == ["a"]
+    assert sql_deps("from a pivot (sum(projects) for slow in (1, 2))", names) == ["a"]
+    assert sql_deps("summarize a", names) == ["a"]
+    assert sql_deps("describe a", names) == ["a"]
+    assert sql_deps("show a", names) == ["a"]
+    assert sql_deps("table a", names) == ["a"]
+    assert sql_deps("select * from query_table('a')", names) == ["a"]
+    assert sql_deps("select * from query_table(['a', 'b'])", names) == ["a", "b"]
+    assert sql_deps("select * from read_parquet('a.parquet')", names) == []
+    # Macros and SET VARIABLE with subqueries
+    assert sql_deps("create temp macro f(x) as (select max(y) from a where z = x); select f(1) as slow from b", names) == ["a", "b"]
+    assert sql_deps("set variable slow = (select max(x) from a); select getvariable('slow') from b", names) == ["a", "b"]
+    # Incomplete / syntax-invalid SQL falls back to token-level table scanning (still ignores column aliases)
+    assert sql_deps("select count(*) as slow from a where", names) == ["a"]
+    assert sql_deps("select extract(year from slow) from a where", names) == ["a"]
+    assert sql_deps("install httpfs from community; select * from a where", names | {"httpfs", "community"}) == ["a"]
+
+
+def test_sql_column_alias_does_not_run_unrelated_node(tmp_path):
+    """Regression for #883: a column alias matching another node must not pull that node into the run."""
+    py(tmp_path, "a", body="return pd.DataFrame({'x': [1, 2, 3]})")
+    py(tmp_path, "slow", body="raise AssertionError('slow should never run')")
+    write(tmp_path, "b.sql", "select count(*) as slow from a\n")
+    ws = Workspace(tmp_path)
+    assert ws.graph.nodes["b"].deps == ["a"]
+    finals = run(ws, ["b"])
+    assert set(finals) == {"a", "b"}
+    assert all(r["status"] == "success" for r in finals.values())
+    assert ws.preview("b")["rows"] == [[3]]
+
+
 def test_run_pulls_stale_upstream_and_becomes_fresh(tmp_path):
     py(tmp_path, "a")
     py(tmp_path, "b", params="a", body="return a.assign(y=a.x * 2)")

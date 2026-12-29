@@ -1254,7 +1254,8 @@ def publish_view(
     if chrome not in (None, "minimal", "none"):
         raise PublishViewError(f"Unknown chrome {chrome!r}: choose minimal or none.")
 
-    ws = project_or_ws if isinstance(project_or_ws, Workspace) else Workspace(Path(project_or_ws).resolve())
+    own_ws = not isinstance(project_or_ws, Workspace)
+    ws = project_or_ws if not own_ws else Workspace(Path(project_or_ws).resolve())
     view = ws.graph.views.get(view_name)
     if view is None:
         available = ", ".join(sorted(ws.graph.views)) or "(none)"
@@ -1336,89 +1337,93 @@ def publish_view(
     manifest_param_sets: dict[str, dict[str, Any]] = {}
     written_data_files: list[Path] = []
 
-    for pkey, resolved in resolved_sets:
-        fp = outputs.outputs_fingerprint(ws, resolved, only=view.reads)
-        ps_tables: dict[str, Any] = {}
-        ps_json: dict[str, Any] = {}
-        ps_queries: dict[str, Any] = {}
-        ps_query_norm: dict[str, str] = {}
-        ps_parquet: dict[str, str] = {}
+    try:
+        for pkey, resolved in resolved_sets:
+            fp = outputs.outputs_fingerprint(ws, resolved, only=view.reads)
+            ps_tables: dict[str, Any] = {}
+            ps_json: dict[str, Any] = {}
+            ps_queries: dict[str, Any] = {}
+            ps_query_norm: dict[str, str] = {}
+            ps_parquet: dict[str, str] = {}
 
-        # 1. Export read nodes (tables, JSON, multi-outputs)
-        # Only export raw table/JSON payloads that the view actually loads directly via
-        # useTable/table/useJson/json/download (or all when dynamic node names are used),
-        # so views that only query a large node via pre-materialized `useQuery(...)` never
-        # bloat the manifest or preload unused raw tables on cold load.
-        for node_name in view.reads:
-            run = ws._output_run(node_name, resolved, None)
-            if run is None or not run.get("artifact_id"):
-                raise PublishViewError(
-                    f"Node {node_name!r} has no stored output for params {resolved}. "
-                    f"Run `exuvia run {ws.project.root}` before publishing."
-                )
-            kind = run.get("kind")
-            if kind == "table":
-                if analysis.dynamic_data_calls or node_name in analysis.used_tables:
-                    stream = ws.preview_arrow(node_name, limit=None, offset=0, params=resolved)
-                    if stream is None:
-                        raise PublishViewError(f"Could not read Arrow output for table node {node_name!r}.")
-                    arrow_bytes = b"".join(stream)
-                    ps_tables[node_name] = _store_table_artifact(
-                        arrow_bytes, eff_format, inline_limit, data_dir, written_data_files
+            # 1. Export read nodes (tables, JSON, multi-outputs)
+            # Only export raw table/JSON payloads that the view actually loads directly via
+            # useTable/table/useJson/json/download (or all when dynamic node names are used),
+            # so views that only query a large node via pre-materialized `useQuery(...)` never
+            # bloat the manifest or preload unused raw tables on cold load.
+            for node_name in view.reads:
+                run = ws._output_run(node_name, resolved, None)
+                if run is None or not run.get("artifact_id"):
+                    raise PublishViewError(
+                        f"Node {node_name!r} has no stored output for params {resolved}. "
+                        f"Run `exuvia run {ws.project.root}` before publishing."
                     )
-                if need_parquet:
-                    pq_rel, _ = _export_parquet_artifact(ws, run, None, data_dir)
-                    ps_parquet[node_name] = pq_rel
-            elif kind == "json":
-                if analysis.dynamic_data_calls or node_name in analysis.used_json:
-                    val = ws.preview(node_name, params=resolved).get("value")
-                    ps_json[node_name] = _store_json_artifact(val, inline_limit, data_dir, written_data_files)
-            elif kind == "multi":
-                for part in output_parts(run.get("schema")):
-                    pname = part["name"]
-                    full_key = f"{node_name}.{pname}"
-                    if part["kind"] == "table":
-                        if analysis.dynamic_data_calls or full_key in analysis.used_tables:
-                            stream = ws.preview_arrow(node_name, limit=None, offset=0, params=resolved, part=pname)
-                            if stream is None:
-                                raise PublishViewError(f"Could not read Arrow output for {full_key!r}.")
-                            arrow_bytes = b"".join(stream)
-                            ps_tables[full_key] = _store_table_artifact(
-                                arrow_bytes, eff_format, inline_limit, data_dir, written_data_files
-                            )
-                        if need_parquet:
-                            pq_rel, _ = _export_parquet_artifact(ws, run, pname, data_dir)
-                            ps_parquet[full_key] = pq_rel
-                    elif part["kind"] == "json":
-                        if analysis.dynamic_data_calls or full_key in analysis.used_json:
-                            val = ws.preview(node_name, params=resolved, part=pname).get("value")
-                            ps_json[full_key] = _store_json_artifact(val, inline_limit, data_dir, written_data_files)
+                kind = run.get("kind")
+                if kind == "table":
+                    if analysis.dynamic_data_calls or node_name in analysis.used_tables:
+                        stream = ws.preview_arrow(node_name, limit=None, offset=0, params=resolved)
+                        if stream is None:
+                            raise PublishViewError(f"Could not read Arrow output for table node {node_name!r}.")
+                        arrow_bytes = b"".join(stream)
+                        ps_tables[node_name] = _store_table_artifact(
+                            arrow_bytes, eff_format, inline_limit, data_dir, written_data_files
+                        )
+                    if need_parquet:
+                        pq_rel, _ = _export_parquet_artifact(ws, run, None, data_dir)
+                        ps_parquet[node_name] = pq_rel
+                elif kind == "json":
+                    if analysis.dynamic_data_calls or node_name in analysis.used_json:
+                        val = ws.preview(node_name, params=resolved).get("value")
+                        ps_json[node_name] = _store_json_artifact(val, inline_limit, data_dir, written_data_files)
+                elif kind == "multi":
+                    for part in output_parts(run.get("schema")):
+                        pname = part["name"]
+                        full_key = f"{node_name}.{pname}"
+                        if part["kind"] == "table":
+                            if analysis.dynamic_data_calls or full_key in analysis.used_tables:
+                                stream = ws.preview_arrow(node_name, limit=None, offset=0, params=resolved, part=pname)
+                                if stream is None:
+                                    raise PublishViewError(f"Could not read Arrow output for {full_key!r}.")
+                                arrow_bytes = b"".join(stream)
+                                ps_tables[full_key] = _store_table_artifact(
+                                    arrow_bytes, eff_format, inline_limit, data_dir, written_data_files
+                                )
+                            if need_parquet:
+                                pq_rel, _ = _export_parquet_artifact(ws, run, pname, data_dir)
+                                ps_parquet[full_key] = pq_rel
+                        elif part["kind"] == "json":
+                            if analysis.dynamic_data_calls or full_key in analysis.used_json:
+                                val = ws.preview(node_name, params=resolved, part=pname).get("value")
+                                ps_json[full_key] = _store_json_artifact(val, inline_limit, data_dir, written_data_files)
 
-        # 2. Pre-materialize every static useQuery(...) / query(...) SQL literal
-        for sql in analysis.static_queries:
-            try:
-                stream = ws.view_query_arrow(view_name, sql, params=resolved)
-                arrow_bytes = b"".join(stream)
-            except Exception as e:
-                raise PublishViewError(f"Static SQL query failed for params {resolved}:\n{sql}\nError: {e}") from e
-            ps_queries[sql] = _store_table_artifact(
-                arrow_bytes, eff_format, inline_limit, data_dir, written_data_files
-            )
-            ps_query_norm[_normalize_sql(sql)] = sql
+            # 2. Pre-materialize every static useQuery(...) / query(...) SQL literal
+            for sql in analysis.static_queries:
+                try:
+                    stream = ws.view_query_arrow(view_name, sql, params=resolved)
+                    arrow_bytes = b"".join(stream)
+                except Exception as e:
+                    raise PublishViewError(f"Static SQL query failed for params {resolved}:\n{sql}\nError: {e}") from e
+                ps_queries[sql] = _store_table_artifact(
+                    arrow_bytes, eff_format, inline_limit, data_dir, written_data_files
+                )
+                ps_query_norm[_normalize_sql(sql)] = sql
 
-        ps_entry: dict[str, Any] = {
-            "key": pkey,
-            "params": resolved,
-            "fingerprint": fp,
-            "tables": ps_tables,
-            "json": ps_json,
-            "queries": ps_queries,
-        }
-        if ps_query_norm:
-            ps_entry["queryNorm"] = ps_query_norm
-        if ps_parquet:
-            ps_entry["parquet"] = ps_parquet
-        manifest_param_sets[pkey] = ps_entry
+            ps_entry: dict[str, Any] = {
+                "key": pkey,
+                "params": resolved,
+                "fingerprint": fp,
+                "tables": ps_tables,
+                "json": ps_json,
+                "queries": ps_queries,
+            }
+            if ps_query_norm:
+                ps_entry["queryNorm"] = ps_query_norm
+            if ps_parquet:
+                ps_entry["parquet"] = ps_parquet
+            manifest_param_sets[pkey] = ps_entry
+    finally:
+        if own_ws:
+            outputs.invalidate_workspace(id(ws))
 
     # 3. Export view docs
     manifest_docs: dict[str, Any] = {}

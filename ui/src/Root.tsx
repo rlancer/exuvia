@@ -2,6 +2,7 @@ import { Component, Suspense, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, spacingVars, typeScaleVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Theme } from "@astryxdesign/core/theme";
+import { LayerProvider } from "@astryxdesign/core/Layer";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { isReloading } from "./chunks";
@@ -62,14 +63,16 @@ export function Root({ children }: { children: ReactNode }) {
 function Themed({ children }: { children: ReactNode }) {
   return (
     <Theme theme={exuviaTheme} mode={useThemeMode()}>
-      <div {...stylex.props(styles.page)}>
-        <Failed>
-          <Suspense fallback={null}>{children}</Suspense>
-        </Failed>
-        <SignedOut />
-        <DemoNotice />
-        <Toasts />
-      </div>
+      <LayerProvider toast={{ position: "bottomStart" }}>
+        <div {...stylex.props(styles.page)}>
+          <Failed>
+            <Suspense fallback={null}>{children}</Suspense>
+          </Failed>
+          <SignedOut />
+          <DemoNotice />
+          <Toasts />
+        </div>
+      </LayerProvider>
     </Theme>
   );
 }

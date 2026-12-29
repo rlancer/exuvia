@@ -26,11 +26,30 @@ HUB_SECRET = "hub-secret-marker"
 class Worker:
     """An executor of the pool ``name``, with a disk of its own."""
 
-    def __init__(self, base: Path, name: str):
+    def __init__(self, base: Path, name: str, *, exclude: set[int] | frozenset[int] = frozenset()):
         self.name, self.dir, self.token = name, base / name, f"token-of-{name}"
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            self.port = s.getsockname()[1]
+        # Keep the reservation socket bound until start() spawns uvicorn so no
+        # second Worker created before start() can be handed the same port (#961).
+        self._sock: socket.socket | None = None
+        rejected: list[socket.socket] = []
+        try:
+            while True:
+                s = socket.socket()
+                try:
+                    s.bind(("127.0.0.1", 0))
+                    port = s.getsockname()[1]
+                except BaseException:
+                    s.close()
+                    raise
+                if port in exclude:
+                    rejected.append(s)
+                    continue
+                self._sock = s
+                self.port = port
+                break
+        finally:
+            for s in rejected:
+                s.close()
         self.url = f"http://127.0.0.1:{self.port}"
         self.proc: subprocess.Popen | None = None
         # As the worker's own machine has it: nothing the test then gives the hub.
@@ -43,6 +62,9 @@ class Worker:
                 "EXUVIA_EXECUTOR_DIR": str(self.dir / "work"), "EXUVIA_MAX_PARALLEL": "2",
                 "TMPDIR": str(self.dir / "tmp"), "HOME": str(self.dir / "home"),
                 "PYTHONPATH": str(Path(__file__).parents[1])}
+        if self._sock is not None:
+            self._sock.close()
+            self._sock = None
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "--factory", "exuvia.executor_service:create_executor_app",
              "--host", "127.0.0.1", "--port", str(self.port), "--log-level", "warning"], env=env, cwd=self.dir)
@@ -55,6 +77,9 @@ class Worker:
         raise AssertionError("the worker did not start")
 
     def stop(self):
+        if self._sock is not None:
+            self._sock.close()
+            self._sock = None
         if self.proc is not None:
             self.proc.kill()
             self.proc.wait()
@@ -77,12 +102,16 @@ class Worker:
 
 @pytest.fixture
 def workers(tmp_path):
-    found = {name: Worker(tmp_path / "workers", name) for name in ("red", "blue")}
-    for w in found.values():
-        w.start()
-    yield found
-    for w in found.values():
-        w.stop()
+    found: dict[str, Worker] = {}
+    try:
+        for name in ("red", "blue"):
+            w = Worker(tmp_path / "workers", name, exclude={other.port for other in found.values()})
+            w.start()
+            found[name] = w
+        yield found
+    finally:
+        for w in found.values():
+            w.stop()
 
 
 @pytest.fixture
@@ -367,3 +396,56 @@ def test_adding_a_package_on_such_a_hub_builds_nothing(client, tmp_path, monkeyp
     r = client.post("/p/a/api/packages", json={"add": ["needs-build"]})
     assert r.status_code == 400 and "leaves to the executor" in r.text, r.text
     assert (root / "pyproject.toml").read_text() == before and not built.exists()
+
+
+def test_two_workers_never_share_a_port(tmp_path, monkeypatch):
+    """Two Workers created before start() keep distinct ports even when the OS
+    immediately recycles a closed ephemeral port (#961)."""
+    in_use: set[int] = set()
+
+    class RecyclingSocket:
+        def __init__(self):
+            self._port: int | None = None
+
+        def bind(self, addr):
+            assert addr == ("127.0.0.1", 0)
+            port = 41000
+            while port in in_use:
+                port += 1
+            in_use.add(port)
+            self._port = port
+
+        def getsockname(self):
+            assert self._port is not None
+            return ("127.0.0.1", self._port)
+
+        def close(self):
+            if self._port is not None:
+                in_use.discard(self._port)
+                self._port = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.close()
+
+    monkeypatch.setattr(socket, "socket", RecyclingSocket)
+    red = Worker(tmp_path, "red")
+    blue = Worker(tmp_path, "blue")
+    try:
+        assert red.port != blue.port
+        assert red.port in in_use and blue.port in in_use
+    finally:
+        red.stop()
+        blue.stop()
+    assert not in_use
+
+    # exclude also skips a port that was already released.
+    green = Worker(tmp_path, "green", exclude={41000})
+    try:
+        assert green.port == 41001
+    finally:
+        green.stop()
+    assert not in_use
+

@@ -836,11 +836,12 @@ def _errors(page) -> list[str]:
     ]
 
 
-def _wait(page, js: str, done):
+def _wait(page, js: str, done, *, detail: str = ""):
     """``js`` in the page once ``done`` says so of its value."""
     deadline = time.monotonic() + PATIENCE
     while not done(got := page.eval(js)):
-        assert time.monotonic() < deadline, f"{js} is still {got!r}; the page's errors: {_errors(page)}"
+        extra = f"; {detail}" if detail else ""
+        assert time.monotonic() < deadline, f"{js} is still {got!r}; the page's errors: {_errors(page)}{extra}"
         time.sleep(0.05)
     return got
 
@@ -945,10 +946,19 @@ def test_publish_view_renders_in_chrome_and_origin_fallback(chrome, tmp_path, mo
             else:
                 raise AssertionError(f"Service did not start: {url}")
 
+        static_manifest = json.loads((out_static / "dist" / "manifest.json").read_text(encoding="utf-8"))
+        default_sum = static_manifest["paramSets"][static_manifest["defaultKey"]]["queries"].get(
+            "select sum(val) as s from items"
+        )
         with _page(chrome) as page:
             # 1. Static published view (default US params)
             page.cmd("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/"})
-            _wait(page, SUMMARY, lambda t: "rows=60 sum=1770 top=item_59 doc=Methodology" in t)
+            _wait(
+                page,
+                SUMMARY,
+                lambda t: "rows=60 sum=1770 top=item_59 doc=Methodology" in t,
+                detail=f"manifest sum entry: {default_sum!r}",
+            )
             assert not _errors(page)
 
             # 2. Switch to exported EU parameter set via URL query param
@@ -969,3 +979,83 @@ def test_publish_view_renders_in_chrome_and_origin_fallback(chrome, tmp_path, mo
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill()
+
+
+def test_outputs_pool_evicts_dead_workspace_on_gc_and_publish_view(tmp_path):
+    """A garbage-collected or temporary Workspace must not leave its pooled
+    DuckDB database behind where a later Workspace reusing the same id() and
+    folder basename would read the old project's outputs (#960)."""
+    import gc
+
+    from exuvia import outputs
+
+    outputs.outputs_pool().clear()
+
+    # Two distinct projects with the same folder basename ("proj") and different values.
+    p_double = _make_sample_project(tmp_path / "first" / "proj")
+    Project(p_double).write_node(
+        "items",
+        '''"""Doubled items."""
+import duckdb
+import exuvia
+
+@exuvia.node(params=["region"])
+def items():
+    region = exuvia.param("region")
+    return duckdb.sql(
+        f"select 'item_' || i as name, (i * 2)::bigint as val, '{region}' as region from range(60) t(i)"
+    )
+''',
+    )
+    _run_project(p_double, {"region": "us"})
+
+    p_single = _make_sample_project(tmp_path / "second" / "proj")
+    _run_project(p_single, {"region": "us"})
+
+    # 1. Direct Workspace usage: GC finalizer evicts the dead workspace's pool entries.
+    ws1 = Workspace(p_double)
+    ws1_id = id(ws1)
+    assert ws1.view_query("demo", "select sum(val) as s from items", params={"region": "us"})["rows"] == [[3540]]
+    assert any(len(k) > 2 and k[2] == ws1_id for k in outputs.outputs_pool()._cons)
+
+    del ws1
+    gc.collect()
+    assert not any(len(k) > 2 and k[2] == ws1_id for k in outputs.outputs_pool()._cons)
+
+    # 2. publish_view(Path, ...) retires its temporary Workspace's pool entries immediately.
+    before_keys = set(outputs.outputs_pool()._cons)
+    out1 = tmp_path / "out1"
+    publish_view(p_double, "demo", out1, inline_limit=512, precompress=False)
+    m1 = json.loads((out1 / "manifest.json").read_text(encoding="utf-8"))
+    assert m1["paramSets"][m1["defaultKey"]]["queries"]["select sum(val) as s from items"]["inline"]["c"] == [[3540]]
+    assert set(outputs.outputs_pool()._cons) == before_keys
+
+    out2 = tmp_path / "out2"
+    publish_view(p_single, "demo", out2, inline_limit=512, precompress=False)
+    m2 = json.loads((out2 / "manifest.json").read_text(encoding="utf-8"))
+    assert m2["paramSets"][m2["defaultKey"]]["queries"]["select sum(val) as s from items"]["inline"]["c"] == [[1770]]
+    assert set(outputs.outputs_pool()._cons) == before_keys
+
+    # 3. Non-blocking invalidation (used by GC finalizer) never deadlocks when the
+    #    pool lock is held and still evicts before the next lookup.
+    pool = outputs.OutputsPool()
+    fake_id = 987654321
+    key = ("ws", "proj", fake_id, "view", ("items",), '{"region": "us"}', None, False, False, True)
+    stamp = (fake_id, 0, False)
+    cur, _ = pool.open(
+        key,
+        stamp=stamp,
+        creds_fp=None,
+        fingerprint_fn=lambda: "fp1",
+        build_fn=lambda: (outputs.outputs_connection(), ""),
+        projects=frozenset({"proj"}),
+    )
+    cur.close()
+    hit = pool.kept(key, stamp, None)
+    assert hit is not None
+    hit[0].close()
+    with pool._lock:
+        pool.invalidate_workspace(fake_id, blocking=False)
+    assert pool.kept(key, stamp, None) is None
+    assert not pool._cons
+

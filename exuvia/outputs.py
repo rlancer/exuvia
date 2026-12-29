@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time as _time
 import weakref
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -885,6 +885,22 @@ class _PoolCursor:
             pass
 
 
+def _entry_matches_ws_ids(key: tuple[Any, ...], entry: _PoolEntry, ws_ids: set[int]) -> bool:
+    """Whether a pooled entry belongs to any ``Workspace`` whose ``id(ws)`` is
+    in ``ws_ids`` (covers workspace, policy, and data-API pool entries)."""
+    if len(key) > 2 and type(key[2]) is int and key[2] in ws_ids:
+        return True
+    stamp = entry.stamp
+    if isinstance(stamp, tuple) and stamp:
+        if type(stamp[0]) is int and stamp[0] in ws_ids:
+            return True
+        # dataapi.py stamps: tuple of (pid, id(ws), bus.version)
+        for item in stamp:
+            if isinstance(item, tuple) and len(item) >= 2 and type(item[1]) is int and item[1] in ws_ids:
+                return True
+    return False
+
+
 class OutputsPool:
     """Bounded LRU pool of locked DuckDB databases, shared across authorized
     requests that read the exact same projects, view scope, parameters and
@@ -900,18 +916,44 @@ class OutputsPool:
         self._lock = threading.Lock()
         self._cons: "OrderedDict[tuple[Any, ...], _PoolEntry]" = OrderedDict()
         self._building: dict[tuple[Any, ...], threading.Lock] = {}
+        self._dead_ws: deque[int] = deque()
         self.builds = 0
         self.hits = 0
 
+    def _drain_dead_locked(self) -> list[_PoolEntry]:
+        """Evict entries belonging to finalized ``Workspace`` instances whose
+        ids were queued by GC finalizers. Caller holds ``self._lock``."""
+        dead: set[int] = set()
+        while True:
+            try:
+                dead.add(self._dead_ws.popleft())
+            except IndexError:
+                break
+        if not dead:
+            return []
+        retired: list[_PoolEntry] = []
+        for k in [k for k, entry in self._cons.items() if _entry_matches_ws_ids(k, entry, dead)]:
+            old = self._cons.pop(k, None)
+            if old is not None:
+                retired.append(old)
+            self._building.pop(k, None)
+        return retired
+
     def kept(self, key: tuple[Any, ...], stamp: Any, creds_fp: str | None) -> tuple[Any, str] | None:
         now = _time.monotonic()
+        retired: list[_PoolEntry] = []
+        result: tuple[Any, str] | None = None
         with self._lock:
+            if self._dead_ws:
+                retired = self._drain_dead_locked()
             hit = self._cons.get(key)
             if hit and hit.stamp == stamp and hit.creds_fp == creds_fp and now - hit.checked_at < self.ttl:
                 self._cons.move_to_end(key)
                 self.hits += 1
-                return hit.cursor(), hit.digest
-        return None
+                result = (hit.cursor(), hit.digest)
+        for r in retired:
+            r.retire()
+        return result
 
     def open(
         self,
@@ -935,7 +977,11 @@ class OutputsPool:
                     return hit
                 fp = fingerprint_fn()
                 now = _time.monotonic()
+                retired_dead: list[_PoolEntry] = []
+                reused: tuple[Any, str] | None = None
                 with self._lock:
+                    if self._dead_ws:
+                        retired_dead = self._drain_dead_locked()
                     existing = self._cons.get(key)
                     if existing is not None and existing.fp == fp and existing.creds_fp == creds_fp:
                         # Outputs and credentials did not change: keep the warm DB and its file cache.
@@ -943,7 +989,11 @@ class OutputsPool:
                         existing.checked_at = now
                         self._cons.move_to_end(key)
                         self.hits += 1
-                        return existing.cursor(), existing.digest
+                        reused = (existing.cursor(), existing.digest)
+                for r in retired_dead:
+                    r.retire()
+                if reused is not None:
+                    return reused
                 con, digest = build_fn()
                 entry = _PoolEntry(stamp, fp, creds_fp, _time.monotonic(), con, digest, projects)
                 retired: list[_PoolEntry] = []
@@ -979,6 +1029,8 @@ class OutputsPool:
     def invalidate_project(self, project_id: str) -> None:
         retired: list[_PoolEntry] = []
         with self._lock:
+            if self._dead_ws:
+                retired.extend(self._drain_dead_locked())
             for k in [k for k, entry in self._cons.items() if project_id in entry.projects]:
                 old = self._cons.pop(k, None)
                 if old is not None:
@@ -987,8 +1039,27 @@ class OutputsPool:
         for r in retired:
             r.retire()
 
+    def invalidate_workspace(self, ws_id: int, *, blocking: bool = True) -> None:
+        """Evict every pooled entry owned by the ``Workspace`` with ``id(ws) == ws_id``.
+
+        When ``blocking=False`` (invoked from a ``weakref.finalize`` GC hook),
+        never blocks on ``self._lock`` so cyclic GC running inside a locked
+        pool call cannot self-deadlock; the queued id is drained before the
+        next pool lookup.
+        """
+        self._dead_ws.append(ws_id)
+        if not self._lock.acquire(blocking=blocking):
+            return
+        try:
+            retired = self._drain_dead_locked()
+        finally:
+            self._lock.release()
+        for r in retired:
+            r.retire()
+
     def clear(self) -> None:
         with self._lock:
+            self._dead_ws.clear()
             retired = list(self._cons.values())
             self._cons.clear()
             self._building.clear()
@@ -996,8 +1067,14 @@ class OutputsPool:
             r.retire()
 
     def cursors_for(self, project_id: str) -> list[Any]:
+        retired: list[_PoolEntry] = []
         with self._lock:
-            return [entry.cursor() for entry in self._cons.values() if project_id in entry.projects]
+            if self._dead_ws:
+                retired = self._drain_dead_locked()
+            cursors = [entry.cursor() for entry in self._cons.values() if project_id in entry.projects]
+        for r in retired:
+            r.retire()
+        return cursors
 
     def __del__(self) -> None:
         try:
@@ -1029,6 +1106,20 @@ def invalidate_project(project_id: str) -> None:
         extra = list(_extra_pools)
     for pool in extra:
         pool.invalidate_project(project_id)
+
+
+def invalidate_workspace(ws_id: int, *, blocking: bool = True) -> None:
+    """Invalidate pooled DuckDB connections owned by a ``Workspace`` instance
+    (identified by ``id(ws)``) before its memory address can be reused (#960)."""
+    _workspace_pool.invalidate_workspace(ws_id, blocking=blocking)
+    if not _pools_lock.acquire(blocking=blocking):
+        return
+    try:
+        extra = list(_extra_pools)
+    finally:
+        _pools_lock.release()
+    for pool in extra:
+        pool.invalidate_workspace(ws_id, blocking=blocking)
 
 
 def _cursor_cache_entries(cur: Any) -> list[tuple[str, int]]:

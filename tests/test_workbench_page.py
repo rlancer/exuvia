@@ -561,3 +561,66 @@ def test_a_plugin_that_does_not_load_says_why_by_its_field(chrome, manifests, mo
         press(page, "Load manifest")
         wait_for(page, f"!!{button('Back')}")  # its configuration
         page.close()
+
+
+def test_toast_does_not_cover_agent_prompt(chrome, tmp_path, monkeypatch):  # noqa: F811 - the fixture
+    """A toast appears at bottom-left, never over the Agent prompt at bottom-right (#901)."""
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    root = tmp_path / "proj"
+    (root / "nodes").mkdir(parents=True)
+    (root / "nodes" / "a.sql").write_text("select 1 as x\n", encoding="utf-8")
+
+    with serving(root) as url, Browser(chrome) as b:
+        page = render._Page(b, 1280, 720, 1)
+        page.cmd("Page.navigate", {"url": url})
+        wait_for(page, "document.querySelectorAll('.react-flow__node-card').length > 0")
+        prompt_sel = "[data-drop='agent'] [contenteditable='true'], [data-drop='agent'] textarea, [data-drop='agent'] [role='textbox']"
+        wait_for(page, f"!!document.querySelector({json.dumps(prompt_sel)})")
+
+        # Fail the next /api/run call so clicking "Run stale" raises a real notifyError toast.
+        page.eval("""(() => {
+            const orig = window.fetch.bind(window);
+            window.fetch = (input, init) => {
+                const u = typeof input === 'string' ? input : input.url;
+                if (u.includes('/api/run')) {
+                    return Promise.resolve(new Response(JSON.stringify({detail: 'simulated failure'}), {status: 500, headers: {'content-type': 'application/json'}}));
+                }
+                return orig(input, init);
+            };
+        })()""")
+        page.eval("[...document.querySelectorAll('button')].find((b) => b.innerText.trim().startsWith('Run stale')).click()")
+        wait_for(page, "!!document.querySelector('.astryx-toast')")
+
+        boxes = page.eval(f"""(() => {{
+            const toastEl = document.querySelector('.astryx-toast');
+            const promptEl = document.querySelector({json.dumps(prompt_sel)});
+            const toast = toastEl.getBoundingClientRect();
+            const prompt = promptEl.getBoundingClientRect();
+            const cx = prompt.left + prompt.width / 2;
+            const cy = prompt.top + prompt.height / 2;
+            const hit = document.elementFromPoint(cx, cy);
+            return {{
+                toast: {{left: toast.left, right: toast.right, top: toast.top, bottom: toast.bottom}},
+                prompt: {{left: prompt.left, right: prompt.right, top: prompt.top, bottom: prompt.bottom}},
+                hitInPrompt: hit === promptEl || promptEl.contains(hit),
+                cx, cy,
+            }};
+        }})()""")
+
+        # Toast sits in the bottom-left quadrant, completely left of the Agent prompt.
+        assert boxes["toast"]["right"] < boxes["prompt"]["left"], boxes
+        assert boxes["toast"]["left"] < 200, boxes
+        assert boxes["hitInPrompt"], boxes
+
+        # A real mouse click on the Agent prompt reaches it and accepts typed input while the toast is visible.
+        page.cmd("Input.dispatchMouseEvent", {"type": "mousePressed", "x": boxes["cx"], "y": boxes["cy"], "button": "left", "clickCount": 1})
+        page.cmd("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": boxes["cx"], "y": boxes["cy"], "button": "left", "clickCount": 1})
+        page.cmd("Input.insertText", {"text": "hello agent"})
+        wait_for(
+            page,
+            f"((e) => (e.value ?? e.innerText ?? '').includes('hello agent'))(document.querySelector({json.dumps(prompt_sel)}))",
+        )
+        page.close()
+
