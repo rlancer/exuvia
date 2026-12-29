@@ -234,3 +234,142 @@ def test_configure_ca_bundle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     yt_upload._configure_ca_bundle()
     assert os.environ["HTTPLIB2_CA_CERTS"] == str(explicit)
 
+
+def test_extract_chapters_and_resolve_update_chapters(tmp_path: Path) -> None:
+    live = "Old intro.\n\nhttps://exuvia.run/\n\n0:00 Intro\n0:25 Demo\n1:10 Wrap up\n\nFooter note."
+    assert yt_upload.extract_chapters(live) == "0:00 Intro\n0:25 Demo\n1:10 Wrap up"
+    assert yt_upload.extract_chapters("No chapters here.\n1:00 Not starting at zero") is None
+    assert yt_upload.extract_chapters("00:00 Start\n01:02:03 Deep dive") == "00:00 Start\n01:02:03 Deep dive"
+
+    base_form = {"description": "New intro.\n\nhttps://exuvia.run/", "chapters": None}
+    desc, status = yt_upload.resolve_update_chapters(base_form, live)
+    assert desc.endswith("0:00 Intro\n0:25 Demo\n1:10 Wrap up")
+    assert "kept 3 live chapters" in status
+
+    # Explicit --no-chapters drops live chapters and says so.
+    desc_drop, status_drop = yt_upload.resolve_update_chapters(base_form, live, no_chapters=True)
+    assert "0:00 Intro" not in desc_drop
+    assert "removing 3 live chapters" in status_drop
+
+    # Local chapters file wins without duplicating live chapters.
+    local_ch = tmp_path / "demo_4k-chapters.txt"
+    local_form = {
+        "description": "New intro.\n\n0:00 Fresh\n0:40 Part two",
+        "chapters": local_ch,
+    }
+    desc_local, status_local = yt_upload.resolve_update_chapters(local_form, live)
+    assert desc_local == local_form["description"]
+    assert str(local_ch) in status_local
+
+    # Inline chapters in description are left intact.
+    inline_form = {"description": "New intro.\n\n0:00 Custom\n0:30 End", "chapters": None}
+    desc_inline, status_inline = yt_upload.resolve_update_chapters(inline_form, live)
+    assert desc_inline == inline_form["description"]
+    assert status_inline == "inline in description"
+
+    # No live chapters and no local file.
+    desc_none, status_none = yt_upload.resolve_update_chapters(base_form, "Plain description.")
+    assert desc_none == base_form["description"]
+    assert "none" in status_none
+
+
+def test_change_existing_update_preserves_or_drops_live_chapters(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent: list[dict] = []
+
+    class FakeCall:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def execute(self) -> dict:
+            return self._payload
+
+    class FakeVideos:
+        def list(self, **kwargs):
+            return FakeCall(
+                {
+                    "items": [
+                        {
+                            "id": "vid12345678",
+                            "snippet": {
+                                "title": "Old title",
+                                "description": "Old text.\n\n0:00 Opening\n0:45 Walkthrough",
+                            },
+                            "status": {"privacyStatus": "unlisted"},
+                        }
+                    ]
+                }
+            )
+
+        def update(self, part: str, body: dict):
+            sent.append({"part": part, "body": body})
+            return FakeCall({})
+
+    class FakeYT:
+        def videos(self):
+            return FakeVideos()
+
+    monkeypatch.setattr(yt_upload, "youtube", lambda reauth=False: (FakeYT(), {}, None))
+
+    form = {
+        "name": "demo",
+        "title": "New title | exuvia",
+        "description": "Updated text.\n\nhttps://exuvia.run/",
+        "tags": ["exuvia"],
+        "category": "28",
+        "video_id": "vid12345678",
+        "chapters": None,
+        "thumbnail": None,
+    }
+    args = yt_upload.build_parser().parse_args(["demo", "--update", "--yes"])
+    yt_upload.change_existing(form, args)
+    out = capsys.readouterr().out
+    assert "kept 2 live chapters from YouTube" in out
+    assert len(sent) == 1
+    assert sent[0]["body"]["snippet"]["description"].endswith("0:00 Opening\n0:45 Walkthrough")
+
+    # With --no-chapters, live chapters are removed as requested.
+    sent.clear()
+    args_drop = yt_upload.build_parser().parse_args(["demo", "--update", "--no-chapters", "--yes"])
+    yt_upload.change_existing(form, args_drop)
+    out_drop = capsys.readouterr().out
+    assert "removing 2 live chapters (--no-chapters)" in out_drop
+    assert "0:00 Opening" not in sent[0]["body"]["snippet"]["description"]
+
+
+def test_cli_update_dry_run_reports_chapter_handling(tmp_path: Path) -> None:
+    # With no local render on this machine, --update --dry-run explains that live chapters will be kept.
+    res = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "getting-started", "--update", "--dry-run"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Chapters:" in res.stdout
+    assert "will keep live chapters from YouTube" in res.stdout
+
+    # With --no-chapters, dry-run warns that live chapters will be removed.
+    res_no = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "getting-started", "--update", "--no-chapters", "--dry-run"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "any live chapters on YouTube will be removed" in res_no.stdout
+
+    # With an explicit --chapters file, dry-run names it.
+    ch = tmp_path / "custom-chapters.txt"
+    ch.write_text("0:00 Start\n0:30 Next\n", encoding="utf-8")
+    res_ch = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "getting-started", "--update", "--chapters", str(ch), "--dry-run"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert str(ch) in res_ch.stdout
+
+
