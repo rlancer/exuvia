@@ -777,9 +777,21 @@ def _lock_file(lock_path: Path):
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         with open(lock_path, "a+b") as fh:
             if os.name == "nt":
+                import errno
                 import msvcrt
+                import time
 
-                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                # msvcrt.LK_LOCK gives up after ~10s with EDEADLK under multi-process
+                # contention (#946). Poll LK_NBLCK at byte 0 like POSIX blocking flock.
+                while True:
+                    fh.seek(0)
+                    try:
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError as exc:
+                        if exc.errno not in (errno.EACCES, errno.EDEADLK):
+                            raise
+                        time.sleep(0.05)
                 try:
                     yield
                 finally:

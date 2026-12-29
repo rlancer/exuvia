@@ -897,3 +897,26 @@ def test_errors_are_never_kept(hub, monkeypatch):
     for _ in range(2):
         assert hub.get("/api/data/query", params={"sql": "select nope from crm.accounts"}, headers=bearer(key)).status_code == 400
     assert hub.app.state.data_results.stats()["entries"] == 0
+
+
+def test_key_slots_give_does_not_deadlock_on_reentrant_finalizer():
+    """GC running Finally.__del__ on the same thread while KeySlots._lock is
+    held must neither deadlock nor drop a decrement (#943)."""
+    slots = dataapi.KeySlots()
+    give1 = slots.take("k1")
+    give2 = slots.take("k1")
+    stream = dataapi.Finally(iter([b"a"]), give2)
+    with slots._lock:
+        slots._busy = True
+        try:
+            del stream
+            give1()
+        finally:
+            slots._busy = False
+    assert slots.held("k1") == 0
+    called = []
+    stream2 = dataapi.Finally(iter([b"x"]), lambda: called.append(1))
+    assert list(stream2) == [b"x"]
+    del stream2
+    assert called == [1]
+

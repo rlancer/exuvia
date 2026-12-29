@@ -153,10 +153,15 @@ def test_a_node_picked_in_the_menu_comes_into_view(page):
       const n = document.querySelector('.react-flow__node[data-id="%s"]')?.getBoundingClientRect();
       return !!c && !!n && n.left >= c.left && n.right <= c.right && n.top >= c.top && n.bottom <= c.bottom;
     })()"""
+    # At minZoom (0.15) the 40-node chain is taller than the canvas, so initial
+    # fitView can leave both ends ~1 px outside the viewport (#949). Pick n01
+    # first to zoom onto it, then jump to LAST and back from another tab.
+    pick(page, "n01")
     wait_for(page, in_view % "n01")
     assert not page.eval(in_view % LAST)
     pick(page, LAST)
     wait_for(page, in_view % LAST)
+    assert not page.eval(in_view % "n01")
     # And from another tab, where the canvas is drawn anew.
     tab(page, "Data")
     at(page, "#data")

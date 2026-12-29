@@ -552,21 +552,44 @@ class KeySlots:
     given back when the answer is written, or its Arrow stream read."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        # Re-entrant: Python's cyclic GC can finalize an unread Finally stream
+        # (calling give()) on the same thread while take/give/held holds _lock
+        # (#943). Re-entrant releases queue into _deferred so the outer holder
+        # never loses a decrement.
+        self._lock = threading.RLock()
         self._held: dict[str, int] = {}
+        self._busy = False
+        self._deferred: list[str] = []
+
+    def _dec(self, kid: str) -> None:
+        left = self._held.get(kid, 1) - 1
+        if left > 0:
+            self._held[kid] = left
+        else:
+            self._held.pop(kid, None)
+
+    def _drain(self) -> None:
+        while self._deferred:
+            self._dec(self._deferred.pop())
 
     def take(self, kid: str) -> Callable[[], None]:
         """Take a slot (429 when the key has none left); returns what gives
         it back, which may be called more than once."""
         limit = KEY_CONCURRENCY
         with self._lock:
-            held = self._held.get(kid, 0)
-            if limit > 0 and held >= limit:
-                raise HTTPException(
-                    429, f"this key already has {held} requests running, its limit: wait for one to finish",
-                    headers={"Retry-After": "1"},
-                )
-            self._held[kid] = held + 1
+            self._busy = True
+            try:
+                self._drain()
+                held = self._held.get(kid, 0)
+                if limit > 0 and held >= limit:
+                    raise HTTPException(
+                        429, f"this key already has {held} requests running, its limit: wait for one to finish",
+                        headers={"Retry-After": "1"},
+                    )
+                self._held[kid] = held + 1
+                self._drain()
+            finally:
+                self._busy = False
         given = False
 
         def give() -> None:
@@ -575,16 +598,26 @@ class KeySlots:
                 if given:
                     return
                 given = True
-                left = self._held.get(kid, 1) - 1
-                if left > 0:
-                    self._held[kid] = left
-                else:
-                    self._held.pop(kid, None)
+                if self._busy:
+                    self._deferred.append(kid)
+                    return
+                self._busy = True
+                try:
+                    self._dec(kid)
+                    self._drain()
+                finally:
+                    self._busy = False
 
         return give
 
     def held(self, kid: str) -> int:
         with self._lock:
+            if not self._busy:
+                self._busy = True
+                try:
+                    self._drain()
+                finally:
+                    self._busy = False
             return self._held.get(kid, 0)
 
 
@@ -593,16 +626,22 @@ class Finally:
     dropped unread (a client that went away before the body)."""
 
     def __init__(self, stream: Any, done: Callable[[], None]):
-        self._stream, self._done = stream, done
+        self._stream = stream
+        self._done: Callable[[], None] | None = done
+
+    def _finish(self) -> None:
+        done, self._done = self._done, None
+        if done is not None:
+            done()
 
     def __iter__(self) -> Any:
         try:
             yield from self._stream
         finally:
-            self._done()
+            self._finish()
 
     def __del__(self) -> None:
-        self._done()
+        self._finish()
 
 
 def deadline(cur: Any, seconds: float) -> threading.Timer | None:

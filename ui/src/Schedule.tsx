@@ -45,11 +45,15 @@ export function fireTime(ts: number, timeZone: string | null, now = Date.now() /
   const opts: Intl.DateTimeFormatOptions = soon
     ? { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
     : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+  let fmt: Intl.DateTimeFormat;
   try {
-    return new Intl.DateTimeFormat("en-US", { ...opts, timeZone: timeZone ?? undefined }).format(ts * 1000).replace(",", "");
+    fmt = new Intl.DateTimeFormat("en-US", { ...opts, timeZone: timeZone ?? undefined });
   } catch {
-    return new Intl.DateTimeFormat("en-US", opts).format(ts * 1000).replace(",", "");
+    fmt = new Intl.DateTimeFormat("en-US", opts);
   }
+  const parts = Object.fromEntries(fmt.formatToParts(ts * 1000).map((p) => [p.type, p.value]));
+  const date = soon ? parts.weekday : `${parts.month} ${parts.day}`;
+  return `${date} ${parts.hour}:${parts.minute}`;
 }
 
 /** Every node's next fires, merged and soonest first. */

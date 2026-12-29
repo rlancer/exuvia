@@ -420,7 +420,8 @@ def test_changes_that_come_together_are_announced_once():
         time.sleep(0.02)
     time.sleep(0.2)
     assert len(events) == 1 and len(events[0]["sessions"]) == 50
-    assert events[0]["sessions"][3]["node"] == "nums"
+    by_id = {s["session"]: s for s in events[0]["sessions"]}
+    assert by_id["tab-3"]["node"] == "nums"
     p.leave("tab-0")
     deadline = time.time() + 5
     while len(events) < 2 and time.time() < deadline:
