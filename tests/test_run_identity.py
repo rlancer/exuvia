@@ -224,8 +224,8 @@ def flaky():
     return {{"attempts": len(lines)}}
 '''
         assert client.put("/p/p/api/nodes/flaky", json={"source": retry_code}, headers=alice_h).status_code == 200
-        res = client.post("/p/p/api/nodes/flaky/run", json={"wait": 20}, headers=alice_h).json()
-        assert res["ok"], res
+        res = client.post("/p/p/api/nodes/flaky/run", json={"wait": 60}, headers=alice_h).json()
+        assert res["ok"] and not res.get("running"), f"{res.get('error')}\n{res.get('tail')}\n{res}"
 
         recorded = [json.loads(line) for line in proofs_file.read_text().splitlines()]
         assert len(recorded) == 2

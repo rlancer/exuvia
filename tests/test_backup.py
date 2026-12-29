@@ -8,7 +8,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from exuvia.backup import BackupError, check_branch, check_remote, folder_for
+from exuvia.backup import BackupError, check_branch, check_remote, folder_for, rmtree
 from exuvia.db import close_shared
 from exuvia.server import create_hub_app
 from exuvia.workspace import acting_as
@@ -346,7 +346,8 @@ def test_batched_session_preserves_isolation_tags_and_push_failure_recovery(tmp_
         assert git(remote, "rev-parse", "marketing/v1^{commit}")
 
         # Delete local cache and push updates for both projects (shallow fetch + deepen).
-        shutil.rmtree(b.work)
+        rmtree(b.work)
+        assert not b.work.exists()
         save(c, "sales", V2)
         save(c, "mkt", V2)
         out = b._run_sync(None, False)
@@ -388,3 +389,35 @@ def test_batched_session_preserves_isolation_tags_and_push_failure_recovery(tmp_
         assert "[4, 5]" in git(remote, "show", "exuvia:marketing/nodes/nums.py")
 
 
+def test_rmtree_and_cache_recovery_remove_readonly_git_objects(tmp_path, monkeypatch):
+    """#895: Read-only git object files (standard on Windows) do not break cache
+    deletion or _open_cache recovery when HEAD is missing."""
+    hub_dir, remote = tmp_path / "hub", bare(tmp_path / "remote.git")
+    project(hub_dir, "sales", "Sales")
+    monkeypatch.setenv("EXUVIA_BACKUP_REMOTE", str(remote))
+    monkeypatch.setenv("EXUVIA_BACKUP_DELAY", "3600")
+    with TestClient(create_hub_app(hub_dir)) as c:
+        load(c, "sales")
+        b = c.app.state.hub.backup
+        monkeypatch.setattr(b, "poke", lambda: None)
+        b.configure(enabled=True)
+        out = b._run_sync(None, False)
+        assert out.ok
+
+        # Corrupt the cached bare repo by removing HEAD while read-only git objects remain.
+        repos = list(b.work.glob("*.git"))
+        assert len(repos) == 1
+        repo = repos[0]
+        obj_files = [p for p in (repo / "objects").rglob("*") if p.is_file()]
+        assert obj_files
+        for p in obj_files:
+            p.chmod(0o444)
+        (repo / "HEAD").unlink()
+
+        # _open_cache must wipe the broken repo (including read-only objects) and re-initialize it.
+        reopened, fresh = b._open_cache(str(remote), "exuvia")
+        assert reopened == repo and fresh is True and (repo / "HEAD").is_file()
+
+        # rmtree must also remove a tree with read-only files cleanly.
+        rmtree(b.work)
+        assert not b.work.exists()

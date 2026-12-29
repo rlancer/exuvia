@@ -9,7 +9,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from exuvia.backup import BackupError, check_remote
+from exuvia.backup import BackupError, check_remote, rmtree
 from exuvia.db import close_shared
 from exuvia.server import create_hub_app
 
@@ -256,7 +256,7 @@ def test_mirror_push_avoids_redundant_git_processes(tmp_path, monkeypatch, peopl
         # Wait for the initial due-now background push or drive it deterministically via _run_sync.
         # Clear state & cache first so we measure a clean first push synchronously.
         until(lambda: settled(c, ALICE))
-        shutil.rmtree(m.work, ignore_errors=True)
+        rmtree(m.work, ignore_errors=True)
         remote_fresh = bare(tmp_path / "remote2.git")
         monkeypatch.setenv("EXUVIA_MIRROR_REMOTE", str(remote_fresh))
         m.store.clear_heads()

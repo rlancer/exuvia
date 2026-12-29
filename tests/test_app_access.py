@@ -72,26 +72,20 @@ def _setup_project(client: TestClient) -> str:
     ]:
         r = client.put(f"/p/{pid}/api/nodes/{name}", json={"source": src}, headers=_h("alice"))
         assert r.status_code == 200, r.text
-        r = client.post(f"/p/{pid}/api/nodes/{name}/run", json={}, headers=_h("alice"))
+        r = client.post(f"/p/{pid}/api/nodes/{name}/run", json={"wait": 60}, headers=_h("alice"))
         assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] and not body.get("running"), body
 
     # Also run public_metrics for Q1 so public_metrics__runs has 4 rows across Q1 and Q2.
     r = client.post(
         f"/p/{pid}/api/nodes/public_metrics/run",
-        json={"params": {"quarter": "Q1"}},
+        json={"params": {"quarter": "Q1"}, "wait": 60},
         headers=_h("alice"),
     )
-    assert r.status_code == 200
-
-    # Wait for runs to finish.
-    import time
-    deadline = time.time() + 10.0
-    while time.time() < deadline:
-        nodes = client.get(f"/p/{pid}/api/project", headers=_h("alice")).json().get("nodes", [])
-        runs = client.get(f"/p/{pid}/api/runs", headers=_h("alice")).json()
-        if all(n.get("state") == "fresh" for n in nodes) and all(r.get("status") not in ("queued", "running") for r in runs):
-            break
-        time.sleep(0.05)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] and not body.get("running"), body
 
     # Add a project doc.
     r = client.put(f"/p/{pid}/api/docs/notes.md", json={"source": "# Public Notes\nHello readers."}, headers=_h("alice"))
