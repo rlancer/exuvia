@@ -7,6 +7,7 @@
     "dev": "astro dev",
     "build": "astro check && astro build",
     "preview": "astro preview",
+    "test": "bun test worker.test.mjs",
     "typecheck": "astro check",
     "capture": "bun tools/capture.mjs",
     "agent-mirror": "AGENT_MIRROR=write astro build",

@@ -6,8 +6,8 @@ import { GITHUB } from "../../lib/project";
 
 <Plain
   title="Privacy"
-  description="What exuvia.run collects when you visit (nothing of its own), and what the self-hosted exuvia software sends over the network."
-  updated="2026-12-12"
+  description="What exuvia.run counts when you visit (aggregate, cookieless page views and interactions only), and what the self-hosted exuvia software sends over the network."
+  updated="2026-12-28"
 >
   <h2>This website</h2>
   <p>
@@ -15,8 +15,8 @@ import { GITHUB } from "../../lib/project";
     of its own.
   </p>
   <ul>
-    <li>It sets no cookies and writes nothing to browser storage.</li>
-    <li>It runs no analytics, advertising or tracking scripts, and loads no third-party pixels.</li>
+    <li>It sets no cookies and stores no tracking identifiers in browser storage.</li>
+    <li>It runs no third-party analytics, advertising or tracking scripts, and loads no third-party pixels.</li>
     <li>Its fonts, pictures and scripts are served directly from exuvia.run, not from external CDNs.</li>
     <li>
       The <a href={url("/contact/")}>contact composer</a> formats a GitHub link locally in your browser; nothing you
@@ -27,6 +27,20 @@ import { GITHUB } from "../../lib/project";
       page on <code>exuvia.run</code> without tracking parameters.
     </li>
   </ul>
+  <p>
+    To understand which docs, examples and demos are useful, <code>exuvia.run</code> and <code>slop.exuvia.run</code>{" "}
+    send aggregate, cookieless usage events to a first-party endpoint (<code>/api/e</code>) stored in{" "}
+    <a href="https://developers.cloudflare.com/analytics/analytics-engine/" rel="noopener">
+      Cloudflare Workers Analytics Engine
+    </a>
+    . Each event records only the page path (without query strings), the event type (page view, copying a command or
+    doc page, opening a live demo, playing a video, or clicking an external link), a short target label (stripped of
+    query strings and never including anything typed into a form), the referring domain name alone, standard campaign
+    tags (<code>utm_source</code>, <code>utm_medium</code>, <code>utm_campaign</code>) when present, a coarse viewport
+    size (<code>mobile</code>, <code>tablet</code> or <code>desktop</code>), and the two-letter country code inferred
+    at Cloudflare's edge. No IP addresses, user-agent strings, cookies, fingerprints or visitor identifiers are
+    recorded, and visitors are never tracked across sessions or sites.
+  </p>
   <p>
     The site is hosted on <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare</a>, which
     handles each HTTP request to deliver the page. Like any web host, Cloudflare processes your IP address and

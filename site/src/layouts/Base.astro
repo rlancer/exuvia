@@ -111,6 +111,10 @@ const structuredData =
     </main>
     <Footer />
     <script>
+      import { copyTarget, initAnalytics, track } from "../lib/analytics";
+
+      initAnalytics();
+
       // Copy buttons on code blocks (lib/highlight.ts): the icon becomes a tick,
       // and the note inside the button tells a screen reader what happened.
       document.addEventListener("click", async (event) => {
@@ -118,6 +122,7 @@ const structuredData =
         if (!button) return;
         const scope = button.closest("[data-code]");
         const text = button.dataset.copy || scope?.querySelector("pre")?.textContent || "";
+        track("copy", copyTarget(text));
         const note = button.querySelector(".copy-note");
         const say = (state: string, words: string) => {
           button.dataset.state = state;
@@ -140,10 +145,23 @@ const structuredData =
 
       // Videos (lib/videos.ts): a click on the poster puts YouTube's player in
       // its place, playing. Ctrl- or middle-click still opens YouTube.
+      const videoTarget = (box: HTMLElement) => {
+        const id = box.dataset.video ?? "";
+        const title = box.dataset.title ?? "";
+        return title ? `${id} | ${title}` : id;
+      };
+      document.addEventListener("auxclick", (event) => {
+        if (event.button !== 1) return;
+        const poster = (event.target as HTMLElement).closest<HTMLAnchorElement>(".video-poster");
+        const box = poster?.closest<HTMLElement>("[data-video]");
+        if (poster && box) track("video", videoTarget(box));
+      });
       document.addEventListener("click", (event) => {
         const poster = (event.target as HTMLElement).closest<HTMLAnchorElement>(".video-poster");
         const box = poster?.closest<HTMLElement>("[data-video]");
-        if (!poster || !box || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        if (!poster || !box) return;
+        if (event.button === 0) track("video", videoTarget(box));
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
         event.preventDefault();
         const frame = document.createElement("iframe");
         frame.src = `https://www.youtube-nocookie.com/embed/${box.dataset.video}?autoplay=1&rel=0`;

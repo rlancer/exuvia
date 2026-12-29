@@ -10,14 +10,22 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "exuvia-site",
+  "main": "./worker.js",
   "compatibility_date": "2026-11-01",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
+    // Only the first-party analytics beacon invokes the Worker; every static
+    // page and asset is served directly from Cloudflare's Asset Worker.
+    "run_worker_first": ["/api/e"],
     // /docs → /docs/, matching Astro's trailingSlash: "always".
     "html_handling": "auto-trailing-slash",
     // A miss gets the site's own 404.html, with status 404.
     "not_found_handling": "404-page"
   },
+  "analytics_engine_datasets": [
+    { "binding": "ANALYTICS", "dataset": "exuvia_site" }
+  ],
   // Every address of the site is listed here: a deploy detaches any custom
   // domain of the Worker that is not (one added in the dashboard or by API).
   "routes": [

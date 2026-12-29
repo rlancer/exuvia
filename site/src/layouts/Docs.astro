@@ -946,6 +946,8 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
 </style>
 
 <script>
+  import { track } from "../lib/analytics";
+
   // The outline follows the reading: the entry whose text is at the top of the
   // window is marked, and only the section being read shows its lead-ins.
   const toc = document.querySelector<HTMLElement>("[data-toc]");
@@ -1057,6 +1059,7 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
   if (copyPage) {
     const label = copyPage.querySelector<HTMLElement>("[data-label]")!;
     copyPage.addEventListener("click", async () => {
+      track("copy", "docs-markdown");
       const text = fetch(copyPage.dataset.copyPage!).then((r) => {
         if (!r.ok) throw new Error(`${r.status}`);
         return r.text();
