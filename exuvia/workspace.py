@@ -1377,6 +1377,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         unknown = [t for t in targets if t not in g.nodes]
         if unknown:
             raise KeyError(f"unknown node(s): {', '.join(unknown)}")
+        await tables.first_versions(self, targets)
         # Resolved once, so "today" cannot roll over in the middle of a batch.
         params = self.resolve_params(params)
         status = self.status(params)

@@ -482,7 +482,19 @@ def _settled(ws: Workspace, name: str, spec: dict[str, Any]) -> dict[str, Any]:
     return {**out, "status": "waiting"}
 
 
-async def publish(ws: Workspace, name: str) -> dict[str, Any]:
+async def first_versions(ws: Workspace, targets: list[str]) -> None:
+    """Publish the tables that what is about to run reads and that never were:
+    one declared a moment ago, or a run with no server (``exuvia run``)."""
+    g = ws.graph
+    for name in [n.name for n in g.nodes.values() if n.editable and not n.parse_error]:
+        if any(t == name or name in g.ancestors(t) for t in targets) and ws.store.last_success(name, "", include_log=False) is None:
+            try:
+                await publish(ws, name, cascade=False)
+            except Exception:  # noqa: BLE001 - what reads it says it has no output, and its own failed run says why
+                log.warning("could not publish the table %s", name, exc_info=True)
+
+
+async def publish(ws: Workspace, name: str, *, cascade: bool = True) -> dict[str, Any]:
     """Make the last revision the node's output, unless it is already. Returns
     the table's state. A refusal or a failure is a failed run of the node, and
     its last good output stays."""
@@ -498,7 +510,7 @@ async def publish(ws: Workspace, name: str) -> dict[str, Any]:
             if wrong := problems(spec, saved):
                 _refuse(ws, name, wrong, mark)
             else:
-                await _push(ws, name, spec, saved, mark)
+                await _push(ws, name, spec, saved, mark, cascade)
         finally:
             ws.tables.busy.discard(name)
         return await asyncio.to_thread(_settled, ws, name, spec)
@@ -524,7 +536,7 @@ def _refuse(ws: Workspace, name: str, wrong: list[dict[str, Any]], mark: dict[st
     ws._finish(run_id, name, "", status="failed", error=error)
 
 
-async def _push(ws: Workspace, name: str, spec: dict[str, Any], saved: list[dict[str, Any]], mark: dict[str, Any]) -> None:
+async def _push(ws: Workspace, name: str, spec: dict[str, Any], saved: list[dict[str, Any]], mark: dict[str, Any], cascade: bool) -> None:
     import pyarrow.parquet as pq
 
     def write(path: str) -> None:
@@ -534,7 +546,7 @@ async def _push(ws: Workspace, name: str, spec: dict[str, Any], saved: list[dict
     os.close(fd)
     try:
         await asyncio.to_thread(write, tmp)
-        await ws.push(name, Path(tmp), "parquet", note=f"revision {mark['table_revision']}", edited=mark)
+        await ws.push(name, Path(tmp), "parquet", note=f"revision {mark['table_revision']}", edited=mark, cascade=cascade)
     finally:
         with suppress(OSError):
             os.unlink(tmp)

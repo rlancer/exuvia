@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import textwrap
@@ -299,6 +300,20 @@ def test_a_batch_is_one_version_and_a_run_keeps_the_one_it_started_on(desk):
     inputs = desk.c.app.state.ws.store.run(run["id"])["inputs"]
     assert inputs["notes"] == used["artifact_id"] != desk.runs()[0]["artifact_id"]
     assert used["receipt"]["table_revision"] == 1
+
+
+def test_a_run_makes_the_first_version_of_a_table_it_reads(project, monkeypatch):
+    """With no server to have published it (``exuvia run``), or before one has."""
+    monkeypatch.setattr(tables.Publisher, "look", lambda self: None)
+    ws = Workspace(project)
+    try:
+        ws.executor.start()
+        finals = asyncio.run(ws.run(["joined"], pull_upstream=True))
+        assert finals["joined"]["status"] == "success", finals["joined"]["error"]
+        assert ws.store.last_success("notes")["rows"] == 0
+    finally:
+        ws.executor.close()
+        ws.store.close()
 
 
 def test_edits_wait_for_apply_when_told_to(desk):
