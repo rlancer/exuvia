@@ -254,6 +254,10 @@ class _Output:
         self.thread = threading.Thread(target=self._read, daemon=True)
         self.thread.start()
 
+    @property
+    def failed(self) -> bool:
+        return self._error is not None
+
     def _read(self) -> None:
         with self._stream:
             while chunk := self._stream.read1(65536):
@@ -464,6 +468,12 @@ class LocalExecutor:
             try:
                 code = proc.wait()
                 late = timed_out.is_set()  # not when only what the node left running is stopped below
+                # On POSIX (especially macOS posix_spawn), a child that was mid-spawn
+                # when the first killpg landed can survive in the same process group
+                # (#945). Once proc has exited it cannot spawn any more, so a second
+                # kill sweeps any straggler before finish() waits on the pipe.
+                if late or output.failed or req.run_id in self._cancelled:
+                    kill(proc)
                 left = not output.finish()
                 if left:
                     self._leave(proc, output, timer)
@@ -472,6 +482,9 @@ class LocalExecutor:
                         "prints from now on is not kept: wait for it in the node\n"
                     )
             finally:
+                if output.failed:
+                    kill(proc)
+                    output.thread.join(2)
                 if not left:
                     timer.cancel()
                 if watcher is not None:

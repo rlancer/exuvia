@@ -256,6 +256,11 @@ class UIAssets(StaticFiles):
         response = await super().get_response(path, scope)
         if response.status_code in (200, 304):
             response.headers["cache-control"] = "public, max-age=31536000, immutable"
+        if response.status_code == 200 and isinstance(response, FileResponse) and path.lower().endswith((".js", ".mjs")):
+            # Windows' registry often maps .js to application/javascript (or text/plain);
+            # RFC 9239 standardizes text/javascript for ES modules (#947).
+            response.media_type = "text/javascript"
+            response.headers["content-type"] = "text/javascript; charset=utf-8"
         return await gzip_file(response, Headers(scope=scope))
 
 
