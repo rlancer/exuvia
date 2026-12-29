@@ -207,9 +207,9 @@ that exports `async function film(studio, { stage })`; `getting-started`
 shows the pieces.
 
 A video of a change that isn't released yet runs the checkout instead of
-`uvx exuvia`: `project-docs`, `timeline`, `fork`, `ask-why` and `files` read the command from
+`uvx exuvia`: `project-docs`, `timeline`, `fork`, `ask-why`, `files` and `editable-tables` read the command from
 `EXUVIA` (`EXUVIA="uv run --project /path/to/exuvia exuvia"`, after `mise
-run ui-build` there). Those five start exuvia off camera and show no
+run ui-build` there). Those six start exuvia off camera and show no
 terminal, so they also record on Windows; the terminal is bash in a
 pseudo-terminal, which Windows doesn't have (see
 [Recording in a container](#recording-in-a-container)).
@@ -221,7 +221,7 @@ is on screen. `studio.window({ label, headers })` also sends `headers`
 with each of the window's requests: `fork` runs `exuvia hub` with
 `EXUVIA_AUTH=headers` and no proxy in front, and each window says who
 its person is the way a sign-in proxy would (`fork/hub.mjs`), so it needs
-no Docker. The hub videos (`deploy-hub`, then `team` and `data-api`,
+no Docker; `editable-tables` does the same. The hub videos (`deploy-hub`, then `team` and `data-api`,
 which start from the hub `deploy-hub` ends with, `deploy-hub/hub.mjs`)
 run `deploy/compose.yaml` for real, so they need a running Docker daemon
 with Compose, and the network to pull the published images.
@@ -382,7 +382,7 @@ The render stops when a winner is no longer in `awards.json`. The figures, spoke
 
 | Videos | Need | Windows | Linux, macOS | The container |
 |---|---|---|---|---|
-| `project-docs`, `timeline`, `fork`, `ask-why`, `files` | Chrome | yes | yes | yes, with `uvx exuvia` (the checkout isn't in it) |
+| `project-docs`, `timeline`, `fork`, `ask-why`, `files`, `editable-tables` | Chrome | yes | yes | yes, with `uvx exuvia` (the checkout isn't in it) |
 | `getting-started`, `exploring-data`, `history`, `schedules`, `views` | a terminal | no | yes | yes |
 | `own-agent` | a terminal, and `claude` signed in | no | yes | yes, after `claude /login` in it once |
 | `deploy-free` | a terminal, and `EXUVIA_QUAKES_URL` | no | yes | yes |

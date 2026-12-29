@@ -1,0 +1,50 @@
+{
+ "intro": {
+  "duration": 5.512
+ },
+ "board": {
+  "duration": 9.273
+ },
+ "code": {
+  "duration": 7.654
+ },
+ "open": {
+  "duration": 4.911
+ },
+ "fill": {
+  "duration": 8.856
+ },
+ "lit": {
+  "duration": 4.31
+ },
+ "correct": {
+  "duration": 11.624
+ },
+ "top": {
+  "duration": 1.959
+ },
+ "paste": {
+  "duration": 8.359
+ },
+ "saved": {
+  "duration": 2.377
+ },
+ "left": {
+  "duration": 3.474
+ },
+ "both": {
+  "duration": 5.12
+ },
+ "choose": {
+  "duration": 4.206
+ },
+ "history": {
+  "duration": 6.113
+ },
+ "final": {
+  "duration": 5.303
+ },
+ "outro": {
+  "duration": 1.437
+ }
+}
