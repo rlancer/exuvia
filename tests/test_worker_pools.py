@@ -89,6 +89,7 @@ def workers(tmp_path):
 def client(tmp_path, workers, monkeypatch):
     monkeypatch.setenv(isolation.POOLS_ENV, json.dumps({n: {"url": w.url, "token": w.token} for n, w in workers.items()}))
     monkeypatch.setenv("HUB_ONLY", HUB_SECRET)
+    monkeypatch.setenv("EXUVIA_SCHEDULER", "external")
     with TestClient(create_hub_app(tmp_path / "hub")) as c:
         for project, pool in (("a", "red"), ("b", "blue")):
             assert c.post("/api/projects", json={"id": project}).status_code == 200
@@ -200,6 +201,7 @@ def test_every_way_to_start_a_run_goes_to_the_pool(client, workers, tmp_path):
     r = client.post("/p/a/api/backfill", json={"param": "day", "values": ["mon", "tue"], "targets": ["base"]})
     assert r.status_code == 200, r.text
     until(lambda: sum("mon" in json.dumps(r) or "tue" in json.dumps(r) for r in runs(client, "a") if r["status"] == "success") >= 2)
+    until(lambda: not [r for r in runs(client, "a") if r["status"] in ("queued", "running")])
     ws = client.app.state.hub._ctxs["a"].ws
     client.portal.call(ws.tick)
     assert client.portal.call(ws.tick, time.time() + 120) == ["base"]

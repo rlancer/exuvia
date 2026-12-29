@@ -64,6 +64,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -144,6 +145,25 @@ TABLES = {
 )""",
 }
 INDEXES = ("create unique index if not exists backup_projects_folder on backup_projects(scope, folder)",)
+
+
+def rmtree(path: Path, *, ignore_errors: bool = False) -> None:
+    """Remove a directory tree, clearing read-only bits (e.g. git objects on Windows)."""
+
+    def _clear_readonly(func: Any, p: str, _exc: Any) -> None:
+        try:
+            os.chmod(p, stat.S_IMODE(os.lstat(p).st_mode) | stat.S_IWRITE)
+            func(p)
+        except OSError:
+            if not ignore_errors:
+                raise
+
+    kw: dict[str, Any] = {"onexc": _clear_readonly} if sys.version_info >= (3, 12) else {"onerror": _clear_readonly}
+    try:
+        shutil.rmtree(path, **kw)
+    except OSError:
+        if not ignore_errors:
+            raise
 
 
 class BackupError(ValueError):
@@ -789,7 +809,7 @@ class GitTarget:
         key = hashlib.sha256("\n".join((*map(str, self.store.key[1:]), remote, branch)).encode()).hexdigest()[:16]
         repo = self.work / f"{self.WORK_PREFIX}{key}.git"
         if not (repo / "HEAD").is_file():
-            shutil.rmtree(repo, ignore_errors=True)
+            rmtree(repo, ignore_errors=True)
             repo.mkdir(parents=True)
             init_bare(repo, branch)
             return repo, True
@@ -837,7 +857,7 @@ class GitTarget:
                 raise
             return out, failed
         finally:
-            shutil.rmtree(work, ignore_errors=True)
+            rmtree(work, ignore_errors=True)
 
     def includes(self, project_id: str) -> bool:
         """Whether a run would push this project now."""

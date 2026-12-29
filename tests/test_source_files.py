@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from exuvia.server import create_app, create_hub_app
+from tests.test_render import Browser, chrome  # noqa: F401 - the fixture
 
 
 def _make_pdf(pages: list[str]) -> bytes:
@@ -640,45 +641,32 @@ def test_pdf_stream_boundaries_and_ordered_filter_chains():
     assert res_rl["pages"][0]["text"] == "Verified passage"
 
 
-def test_pdf_preview_chrome_printed(tmp_path: Path):
-    """#850: Real Chrome-printed PDFs (Type0 Identity-H fonts with /ToUnicode CMaps)
-    extract readable text with 100% word recall and zero control characters."""
-    import os
+def test_pdf_preview_chrome_printed(chrome):  # noqa: F811
+    """#850, #896: Real Chrome-printed PDFs (Type0 Identity-H fonts with /ToUnicode CMaps)
+    extract readable text with 100% word recall and zero control characters.
+    Uses the shared CDP Chrome fixture so Windows shutdown does not hang on --print-to-pdf."""
+    import base64
     import re
-    import shutil
-    import subprocess
+    from urllib.parse import quote
 
-    import pytest
-
+    from exuvia import render
     from exuvia.source_files import extract_preview
 
-    chrome = os.environ.get("EXUVIA_TEST_CHROME") or shutil.which("google-chrome") or "/usr/bin/google-chrome"
-    if not chrome or not Path(chrome).is_file():
-        pytest.skip("Google Chrome not installed")
-
-    html_file = tmp_path / "quarterly.html"
-    pdf_file = tmp_path / "quarterly.pdf"
-    html_file.write_text(
+    html = (
         "<!doctype html><html><body>"
         "<h1>Quarterly report</h1>"
         "<p>Revenue rose 12% across North America and Europe in the third quarter.</p>"
-        "</body></html>",
-        encoding="utf-8",
+        "</body></html>"
     )
-    subprocess.run(
-        [
-            chrome,
-            "--headless",
-            "--no-sandbox",
-            "--disable-gpu",
-            f"--print-to-pdf={pdf_file}",
-            html_file.as_uri(),
-        ],
-        check=True,
-        capture_output=True,
-        timeout=30,
-    )
-    raw = pdf_file.read_bytes()
+    with Browser(chrome) as b:
+        page = render._Page(b, 800, 600, 1)
+        page.cmd("Page.navigate", {"url": f"data:text/html;charset=utf-8,{quote(html)}"})
+        deadline = time.monotonic() + 30.0
+        while not page.eval("document.readyState === 'complete' && (document.body?.innerText || '').includes('Quarterly')"):
+            assert time.monotonic() < deadline, "page did not finish loading before printToPDF"
+            time.sleep(0.02)
+        raw = base64.b64decode(page.cmd("Page.printToPDF", {})["data"])
+
     preview = extract_preview(raw, "quarterly.pdf", "application/pdf")
     assert preview["kind"] == "pdf"
     assert preview["page_count"] == 1

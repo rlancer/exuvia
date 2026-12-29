@@ -201,7 +201,7 @@ def test_a_node_timeout_stops_a_hung_attempt(tmp_path):
     assert "the attempt was stopped" in ws.store.run(res["id"])["log"]
 
 
-def beats(tmp_path, wait):
+def beats(tmp_path, wait, timeout=None):
     """A node that starts a process of its own, which holds the runner's
     output pipe and appends to the returned file for as long as it lives.
     ``wait``: whether the node waits for it."""
@@ -221,7 +221,8 @@ for _ in range(2400):
     print("no newline at the end", end="", flush=True)
     {"child.wait()" if wait else ""}
     return {{'x': [1]}}"""
-    py(tmp_path, "shell", body=body, kw="timeout=3" if wait else "timeout=600")
+    secs = (3 if wait else 600) if timeout is None else timeout
+    py(tmp_path, "shell", body=body, kw=f"timeout={secs}")
     return beat
 
 
@@ -246,7 +247,7 @@ def test_a_timeout_ends_a_node_that_started_a_process_of_its_own(tmp_path):
 
 
 def test_cancelling_ends_what_the_node_started(tmp_path):
-    beat = beats(tmp_path, wait=True)
+    beat = beats(tmp_path, wait=True, timeout=600)
     agent = Agent(Workspace(tmp_path))
 
     async def steps(call):
