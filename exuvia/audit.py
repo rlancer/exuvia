@@ -118,6 +118,9 @@ RULES: tuple[Rule, ...] = (
     Rule("POST", _P + "/publishers", "publisher.create", ("kind", "name", "user", "email", "nodes"), ("id",)),
     Rule("PATCH", _P + "/publishers/{id}", "publisher.update", ("name", "nodes")),
     Rule("DELETE", _P + "/publishers/{id}", "publisher.revoke"),
+    Rule("POST", _P + "/table-editors", "table_editor.add", ("user", "email", "tables"), ("id",)),
+    Rule("PATCH", _P + "/table-editors/{id}", "table_editor.update", ("tables",)),
+    Rule("DELETE", _P + "/table-editors/{id}", "table_editor.remove"),
     Rule("GET", "/p/{project}/", "admin_access.open"),  # ?admin=1 only: AuditMiddleware
     # Groups
     Rule("POST", "/api/groups", "group.create", ("name",), ("id",)),

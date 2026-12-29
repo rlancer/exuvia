@@ -44,9 +44,9 @@ import { useMe } from "./useMe";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark, useBrandName } from "./Brand";
 import { AppDialog } from "./ui/AppDialog";
-import { IconFolder, IconKey, IconMoon, IconPencil, IconPlus, IconSearch, IconShare, IconSpark, IconSun, IconTrash } from "./icons";
+import { IconFolder, IconKey, IconMoon, IconPencil, IconPlus, IconSearch, IconShare, IconSpark, IconSun, IconTrash, IconTable } from "./icons";
 import { HubNav } from "./HubNav";
-import { adminProjects, workbenchUrl as workbench } from "./hubUrls";
+import { adminProjects, tableUrl, workbenchUrl as workbench } from "./hubUrls";
 import { hasTags, tagCounts } from "./projectInfo";
 import { isProjectSort, matches, recentWork, SORT_LABEL, sortProjects, type ProjectSort } from "./projectOrder";
 import { RenameDialog } from "./RenameDialog";
@@ -253,6 +253,28 @@ export default function Hub() {
         Projects their owners opened to everyone who signs in.
       </Text>
       <ProjectRows projects={others} row={(p, place) => row(p, listWhen(p), place)} scroller={scroller} />
+    </VStack>
+  );
+  const toFill = !!listing?.tables?.length && (
+    <VStack gap={2}>
+      <Heading level={all.length ? 2 : 1}>Tables to fill in</Heading>
+      <div {...stylex.props(styles.list)}>
+        <List hasDividers density="spacious">
+          {listing.tables.map((t) => (
+            <ListItem
+              key={`${t.project}/${t.table}`}
+              href={tableUrl(t.project, t.table)}
+              startContent={<IconTable />}
+              label={
+                <Text weight="semibold" maxLines={1}>
+                  {t.table}
+                </Text>
+              }
+              description={`In ${t.project_name}`}
+            />
+          ))}
+        </List>
+      </div>
     </VStack>
   );
   const adminHint = isAdmin && people && (
@@ -462,6 +484,17 @@ export default function Hub() {
               <Center padding={8}>
                 <Spinner label="Loading…" />
               </Center>
+            ) : all.length === 0 && groups.length === 0 && toFill ? (
+              // Somebody who is here to fill in a table: that first, and what a project is not at all.
+              <VStack gap={4}>
+                {toFill}
+                <HStack gap={3} vAlign="center" wrap="wrap">
+                  <Text color="secondary" xstyle={styles.grow}>
+                    No project is yours or shared with you.
+                  </Text>
+                  <Button label="New project" icon={<IconPlus />} onClick={() => setNewIn("")} />
+                </HStack>
+              </VStack>
             ) : all.length === 0 && groups.length === 0 ? (
               <EmptyState
                 icon={<Mark size={40} />}
@@ -477,6 +510,7 @@ export default function Hub() {
               />
             ) : all.length === 0 ? (
               <VStack gap={8}>
+                {toFill}
                 <EmptyState
                   icon={<Mark size={40} />}
                   title="No projects yet"
@@ -494,6 +528,7 @@ export default function Hub() {
               </VStack>
             ) : (
               <VStack gap={4}>
+                {toFill}
                 <HStack gap={3} vAlign="center" wrap="wrap">
                   <div {...stylex.props(styles.title, styles.grow)}>
                     <Heading level={1}>Projects</Heading>

@@ -101,8 +101,8 @@ export function sideTabFor<T extends string>(kept: T, hasAgent: boolean): T | "f
  * this dialog (runGate.ts).
  */
 export function RunConfirm(props: { children: ReactNode }) {
-  const { locked } = useAccess();
-  const text = locked?.run_confirm ?? null;
+  const { locked, access } = useAccess();
+  const text = locked?.run_confirm ?? access?.run_confirm ?? null;
   const [answer, setAnswer] = useState<((ok: boolean) => void) | null>(null);
   useEffect(() => {
     if (!text) return;
@@ -202,8 +202,13 @@ export function RequestAccess(props: { aiOn: boolean }) {
 
 /** What a viewer can do here, for the strip that says they can't change it. */
 function viewerCan(a: AccessState, aiOn: boolean): string {
-  const more = [a.canRunViews && "run what its views offer", a.canChat && aiOn && "chat with the agent"].filter(Boolean);
-  return more.length ? `You can look at this project${more.length > 1 ? ", " : " and "}${more.join(" and ")}, but not change it.` : "You can look at this project but not change it.";
+  const tables = a.access?.tables;
+  const can = ["look at this project"];
+  if (a.canRunViews) can.push("run what its views offer");
+  if (a.canChat && aiOn) can.push("chat with the agent");
+  if (tables?.length) can.push(`fill in ${tables.join(", ")}`);
+  const said = can.length > 1 ? `${can.slice(0, -1).join(", ")} and ${can.at(-1)}` : can[0];
+  return tables?.length ? `You can ${said}.` : `You can ${said}${can.length > 1 ? "," : ""} but not change it.`;
 }
 
 /**

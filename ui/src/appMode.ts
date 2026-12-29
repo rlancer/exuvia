@@ -24,6 +24,12 @@ export function appViewOf(search: string, host: AppHost | null = APP_HOST): stri
   return v && /^[a-z_][a-z0-9_]*$/.test(v) ? v : (host?.view ?? null);
 }
 
+/** The editable table the page opens by itself (`?table=<name>`, TableApp.tsx), or null. */
+export function tableOf(search: string): string | null {
+  const t = new URLSearchParams(search).get("table");
+  return t && /^[a-z_][a-z0-9_]*$/i.test(t) ? t : null;
+}
+
 /** Whether `?frame=hub` was requested (ignored on standalone app hosts). */
 export function appFrameOf(search: string, host: AppHost | null = APP_HOST): AppFrame {
   if (host) return "full";

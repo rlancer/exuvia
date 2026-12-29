@@ -350,6 +350,12 @@ def project_link(project: str) -> str | None:
     return f"{base}/p/{project}/" if base else None
 
 
+def table_link(project: str, table: str) -> str | None:
+    """One editable table's own page (ui/src/TableApp.tsx)."""
+    base = public_url()
+    return f"{base}/p/{project}/?table={table}" if base else None
+
+
 def admin_project_link(project: str) -> str | None:
     """The project on the admin page, where an admin shares it."""
     base = public_url()
@@ -386,6 +392,18 @@ def shared(
             subject = f"{actor} added you to the group \"{name}\""
             lead = f"{actor} added you to the group \"{name}\": you can {can} its projects ({role})."
     return send(to, subject, lead + _open(link, f"the {kind}") + _footer(), f"{kind} sharing")
+
+
+def tables_given(to: str, *, actor: str, name: str, tables: list[tuple[str, str | None]]) -> bool:
+    """Tell ``to`` which editable tables of a project they may fill in: ``(name, link)`` each."""
+    names = ", ".join(t for t, _ in tables)
+    them = "it" if len(tables) == 1 else "them"
+    body = (
+        f"{actor} asked you to fill in {names}, in the project \"{name}\". You can add and change rows; what you enter is "
+        f"saved as you go, with your name, and used by what the project builds on {them}."
+        + "".join(_open(link, t) for t, link in tables) + _footer()
+    )
+    return send(to, f"{actor} gave you {names} to fill in", body, "a table to fill in")
 
 
 def made_owner(to: str, *, actor: str, kind: str, name: str, link: str | None) -> bool:
@@ -477,6 +495,15 @@ class HubNotices:
                 shared(to, actor=actor, kind=kind, name=name, link=link, role=role, change=change)
 
         self._guard(f"sharing {name}", go)
+
+    def tables_given(self, uid: str, tables: list[str], *, name: str, project: str) -> None:
+        def go() -> None:
+            me, actor = self._actor()
+            to = self._address(f"user:{uid}", me)
+            if to:
+                tables_given(to, actor=actor, name=name, tables=[(t, table_link(project, t)) for t in tables])
+
+        self._guard(f"the tables of {name}", go)
 
     def owner_changed(self, before: str | None, after: str, *, kind: str, name: str, link: str | None) -> None:
         if before == after:

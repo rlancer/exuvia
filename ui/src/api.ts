@@ -1304,13 +1304,17 @@ export interface EditTable {
   key: string[];
   apply: "auto" | "manual";
   /** The node the rows are about, and the columns shown of it. */
-  source: { node: string; columns: Column[]; error: string | null } | null;
+  source: { node: string; columns: Column[]; error: string | null; made_at?: number | null } | null;
   state: TableState;
   rows: { key: EnteredRow; source: Record<string, unknown> | null; row: (SavedRow & { problems: { column: string | null; message: string }[] }) | null }[];
   total: number;
   offset: number;
   counts: Partial<Record<RowsShown, number>>;
+  /** The nodes that read it; none are named to somebody who may only fill it in. */
   read_by: string[];
+  description?: string;
+  /** Why the source's rows are not shown to somebody who may only fill it in, if so. */
+  notice?: string | null;
   limits: { rows: number; edits: number };
 }
 
@@ -2154,6 +2158,8 @@ export interface HubListing {
   sharing: { people: boolean; default_access: GeneralAccess } | null;
   /** The groups the caller has a role on. */
   groups?: HubGroup[];
+  /** Editable tables they were given to fill in, in projects they don't edit (exuvia/table_grants.py). */
+  tables?: { project: string; project_name: string; table: string }[];
   /** The hub's own variables, which every project gets: how many, and whether the caller (an admin) can change them. */
   hub_env?: { variables: number; can_edit: boolean };
   /** The MCP servers on offer for the agent: how many, and whether the caller (an admin) can change them. Absent when that is off. */
@@ -2198,6 +2204,12 @@ export interface Access {
     has_policy?: Record<string, boolean>;
     grant_roles?: Record<string, string[]>;
   };
+  /** Editable tables this person was given to fill in, whatever their role (exuvia/table_grants.py). */
+  tables?: string[];
+  /** The project's name, for whoever has a role on it or `tables`. */
+  name?: string;
+  /** For somebody with no role but `tables`: what to confirm before an edit starts the runs that follow. */
+  run_confirm?: string;
   /** The hub shares projects (else everyone who gets in can do everything). */
   sharing: boolean;
   /** People can be named (the hub signs people in); else it shares by link only. */
@@ -2310,6 +2322,21 @@ export interface PublishersSummary {
   publishers: PublisherGrant[];
 }
 
+/** `GET /api/projects/<id>/table-editors`: who may fill in which editable tables without editing the project. */
+export interface TableEditors {
+  project: string;
+  editors: {
+    id: string;
+    user: { id: string; name: string; email: string | null };
+    created_at: number;
+    last_used: number | null;
+    /** `source`: it is about other rows than when it was given, which stay hidden until it is given again. `gone`: there is no such table now. */
+    tables: { name: string; problem: "source" | "gone" | null }[];
+  }[];
+  /** The project's editable tables: the node each is about, the columns shown of it, and why it can't be given. */
+  tables: { name: string; source: string | null; shows: string[]; refused: string | null }[];
+}
+
 export interface AppAccessGrant {
   id: string;
   project: string;
@@ -2382,6 +2409,7 @@ export interface AppAccessSummary {
 export const access = async () => (await sendTo("GET", apiUrl("/api/access"))).json() as Promise<Access>;
 
 const sharingUrl = (project: string, rest = "") => `/api/projects/${encodeURIComponent(project)}/sharing${rest}`;
+const tableEditorsUrl = (project: string, id?: string) => `/api/projects/${encodeURIComponent(project)}/table-editors${id ? `/${encodeURIComponent(id)}` : ""}`;
 const json = async <T,>(r: Promise<Response>) => (await r).json() as Promise<T>;
 
 /** A hub project's sharing (exuvia/routes_sharing.py `_sharing_routes`). */
@@ -2413,6 +2441,10 @@ export const sharingApi = {
   ) => json<PublisherGrant & { token?: string }>(sendTo("POST", `/api/projects/${encodeURIComponent(p)}/publishers`, b)),
   revokePublisher: (p: string, id: string) =>
     json<{ ok: true }>(sendTo("DELETE", `/api/projects/${encodeURIComponent(p)}/publishers/${encodeURIComponent(id)}`)),
+  tableEditors: (p: string) => json<TableEditors>(sendTo("GET", tableEditorsUrl(p))),
+  giveTables: (p: string, who: { user: string }, tables: string[]) => json<TableEditors>(sendTo("POST", tableEditorsUrl(p), { ...who, tables })),
+  setTables: (p: string, id: string, tables: string[]) => json<TableEditors>(sendTo("PATCH", tableEditorsUrl(p, id), { tables })),
+  takeTables: (p: string, id: string) => json<TableEditors>(sendTo("DELETE", tableEditorsUrl(p, id))),
   appAccess: (p: string, view: string) =>
     json<AppAccessSummary>(sendTo("GET", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access`)),
   approveAppOutputs: (p: string, view: string, b: { reads: string[]; docs?: string[] }) =>

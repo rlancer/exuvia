@@ -160,7 +160,7 @@ def test_both_are_off_and_only_the_owner_turns_them_on(hub):
 
 def test_the_audit_log_says_which_option_changed_and_what_was_asked_for(hub):
     allow(hub, run=True)
-    assert hub.post("/api/projects/a/sharing/requests", json={"option": "chat"}, headers=EVE).status_code == 200
+    assert hub.post("/api/projects/a/sharing/requests", json={"option": "chat"}, headers=EVE).status_code == 201
     entries = hub.get("/api/admin/audit", headers=who("root")).json()["entries"]
     said = {e["action"]: e["detail"] for e in reversed(entries)}
     assert said["share.update"] == {"viewers": {"run": True}} and said["access.request"] == {"option": "chat"}

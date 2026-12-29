@@ -149,8 +149,8 @@ to has no sharing: everyone can do everything.
 - **Email.** With an SMTP relay set up (`EXUVIA_SMTP_URL`, see "Email"
   under [Schedules, auth and settings](deploying.md#schedules-auth-and-settings)),
   people hear by email when a project is shared with them, handed to them,
-  or their request is approved, and the owner hears when someone asks for
-  access.
+  their request is approved, or they are given a table to fill in, and the
+  owner hears when someone asks for access.
 
 What each role may do:
 
@@ -971,6 +971,9 @@ owner can grant **app-only reader access** from **Share → App-only readers**
   (`exp_...`) or user grants from **Share → Data publishers**
   (`/api/projects/{project}/publishers`) without making the caller a full
   project editor (see [Push nodes](push-nodes.md#scoped-data-publishers)).
+- **Tables to fill in.** Owners can let someone fill in named
+  [editable tables](editable-tables.md#people-who-arent-editors) from
+  **Share → Tables to fill in**, without any other access to the project.
 - **External links from views.** Sandboxed views cannot open outside websites
   by default. Set `EXUVIA_EXTERNAL_LINK_DOMAINS` on the hub (unset/closed by
   default; comma-separated hosts like `example.org`, subdomain wildcards like
@@ -997,6 +1000,7 @@ it went through or was denied for want of access. It records:
 - sharing a project, share links, requests for access, groups, who may read
   an app and its data policy
 - agent tokens, data API keys and publishers, made and revoked
+- editable tables given to people to fill in, and taken back
 - variables and secrets set or removed, grants of shared secrets and
   databases, integrations, MCP servers on offer
 - projects made, copied, renamed, exported and deleted; hub exports and

@@ -1,7 +1,7 @@
 /**
  * The hub this video films, brought up off camera: `exuvia hub` with
- * EXUVIA_AUTH=headers and two people signed in, as for `fork`. Ana owns
- * Homeware (shop/), Ben can edit it. Its data is invented.
+ * EXUVIA_AUTH=headers and three people signed in, as for `fork`. Ana owns
+ * Homeware (shop/), Ben can edit it, and Cleo has no access to it. Its data is invented.
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -26,7 +26,9 @@ export function startHub(stage) {
 
 /** Homeware, made from the template and run once. */
 export async function makeShop() {
-  await api("ana", "POST", "/api/projects", { id: "homeware", name: "Homeware", template: "homeware", access: "edit" });
+  await api("ana", "POST", "/api/projects", { id: "homeware", name: "Homeware", template: "homeware", access: "private" });
+  for (const who of ["ben", "cleo"]) await api(who, "GET", "/api/me"); // signed in once, so that Ana can name them
+  await api("ana", "PUT", "/api/projects/homeware/sharing/people", { email: "ben@example.com", role: "editor" });
   await api("ana", "POST", "/p/homeware/api/run-stale");
   await new Promise((r) => setTimeout(r, 1500));
   const p = await settle("ana", "homeware");

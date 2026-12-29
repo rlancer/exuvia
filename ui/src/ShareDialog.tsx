@@ -32,11 +32,13 @@ import {
   type PublishersSummary,
   type Role,
   type Sharing,
+  type TableEditors,
   type ViewerOption,
 } from "./api";
 import { HUB_HOME } from "./appHost";
 import { appUrl, linkOnAppHost, linkToApp } from "./appMode";
 import { Code } from "./Code";
+import { tableUrl } from "./hubUrls";
 import { AppDialog } from "./ui/AppDialog";
 import { CopyButton } from "./ui/CopyButton";
 import { ago } from "./util";
@@ -103,8 +105,8 @@ const styles = stylex.create({
  * the project sees who has access and can take themselves off it.
  *
  * From the top: the one thing most people came to do (add someone), then who
- * is asking, who has access, what everyone else gets, the address of a view
- * as an app, and links last.
+ * is asking, who has access, what everyone else gets, who fills in a table,
+ * the address of a view as an app, and links last.
  */
 export function ShareDialog(props: {
   project: string;
@@ -125,6 +127,9 @@ export function ShareDialog(props: {
   // The views' own addresses (`<name>.<domain>`), when the hub has an apps domain.
   const [apps, setApps] = useState<AppAddresses | null>(null);
   const hasViews = !!props.views?.length;
+
+  // Those who can change every table anyway.
+  const edits = useMemo(() => new Set([s?.owner?.id, ...(s?.people ?? []).filter((m) => m.role !== "viewer").map((m) => m.user.id)].filter((id): id is string => !!id)), [s]);
 
   const load = useCallback(() => sharingApi.get(project).then(setS).catch((e: Error) => setErr(e.message)), [project]);
   useEffect(() => {
@@ -385,6 +390,8 @@ export function ShareDialog(props: {
                 </VStack>
               )}
 
+              {manage && s.people_enabled && <TableEditorsSection project={project} edits={edits} />}
+
               {!!props.views?.length && (
                 <AppLink project={project} views={props.views} initial={props.view} apps={apps} onApps={setApps} />
               )}
@@ -446,6 +453,56 @@ export function ShareDialog(props: {
 /** Someone to share with: a person from the user list, or an email nobody has signed in with yet. */
 type Pick = SearchableItem<{ person?: Person; email?: string }>;
 
+/** A name or email box that suggests people from the user list; with `invites`, any email will do. */
+function PersonPicker(props: {
+  label: string;
+  /** Not suggested. */
+  have: Set<string>;
+  invites?: boolean;
+  isDisabled?: boolean;
+  value: Pick | null;
+  onChange: (p: Pick | null) => void;
+}) {
+  const { have, invites } = props;
+  const source = useMemo<SearchSource<Pick>>(
+    () => ({
+      bootstrap: () => [],
+      async search(q) {
+        const people = await sharingApi.people(q).catch(() => [] as Person[]);
+        const items: Pick[] = people
+          .filter((p) => p.id && !have.has(p.id))
+          .map((p) => ({ id: p.id!, label: p.name, auxiliaryData: { person: p } }));
+        const email = q.trim();
+        if (invites && looksLikeEmail(email) && !people.some((p) => p.email === email)) {
+          items.push({ id: `email:${email}`, label: email, auxiliaryData: { email } });
+        }
+        return items;
+      },
+    }),
+    [have, invites],
+  );
+  return (
+    <Typeahead<Pick>
+      label={props.label}
+      isLabelHidden
+      placeholder="Name or email"
+      searchSource={source}
+      isDisabled={props.isDisabled}
+      value={props.value}
+      onChange={props.onChange}
+      containerXstyle={styles.grow}
+      emptySearchText={invites ? "Nobody matches. Type a full email to invite someone who hasn't signed in yet." : "Nobody matches. They have to sign in to the hub once first."}
+      renderItem={(item) => (
+        <TypeaheadItem
+          item={item}
+          icon={<Avatar size="xsm" name={item.label} tooltip={false} />}
+          description={item.auxiliaryData?.email ? "Invite: takes effect when they first sign in" : (item.auxiliaryData?.person?.email ?? undefined)}
+        />
+      )}
+    />
+  );
+}
+
 /** A name or email box that suggests people from the user list, a role, and Share. */
 export function AddPeople(props: {
   busy: boolean;
@@ -458,25 +515,6 @@ export function AddPeople(props: {
 }) {
   const [role, setRole] = useState<Role>("viewer");
   const [picked, setPicked] = useState<Pick | null>(null);
-  const { have } = props;
-
-  const source = useMemo<SearchSource<Pick>>(
-    () => ({
-      bootstrap: () => [],
-      async search(q) {
-        const people = await sharingApi.people(q).catch(() => [] as Person[]);
-        const items: Pick[] = people
-          .filter((p) => p.id && !have.has(p.id))
-          .map((p) => ({ id: p.id!, label: p.name, auxiliaryData: { person: p } }));
-        const email = q.trim();
-        if (looksLikeEmail(email) && !people.some((p) => p.email === email)) {
-          items.push({ id: `email:${email}`, label: email, auxiliaryData: { email } });
-        }
-        return items;
-      },
-    }),
-    [have],
-  );
 
   const target = picked?.auxiliaryData?.person ? { user: picked.auxiliaryData.person.id! } : picked?.auxiliaryData?.email ? { email: picked.auxiliaryData.email } : null;
   const share = async () => {
@@ -487,23 +525,7 @@ export function AddPeople(props: {
     <VStack gap={2}>
       <Heading level={3}>Add people</Heading>
       <HStack gap={2} vAlign="end" wrap="wrap">
-      <Typeahead<Pick>
-        label="Add people by name or email"
-        isLabelHidden
-        placeholder="Name or email"
-        searchSource={source}
-        value={picked}
-        onChange={setPicked}
-        containerXstyle={styles.grow}
-        emptySearchText="Nobody matches. Type a full email to invite someone who hasn't signed in yet."
-        renderItem={(item) => (
-          <TypeaheadItem
-            item={item}
-            icon={<Avatar size="xsm" name={item.label} tooltip={false} />}
-            description={item.auxiliaryData?.email ? "Invite: takes effect when they first sign in" : (item.auxiliaryData?.person?.email ?? undefined)}
-          />
-        )}
-      />
+      <PersonPicker label="Add people by name or email" have={props.have} invites value={picked} onChange={setPicked} />
       <Selector label="Role" isLabelHidden options={props.roles ?? ROLES} value={role} onChange={(r) => r && setRole(r as Role)} containerXstyle={styles.role} />
       <Button variant="primary" label={props.action ?? "Share"} isDisabled={!target || props.busy} onClick={share} />
       </HStack>
@@ -1022,6 +1044,121 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
         </HStack>
       </VStack>
     </Collapsible>
+  );
+}
+
+/** Who may fill in an editable table and open nothing else of the project (exuvia/table_grants.py). */
+function TableEditorsSection({ project, edits }: { project: string; edits: Set<string> }) {
+  const [info, setInfo] = useState<TableEditors | null>(null);
+  const [picked, setPicked] = useState<Pick | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Opened by an owner, so a failure is worth saying.
+    sharingApi.tableEditors(project).then(
+      (r) => {
+        setInfo(r);
+        const open = r.tables.filter((t) => !t.refused);
+        if (open.length === 1) setChosen([open[0].name]);
+      },
+      (e: Error) => setErr(e.message),
+    );
+  }, [project]);
+
+  const act = async (change: () => Promise<TableEditors>) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      setInfo(await change());
+      return true;
+    } catch (e) {
+      setErr((e as Error).message);
+      // Refused, perhaps because somebody else changed them since: show how they are.
+      sharingApi.tableEditors(project).then(setInfo, () => {});
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!info) return err ? <Banner status="error" title={err} /> : null;
+  if (!info.tables.length && !info.editors.length) return null;
+  const person = picked?.auxiliaryData?.person;
+  const link = (tables: string[]) => location.origin + tableUrl(project, tables[0]);
+
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>Tables to fill in</Heading>
+      <Text type="supporting" color="secondary">
+        Someone who isn't an editor can fill in a table you give them: they see its rows, its history and who made each change, and nothing else of the project. What they enter runs what reads the table.
+      </Text>
+      {err && <Banner status="error" title={err} />}
+      {info.editors.length > 0 && (
+        <List density="compact" hasDividers edge="flush">
+          {info.editors.map((g) => {
+            const names = g.tables.map((t) => t.name);
+            const waiting = g.tables.filter((t) => t.problem === "source").map((t) => t.name);
+            const about = (t: string) => info.tables.find((x) => x.name === t)?.source;
+            return (
+              <ListItem
+                key={g.id}
+                startContent={<Avatar size="sm" name={g.user.name} tooltip={false} />}
+                label={g.user.name}
+                description={
+                  <VStack gap={0.5}>
+                    <Text type="supporting" color="secondary">
+                      {[g.tables.map((t) => (t.problem === "gone" ? `${t.name} (no longer a table)` : t.name)).join(", "), g.last_used ? `last filled in ${ago(g.last_used)}` : null].filter(Boolean).join(" · ")}
+                    </Text>
+                    {waiting.length > 0 && (
+                      <Text type="supporting">{`The code now shows other rows beside ${waiting.map((t) => `${t} (from ${about(t)})`).join(", ")}: ${g.user.name} doesn't see them until you allow it.`}</Text>
+                    )}
+                  </VStack>
+                }
+                endContent={
+                  <HStack gap={1} vAlign="center">
+                    {waiting.length > 0 && <Button size="sm" label="Allow" isDisabled={busy} onClick={() => void act(() => sharingApi.giveTables(project, { user: g.user.id }, waiting))} />}
+                    <CopyButton text={link(names)} label="Copy link" tooltip={`Copy ${g.user.name}'s link to ${names[0]}`} />
+                    <MoreMenu
+                      size="sm"
+                      label={`More for ${g.user.name}`}
+                      isDisabled={busy}
+                      alignment="end"
+                      items={[
+                        ...(names.length > 1 ? names.map((t) => ({ label: `Take back ${t}`, onClick: () => void act(() => sharingApi.setTables(project, g.id, names.filter((x) => x !== t))) })) : []),
+                        { label: names.length > 1 ? "Take back all" : `Take back ${names[0]}`, variant: "destructive" as const, onClick: () => void act(() => sharingApi.takeTables(project, g.id)) },
+                      ]}
+                    />
+                  </HStack>
+                }
+              />
+            );
+          })}
+        </List>
+      )}
+      {info.tables.map((t) => (
+        <CheckboxInput
+          key={t.name}
+          size="sm"
+          label={t.name}
+          description={t.refused ?? (t.source ? `Shows ${t.shows.length ? `${t.shows.join(", ")} ` : "rows "}from ${t.source}` : undefined)}
+          value={chosen.includes(t.name)}
+          isDisabled={busy || !!t.refused}
+          onChange={(on) => setChosen((cur) => (on ? [...cur, t.name] : cur.filter((x) => x !== t.name)))}
+        />
+      ))}
+      <HStack gap={2} vAlign="end" wrap="wrap">
+        <PersonPicker label="Who fills them in" have={edits} isDisabled={busy} value={picked} onChange={setPicked} />
+        <Button
+          label="Give"
+          isDisabled={busy || !person?.id || !chosen.length}
+          onClick={async () => {
+            if (await act(() => sharingApi.giveTables(project, { user: person!.id! }, chosen))) setPicked(null);
+          }}
+        />
+      </HStack>
+    </VStack>
   );
 }
 
