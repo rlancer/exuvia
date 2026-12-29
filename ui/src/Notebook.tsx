@@ -777,8 +777,8 @@ function Source({ node, onOpen }: { node: GraphNode; onOpen: () => void }) {
  */
 function Output({ node, dark }: { node: GraphNode; dark: boolean }) {
   const { parts, shown, pick } = useOutputPart(node);
-  const { canEdit, canRun } = useAccess();
-  const canPrompt = agentAccess({ canEdit, canRun }, useContext(CanPrompt)).ask;
+  const access = useAccess();
+  const canPrompt = agentAccess(access, useContext(CanPrompt)).filter;
   // A node with several outputs charts its first table: the chart shows over that one.
   const chart = !!node.chart && !!node.artifact_id && shown === chartedPart(node);
   const { preview, failed } = useNodePreview(node, PAGE_ROWS, shown);

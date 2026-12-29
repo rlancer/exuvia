@@ -14,6 +14,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Spinner } from "@astryxdesign/core/Spinner";
+import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -31,6 +32,7 @@ import {
   type PublishersSummary,
   type Role,
   type Sharing,
+  type ViewerOption,
 } from "./api";
 import { HUB_HOME } from "./appHost";
 import { appUrl, linkOnAppHost, linkToApp } from "./appMode";
@@ -55,6 +57,24 @@ export const ROLE_LABEL: Record<Role, string> = { viewer: "Viewer", editor: "Edi
 const ROLES = [
   { value: "viewer", label: "Viewer", description: "Reads the code, data and views" },
   { value: "editor", label: "Editor", description: "Also changes code and runs nodes" },
+];
+
+/** What the owner can let viewers do besides look, both off until then (exuvia/sharing.py VIEWER_OPTIONS). */
+const VIEWER_OPTIONS: { value: ViewerOption; label: string; description: string; asked: string; allow: string }[] = [
+  {
+    value: "run",
+    label: "Run what views offer",
+    description: "The run buttons of views that have them: the nodes the view reads, and what those need that is out of date",
+    asked: "Asked to run what views offer",
+    allow: "Let viewers run",
+  },
+  {
+    value: "chat",
+    label: "Chat with the agent",
+    description: "It reads this project for them and changes nothing. Their chats use this hub's model account",
+    asked: "Asked to chat with the agent",
+    allow: "Let viewers chat",
+  },
 ];
 
 const EXPIRY: { label: string; days: number | null }[] = [
@@ -180,11 +200,11 @@ export function ShareDialog(props: {
                 />
               )}
 
-              {manage && !!s.requests?.length && (
+              {manage && !!(s.requests?.length || s.option_requests?.length) && (
                 <VStack gap={2}>
                   <Heading level={3}>Asking for access</Heading>
                   <List hasDividers edge="flush">
-                    {s.requests.map((r) => (
+                    {s.requests?.map((r) => (
                       <RequestRow
                         key={r.user_id}
                         person={r.user}
@@ -196,6 +216,42 @@ export function ShareDialog(props: {
                         onDismiss={() => act(() => sharingApi.dismiss(project, r.user_id))}
                       />
                     ))}
+                    {s.option_requests?.map((r) => {
+                      const option = VIEWER_OPTIONS.find((o) => o.value === r.option)!;
+                      return (
+                        <ListItem
+                          key={`${r.user_id}:${r.option}`}
+                          align="start"
+                          startContent={<Avatar size="sm" name={r.user.name} tooltip={false} />}
+                          label={r.user.name}
+                          description={
+                            <Text type="supporting" color="secondary">
+                              {option.asked} {ago(r.created_at)}
+                              {r.message ? `: “${r.message}”` : ""}
+                            </Text>
+                          }
+                          endContent={
+                            <HStack gap={1} vAlign="center">
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                label={option.allow}
+                                tooltip="Turns it on for everyone who can view this project"
+                                isDisabled={busy}
+                                onClick={() => void act(() => sharingApi.patch(project, { viewers: { [r.option]: true } }))}
+                              />
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                label="Dismiss"
+                                isDisabled={busy}
+                                onClick={() => void act(() => sharingApi.dismissOption(project, r.user_id, r.option))}
+                              />
+                            </HStack>
+                          }
+                        />
+                      );
+                    })}
                   </List>
                 </VStack>
               )}
@@ -300,6 +356,31 @@ export function ShareDialog(props: {
                     <Text type="supporting" color="secondary">
                       The hub's default, since the project has no setting of its own yet.
                     </Text>
+                  )}
+                </VStack>
+              )}
+
+              {s.people_enabled && (manage || VIEWER_OPTIONS.some((o) => s.viewers[o.value])) && (
+                <VStack gap={2}>
+                  <Heading level={3}>Viewers can also</Heading>
+                  {manage ? (
+                    <>
+                      {VIEWER_OPTIONS.map((o) => (
+                        <Switch
+                          key={o.value}
+                          label={o.label}
+                          description={o.description}
+                          value={s.viewers[o.value]}
+                          isDisabled={busy}
+                          onChange={(on) => void act(() => sharingApi.patch(project, { viewers: { [o.value]: on } }))}
+                        />
+                      ))}
+                      <Text type="supporting" color="secondary">
+                        For people signed in who can view this project. Never for share links.
+                      </Text>
+                    </>
+                  ) : (
+                    VIEWER_OPTIONS.filter((o) => s.viewers[o.value]).map((o) => <Text key={o.value}>{o.label}</Text>)
                   )}
                 </VStack>
               )}

@@ -177,6 +177,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # (#576) and external-service run identity verification (#577).
         self.user_lookup: Callable[[str], Any] | None = None
         self.user_role: Callable[[Any], str | None] | None = None
+        # The role of whoever a request is from (sharing.py), set by a hub that shares projects.
+        self.caller_role: Callable[[], str | None] | None = None
         self.visibility_info: Callable[[str | None], dict[str, Any]] | None = None
         self.run_identity: run_identity.RunIdentityIssuer | None = None
         self.active_attempts: run_identity.ActiveAttemptStore | None = None
@@ -3228,7 +3230,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 if user is None or user.disabled:
                     reason = "the user who started this run is disabled or no longer exists"
                 elif self.user_role is not None and not at_least(self.user_role(user), "editor"):
-                    reason = "the user who started this run no longer has edit access to this project"
+                    reason = "the user who started this run does not have edit access to this project"
                 else:
                     actor = user
             else:

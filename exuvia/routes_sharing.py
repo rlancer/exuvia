@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import time as _time
+from dataclasses import replace
 from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException, Request
@@ -19,11 +20,17 @@ from .envvars import EnvError, public as envvars_public
 from .project import NODE_NAME
 from .routes_apps import APP_SCOPE
 from .routes_base import EnvVarReq
-from .sharing import GRANT_ROLES, LINK_COOKIE, MAX_LINK_DAYS, at_least
+from .sharing import GRANT_ROLES, LINK_COOKIE, MAX_LINK_DAYS, VIEWER_OPTIONS, at_least
+
+
+class ViewerOptions(BaseModel):
+    run: bool | None = None  # viewers can run what a view offers
+    chat: bool | None = None  # viewers can chat with the agent, which only reads
 
 
 class SharingPatch(BaseModel):
     general: str | None = None  # private | view | edit
+    viewers: ViewerOptions | None = None  # what viewers can do besides look; one left out stays as it is
     owner: str | None = None  # a user id: hand the project over
 
 
@@ -53,6 +60,7 @@ class LinkReq(BaseModel):
 
 class AccessReq(BaseModel):
     role: str = "viewer"
+    option: str | None = None  # run | chat, asked for by a viewer, in place of a role
     message: str = ""
 
 
@@ -100,6 +108,7 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         if manage:
             out["links"] = sh.links(project)
             out["requests"] = sh.requests(project) if sh.people else []
+            out["option_requests"] = sh.option_requests(project) if sh.people else []
         return out
 
     @app.get("/api/projects/{project}/sharing")
@@ -110,7 +119,8 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
 
     @app.patch("/api/projects/{project}/sharing")
     def sharing_patch(project: str, body: SharingPatch) -> dict[str, Any]:
-        """Change general access (``private``, ``view``, ``edit``) or hand
+        """Change general access (``private``, ``view``, ``edit``), what
+        viewers can do besides look (``viewers``: ``run``, ``chat``) or hand
         the project to another owner (the old owner stays on as an editor)."""
         sh = store()
         require(project, "owner")
@@ -120,6 +130,16 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
                 if reason := hub.check_sharing_broadening(project, proposed_general=body.general):
                     raise HTTPException(409, reason)
                 sh.set_general(project, body.general)
+            if body.viewers is not None:
+                people_on(sh)
+                for option in VIEWER_OPTIONS:
+                    on = getattr(body.viewers, option)
+                    if on is None:
+                        continue
+                    waiting = sh.set_viewer_option(project, option, on, by=by())
+                    mail.HubNotices(sh.users).option_on(
+                        waiting, option, name=hub.project_name(project), link=mail.project_link(project),
+                    )
             if body.owner is not None:
                 people_on(sh)
                 if reason := hub.check_sharing_broadening(project, new_owner=body.owner):
@@ -196,9 +216,26 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
             raise HTTPException(404, f"no link {lid}")
         return answer(project)
 
+    def ask_option(sh: Any, project: str, ident: auth.Identity, option: str, message: str) -> dict[str, Any]:
+        if option not in VIEWER_OPTIONS:
+            raise HTTPException(400, f"option must be one of {', '.join(VIEWER_OPTIONS)}")
+        if not at_least(sh.role(project, replace(ident, link=None)), "viewer"):
+            raise HTTPException(400, f"ask for view access to {project} first")
+        if sh.viewer_may(project, ident, option):
+            raise HTTPException(400, f"you can already {mail.OPTION_WORDS[option]} in {project}")
+        if sh.request_option(project, ident.uid or "", option, message):  # asking again sends nothing new
+            mail.HubNotices(sh.users).requested(
+                sh.rules(project).owner_id, ident.uid or "", option, message,
+                name=hub.project_name(project), link=mail.project_link(project),
+                admin_link=mail.admin_project_link(project),
+            )
+        return {"ok": True, "requested_options": sh.options_asked(project, ident.uid or "")}
+
     @app.post("/api/projects/{project}/sharing/requests", status_code=201)
     def sharing_request(project: str, body: AccessReq) -> dict[str, Any]:
-        """Ask the owner for ``role`` on a project you can't open (or only view)."""
+        """Ask the owner for ``role`` on a project you can't open (or only
+        view), or, as a viewer, for an ``option``: to ``run`` what its views
+        offer, or to ``chat`` with the agent."""
         from .hub import PROJECT_ID
         from .sharing import RANK
 
@@ -209,6 +246,8 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
             raise HTTPException(403, "sign in to request access")
         if not PROJECT_ID.match(project) or not hub.exists(project):
             raise HTTPException(404, f"no project {project}")
+        if body.option is not None:
+            return ask_option(sh, project, ident, body.option, body.message)
         if body.role not in GRANT_ROLES:
             raise HTTPException(400, f"role must be one of {', '.join(GRANT_ROLES)}")
         role = sh.current_role(project)
@@ -244,14 +283,15 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         return answer(project)
 
     @app.delete("/api/projects/{project}/sharing/requests/{uid}")
-    def sharing_dismiss(project: str, uid: str) -> dict[str, Any]:
-        """Dismiss a request (the owner), or withdraw your own."""
+    def sharing_dismiss(project: str, uid: str, option: str | None = None) -> dict[str, Any]:
+        """Dismiss a request (the owner), or withdraw your own: for access,
+        or with ``option`` the one for ``run`` or ``chat``."""
         sh = store()
         ident = auth.current()
         mine = bool(ident and ident.uid == uid)
         if not mine:
             require(project, "owner")
-        if not sh.drop_request(project, uid):
+        if not (sh.drop_request(project, uid) if option is None else sh.drop_option_request(project, uid, option)):
             raise HTTPException(404, f"no request from {uid}")
         return answer(project) if not mine else {"ok": True}
 

@@ -5,13 +5,15 @@ import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
+import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
-import { HUB_PROJECT, sharingApi, type Access, type ProjectLock, type Role } from "./api";
+import { HUB_PROJECT, sharingApi, type Access, type ProjectLock, type Role, type ViewerOption } from "./api";
 import { HUB_HOME } from "./appHost";
 import { Mark } from "./Brand";
 import { adminProjects, workbenchUrl } from "./hubUrls";
@@ -29,8 +31,12 @@ export interface AccessState {
   isAppReader: boolean;
   /** Change the project's code and settings: an editor, unless its code is managed elsewhere (`locked`). */
   canEdit: boolean;
-  /** Run its nodes (and stop and backfill them) and talk to the agent: an editor, locked project or not. */
+  /** Run its nodes (and stop and backfill them): an editor, locked project or not. */
   canRun: boolean;
+  /** Run what a view offers (`run` in its `actions`): an editor, and a viewer where the owner lets viewers. */
+  canRunViews: boolean;
+  /** Talk to the agent, which only reads for a viewer: an editor, and a viewer where the owner lets viewers. */
+  canChat: boolean;
   canManage: boolean;
   /** Its code is managed outside the hub (exuvia/locks.py), or null. */
   locked: ProjectLock | null;
@@ -42,6 +48,8 @@ export const FULL_ACCESS: AccessState = {
   isAppReader: false,
   canEdit: true,
   canRun: true,
+  canRunViews: true,
+  canChat: true,
   canManage: true,
   locked: null,
   access: null,
@@ -57,22 +65,26 @@ export function accessState(a: Access | null): AccessState {
   const role: Role = isAppReader ? "viewer" : (rawRole ?? "owner");
   const locked = a?.locked ?? null;
   const canRun = !isAppReader && role !== "viewer";
-  return { role, isAppReader, canEdit: canRun && !locked, canRun, canManage: !isAppReader && role === "owner", locked, access: a };
+  const may = (o: ViewerOption) => canRun || (!isAppReader && !!a?.may?.[o]);
+  return { role, isAppReader, canEdit: canRun && !locked, canRun, canRunViews: may("run"), canChat: may("chat"), canManage: !isAppReader && role === "owner", locked, access: a };
 }
 
 /**
  * What the agent UI offers for this access state (exuvia/locks.py).
- * Viewers get none of it; an editor on a locked project gets the tab, the
- * command menu, natural-language table filters and view tasks, while
+ * A viewer gets the chat alone, and only where the owner lets viewers chat
+ * and there is a model to answer; an editor on a locked project gets the
+ * tab, the command menu and natural-language table filters, while
  * code-editing affordances ("Fix with AI", approving package/env requests)
  * stay gated on `canEdit`.
  */
-export function agentAccess(a: Pick<AccessState, "canEdit" | "canRun">, aiOn: boolean) {
+export function agentAccess(a: Pick<AccessState, "canEdit" | "canRun" | "canChat">, aiOn: boolean) {
   return {
-    /** Side panel Agent tab, SideRail button, AppView Ask button, and view tasks/checks. */
-    tab: a.canRun,
-    /** Command menu Agent / Ask the agent, and natural-language table filters (`POST /nodes/{n}/filter`). */
-    ask: a.canRun && aiOn,
+    /** Side panel Agent tab and SideRail button. */
+    tab: a.canRun || (a.canChat && aiOn),
+    /** Command menu Agent / Ask the agent. */
+    ask: a.canChat && aiOn,
+    /** Natural-language table filters (`POST /nodes/{n}/filter`). */
+    filter: a.canRun && aiOn,
     /** Code-changing AI actions such as Inspector's "Fix with AI". */
     edit: a.canEdit && aiOn,
   };
@@ -135,13 +147,72 @@ export function AdminBanner() {
 
 const ownerName = (a: Access | null) => a?.owner?.name ?? "its owner";
 
+type Wanted = ViewerOption | "editor";
+
+/** What a viewer can ask the owner for, and what each lets them do. */
+const WANTED: { value: Wanted; label: string; description: string }[] = [
+  { value: "run", label: "Run what views offer", description: "Use the run buttons of this project's views" },
+  { value: "chat", label: "Chat with the agent", description: "Ask about the data and the code; it changes nothing" },
+  { value: "editor", label: "Edit access", description: "Change code and run any node" },
+];
+
+/** What of WANTED this person has neither got nor asked for, and what they asked for. `aiOn`: there is an agent to chat with. */
+export function askable(a: AccessState, aiOn: boolean): { open: Wanted[]; asked: Wanted[] } {
+  if (!a.access?.can_request || a.isAppReader || a.role !== "viewer") return { open: [], asked: [] };
+  const asked: Wanted[] = [...(a.access.requested_options ?? []), ...(a.access.requested ? (["editor"] as const) : [])];
+  const offered = WANTED.map((w) => w.value).filter((w) => (w === "run" ? !a.canRunViews : w === "chat" ? !a.canChat && aiOn : true));
+  return { open: offered.filter((w) => !asked.includes(w)), asked: offered.filter((w) => asked.includes(w)) };
+}
+
+/** For a viewer: a menu of what they can ask the project's owner for, and what they have asked for. Nothing for anyone else. */
+export function RequestAccess(props: { aiOn: boolean }) {
+  const state = useAccess();
+  const showToast = useToast();
+  const [sent, setSent] = useState<Wanted[]>([]);
+  const { open, asked } = askable(state, props.aiOn);
+  if (!open.length && !asked.length) return null;
+  const waiting = [...asked, ...sent];
+  const ask = async (what: Wanted) => {
+    try {
+      await (what === "editor" ? sharingApi.request(HUB_PROJECT!, { role: "editor" }) : sharingApi.requestOption(HUB_PROJECT!, what));
+      setSent((s) => [...s, what]);
+      void showToast({ body: `Request sent to ${ownerName(state.access)}.`, type: "info", isAutoHide: true, autoHideDuration: 4000 });
+    } catch (e) {
+      notifyError("Couldn't send the request", e);
+    }
+  };
+  return (
+    <DropdownMenu
+      button={{ label: "Request access", size: "sm", variant: "secondary" }}
+      alignment="end"
+      menuWidth={280}
+      items={WANTED.filter((w) => open.includes(w.value) || asked.includes(w.value)).map((w) => {
+        const isAsked = waiting.includes(w.value);
+        return {
+          id: w.value,
+          label: w.label,
+          description: isAsked ? `Requested from ${ownerName(state.access)}` : w.description,
+          isDisabled: isAsked,
+          onClick: () => void ask(w.value),
+        };
+      })}
+    />
+  );
+}
+
+/** What a viewer can do here, for the strip that says they can't change it. */
+function viewerCan(a: AccessState, aiOn: boolean): string {
+  const more = [a.canRunViews && "run what its views offer", a.canChat && aiOn && "chat with the agent"].filter(Boolean);
+  return more.length ? `You can look at this project${more.length > 1 ? ", " : " and "}${more.join(" and ")}, but not change it.` : "You can look at this project but not change it.";
+}
+
 /**
  * A strip under the top bar: this page can only look, and how to get more.
  * It is a row of the workbench's grid, between the app bar and the workspace.
  */
-export function ViewOnlyBanner() {
-  const { access, locked, canRun } = useAccess();
-  const [sent, setSent] = useState(!!access?.requested);
+export function ViewOnlyBanner(props: { aiOn: boolean }) {
+  const state = useAccess();
+  const { access, locked, canRun } = state;
   if (!access) return null;
   if (locked) {
     return (
@@ -149,33 +220,21 @@ export function ViewOnlyBanner() {
         <Text xstyle={styles.words}>
           <Text weight="semibold">Code managed elsewhere.</Text>{" "}
           {`This project's code comes from ${locked.source}, so it can't be edited here: change it at its source. `}
-          {canRun ? "You can read everything and run its nodes." : "You can read everything."}
+          {canRun ? "You can read everything and run its nodes." : viewerCan(state, props.aiOn)}
         </Text>
+        <RequestAccess aiOn={props.aiOn} />
       </div>
     );
   }
-  const ask = async () => {
-    try {
-      await sharingApi.request(HUB_PROJECT!, { role: "editor" });
-      setSent(true);
-    } catch (e) {
-      notifyError("Couldn't request edit access", e);
-    }
-  };
   return (
     <div {...stylex.props(styles.strip)} role="status">
       <Text xstyle={styles.words}>
         <Text weight="semibold">View only.</Text>{" "}
         {access.link
           ? "You opened this project with a share link: you can look at its graph, data and views, but not change them."
-          : "You can look at this project but not change it."}
+          : viewerCan(state, props.aiOn)}
       </Text>
-      {access.can_request &&
-        (sent ? (
-          <Text color="secondary">Edit access requested from {ownerName(access)}.</Text>
-        ) : (
-          <Button size="sm" label="Request edit access" clickAction={ask} />
-        ))}
+      <RequestAccess aiOn={props.aiOn} />
       {access.admin === "off" && <Button size="sm" variant="ghost" label="Find it in Admin" href={adminProjects(HUB_PROJECT!)} />}
     </div>
   );

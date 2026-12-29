@@ -163,7 +163,7 @@ const layouts = oneOf<Layout>("canvas", "notebook");
 
 /** A project's workbench, inside what this page may do there (ProjectPage.tsx). */
 export function Workbench() {
-  const { canEdit, canRun, access: acc } = useAccess();
+  const { canEdit, canRun, canChat, access: acc } = useAccess();
   const [sharing, setSharing] = useState(false);
   const [forking, setForking] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -320,8 +320,10 @@ export function Workbench() {
   // Counts tags made or deleted (here or by anyone else): the Tags list is read again.
   const [tagTick, setTagTick] = useState(0);
   const [sideTabKept, setSideTab] = usePersisted<SideTab>("exuvia-side", "agent", sideTabs);
-  // A viewer has no agent: the panel opens on Files. An editor on a locked project still gets its read and run tools.
-  const sideTab: SideTab = sideTabFor(sideTabKept, canRun);
+  const aiOn = !!cfg?.ai_enabled;
+  const agent = agentAccess({ canEdit, canRun, canChat }, aiOn);
+  // A viewer the owner doesn't let chat has no agent: the panel opens on Files. An editor on a locked project still gets its read and run tools.
+  const sideTab: SideTab = sideTabFor(sideTabKept, agent.tab);
   const [dark, toggleTheme] = useColorMode();
   const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
   const promptSeq = useRef(0);
@@ -654,8 +656,6 @@ export function Workbench() {
     setPendingPrompt((cur) => (cur?.id === id ? null : cur));
   }, []);
 
-  const aiOn = !!cfg?.ai_enabled;
-  const agent = agentAccess({ canEdit, canRun }, aiOn);
   // The bars give up their words before their controls.
   const compact = useMediaQuery("(max-width: 900px)");
   // A phone: the bar keeps its tabs' words before anything that can be told another way.
@@ -981,7 +981,7 @@ export function Workbench() {
           {(!canEdit || asAdmin) && (
             <div>
               <AdminBanner />
-              {!canEdit && <ViewOnlyBanner />}
+              {!canEdit && <ViewOnlyBanner aiOn={aiOn} />}
             </div>
           )}
 
@@ -1072,7 +1072,7 @@ export function Workbench() {
                     envRefreshKey={env}
                     canEdit={canEdit}
                     canConnect={canRun}
-                    canPrompt={agent.ask}
+                    canPrompt={agent.filter}
                     onAskAI={askAI}
                     onTable={(t) => {
                       // One made a moment ago is not in the graph this page has: read again first, or it is shown as missing.
@@ -1384,13 +1384,13 @@ export function Workbench() {
             onClose={() => setEnvOpen(null)}
           />
         )}
-        {agent.tab && project && viewTasks.length > 0 && (
+        {canRun && project && viewTasks.length > 0 && (
           <Suspense fallback={null}>
             <ViewTasks project={project} dark={dark} tasks={viewTasks} onDone={(id) => setViewTasks((q) => q.filter((t) => t.id !== id))} />
           </Suspense>
         )}
         {/* Each new version of a view is rendered out of sight once, so its errors reach the agent (ViewCheck.tsx): not in a published workbench, which has none. */}
-        {agent.tab && !SNAPSHOT && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (
+        {canRun && !SNAPSHOT && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (
           <Suspense fallback={null}>
             <ViewCheck project={project} dark={dark} />
           </Suspense>

@@ -114,6 +114,7 @@ NOT_AUDITED = {
     "POST /p/{project}/api/views/{name}/query": READ,
     "POST /p/{project}/api/views/{name}/search/{node}": READ,
     "POST /p/{project}/api/views/{name}/refresh": RUN,
+    "POST /p/{project}/api/views/{name}/run": RUN,
     "POST /p/{project}/api/views/{name}/query/export": READ,
     "POST /p/{project}/api/views/{name}/external-link": READ,
     "POST /p/{project}/api/timeline/{post_id}/query": READ,

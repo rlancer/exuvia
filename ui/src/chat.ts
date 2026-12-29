@@ -257,9 +257,9 @@ export const STARTERS = [
   "Compare the weather in three cities",
 ];
 
-/** Suggestions in a new chat: read and run prompts when the project's code is locked (`!canEdit`). */
-export function agentSuggestions(opts: { hasNodes: boolean; canEdit: boolean; view: string | null; node: string | null }): string[] {
-  const { hasNodes, canEdit, view, node } = opts;
+/** Suggestions in a new chat: read and run prompts when the project's code is locked (`!canEdit`), and read ones alone for a viewer (`!canRun`). */
+export function agentSuggestions(opts: { hasNodes: boolean; canEdit: boolean; canRun: boolean; view: string | null; node: string | null }): string[] {
+  const { hasNodes, canEdit, canRun, view, node } = opts;
   if (!hasNodes) return canEdit ? STARTERS : ["What's in this project?"];
   if (view) {
     return [
@@ -277,7 +277,7 @@ export function agentSuggestions(opts: { hasNodes: boolean; canEdit: boolean; vi
         ]
       : [
           `Explain what ${node} does and what its output looks like`,
-          `Run ${node} and summarize what it produced`,
+          canRun ? `Run ${node} and summarize what it produced` : `Summarize what ${node} last produced`,
           `What changed in ${node}'s latest runs?`,
         ];
   }
@@ -291,13 +291,14 @@ export function agentSuggestions(opts: { hasNodes: boolean; canEdit: boolean; vi
     : [
         "Summarize this pipeline and what the latest data shows",
         "Which nodes are stale or failing, and why?",
-        "Run the stale nodes and report what changed",
+        canRun ? "Run the stale nodes and report what changed" : "What changed since the runs before?",
       ];
 }
 
 /** Composer placeholder for the agent chat, matching whether code edits are allowed. */
-export function agentPlaceholder(opts: { hasNodes: boolean; canEdit: boolean; view: boolean }): string {
+export function agentPlaceholder(opts: { hasNodes: boolean; canEdit: boolean; canRun: boolean; view: boolean }): string {
   if (opts.view) return "Ask about this view…";
+  if (!opts.canRun) return "Ask about the data or the code…";
   if (!opts.canEdit) return "Ask about the data, the code, or to run a node…";
   return opts.hasNodes ? "Ask for a node, a fix, a chart, an analysis…" : "Describe what you want to build…";
 }

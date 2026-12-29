@@ -66,6 +66,67 @@ class RunAllReq(BaseModel):
     wait: float | None = None
 
 
+async def start_run(ws: Any, body: RunAllReq) -> dict[str, Any]:
+    """What ``POST /api/run`` does and answers."""
+    params = resolve_params(ws, body.params)
+    if body.targets is None:
+        st = ws.status(params)
+        targets = (
+            list(st)
+            if (body.force or body.force_upstream)
+            else [n for n, s in st.items() if s["state"] in ("stale", "new", "failed")]
+        )
+    else:
+        targets = body.targets
+        for t in targets:
+            _need(ws, t)
+    if not targets:
+        return {"ok": True, "targets": targets, "params": params, "batch_id": None, "run_ids": {}, "started": []}
+    queued: dict[str, str] = {}
+    ready = asyncio.Event()
+
+    def _on_queued(ids: dict[str, str]) -> None:
+        queued.update(ids)
+        ready.set()
+
+    task = ws.spawn(
+        ws.run(
+            targets,
+            params=params,
+            force=set(targets) if (body.force or body.force_upstream) else set(),
+            force_upstream=body.force_upstream,
+            on_queued=_on_queued,
+        )
+    )
+    task.add_done_callback(lambda _: ready.set())
+    await ready.wait()
+    if task.done() and not task.cancelled():
+        exc = task.exception()
+        if exc is not None:
+            if isinstance(exc, KeyError):
+                raise HTTPException(404, str(exc.args[0])) from exc
+            if isinstance(exc, ValueError):
+                raise HTTPException(400, str(exc)) from exc
+            raise exc
+    first = ws.store.run(next(iter(queued.values()))) if queued else None
+    batch_id = first["batch_id"] if first else None
+    out: dict[str, Any] = {
+        "ok": True,
+        "targets": targets,
+        "params": params,
+        "batch_id": batch_id,
+        "run_ids": queued,
+        "started": list(queued),
+    }
+    if body.wait is None:
+        return out
+    finals = await _await_run(task, body.wait)
+    if finals is None:
+        return {**out, "running": True}
+    ok, report = graph_report(ws, finals)
+    return {**out, "ok": ok, "running": False, **report}
+
+
 class CascadeReq(BaseModel):
     nodes: list[str]
     params: dict[str, Any] | None = None
@@ -633,68 +694,11 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     async def run_all(body: RunAllReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Bring the graph (or ``targets``) up to date for one parameter set.
         Only stale nodes run unless ``force`` or ``force_upstream``."""
-        ws = ctx.ws
-        params = resolve_params(ws, body.params)
-        if body.targets is None:
-            st = ws.status(params)
-            targets = (
-                list(st)
-                if (body.force or body.force_upstream)
-                else [n for n, s in st.items() if s["state"] in ("stale", "new", "failed")]
-            )
-        else:
-            targets = body.targets
-            for t in targets:
-                _need(ws, t)
-        if not targets:
-            return {"ok": True, "targets": targets, "params": params, "batch_id": None, "run_ids": {}, "started": []}
-        queued: dict[str, str] = {}
-        ready = asyncio.Event()
-
-        def _on_queued(ids: dict[str, str]) -> None:
-            queued.update(ids)
-            ready.set()
-
-        task = ws.spawn(
-            ws.run(
-                targets,
-                params=params,
-                force=set(targets) if (body.force or body.force_upstream) else set(),
-                force_upstream=body.force_upstream,
-                on_queued=_on_queued,
-            )
-        )
-        task.add_done_callback(lambda _: ready.set())
-        await ready.wait()
-        if task.done() and not task.cancelled():
-            exc = task.exception()
-            if exc is not None:
-                if isinstance(exc, KeyError):
-                    raise HTTPException(404, str(exc.args[0])) from exc
-                if isinstance(exc, ValueError):
-                    raise HTTPException(400, str(exc)) from exc
-                raise exc
-        first = ws.store.run(next(iter(queued.values()))) if queued else None
-        batch_id = first["batch_id"] if first else None
-        out: dict[str, Any] = {
-            "ok": True,
-            "targets": targets,
-            "params": params,
-            "batch_id": batch_id,
-            "run_ids": queued,
-            "started": list(queued),
-        }
-        if body.wait is None:
-            return out
-        finals = await _await_run(task, body.wait)
-        if finals is None:
-            return {**out, "running": True}
-        ok, report = graph_report(ws, finals)
-        return {**out, "ok": ok, "running": False, **report}
+        return await start_run(ctx.ws, body)
 
     @r.post("/run-stale")
     async def run_stale(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return await run_all(RunAllReq(), ctx)
+        return await start_run(ctx.ws, RunAllReq())
 
     @r.post("/backfill")
     async def backfill_start(body: BackfillReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

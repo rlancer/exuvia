@@ -36,7 +36,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, asked, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving, shown
+from . import _STARTED, __version__, asked, auth, credfiles, dataapi, delegation, hosting, locks, mail, mcp_http, presence, run_identity, serving, shown
 from .activity import ActivityStore
 from .audit import AuditMiddleware, AuditStore
 from .apphosts import AppStore, apps_config
@@ -76,7 +76,7 @@ from .http_util import (
     NO_CACHE, PRIVATE_IMMUTABLE, VIEW_CACHE_MB, ResponseCache, UIAssets, arrow_response, gzip_file, static_file,
 )
 from .outputs import json_limit, say_truncated
-from .sharing import at_least, open_sharing
+from .sharing import VIEWER_OPTIONS, at_least, open_sharing
 from .users import open_users
 from .workspace import Workspace, scheduler_mode
 
@@ -684,10 +684,26 @@ def _is_app_reader_request(request: Request) -> bool:
     return False
 
 
+# What the owner can let viewers do (sharing.VIEWER_OPTIONS): run what a view
+# offers, and talk to the agent (which checks its own tools, Agent.refused).
+_VIEWER_OPTION = {
+    "run": re.compile(r"^POST /views/[^/]+/run$"),
+    "chat": re.compile(r"^(POST /agent(/[^/]+/cancel)?|DELETE /agent/[^/]+)$"),
+}
+
+
+def _viewer_option(request: Request) -> str | None:
+    """The option that opens this request, for editors otherwise, to viewers."""
+    m = _PROJECT_API_REST.match(request.url.path)
+    rest = (m.group(1) or "/") if m else request.url.path
+    return next((o for o, what in _VIEWER_OPTION.items() if what.match(f"{request.method} {rest}")), None)
+
+
 def _needed_role(request: Request) -> str:
     """The role a project API request needs (sharing.py): reading is for
     viewers (GETs, SQL queries, the read-only tools), everything else, from
-    saving code to running a node or talking to the agent, for editors."""
+    saving code to running a node or talking to the agent, for editors (but
+    see ``_viewer_option``)."""
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return "viewer"
     m = _PROJECT_API_REST.match(request.url.path)
@@ -895,6 +911,15 @@ def create_hub_app(
         role = role_on(project)
         if at_least(role, need):
             return None, None
+        option = _viewer_option(request)
+        if option is not None and role is not None:
+            if hub.sharing.viewer_may(project, ident, option):
+                return None, None
+            raise HTTPException(
+                403,
+                f"you can view project {project} but not change it, and its owner has not let its viewers "
+                f"{mail.OPTION_WORDS[option]}: ask them for it from the project's page",
+            )
         if _is_push_request(request) and hub.publishers is not None:
             allowed = hub.publishers.allowed_nodes(project, ident)
             if allowed:
@@ -915,7 +940,9 @@ def create_hub_app(
         request.state.publisher_nodes = allowed_push
         request.state.app_reader_scope = app_scope
         if app_scope is None:
-            await asyncio.to_thread(note_use, project, need)
+            # A viewer who runs or chats (_viewer_option) has not changed the project.
+            changes = need != "viewer" and at_least(await asyncio.to_thread(role_on, project), "editor")
+            await asyncio.to_thread(note_use, project, "editor" if changes or allowed_push is not None else "viewer")
         return await hub.get(project)
 
     app.state._get_ctx = get_ctx
@@ -997,6 +1024,9 @@ def _cached_hub_access_routes() -> list[Any]:
             signed_in = bool(ident and ident.uid)
             out["can_request"] = signed_in and hub.sharing.people and role != "owner"
             out["requested"] = hub.sharing.request_of(project, ident.uid) if signed_in else None
+            out["requested_options"] = hub.sharing.options_asked(project, ident.uid) if signed_in else []
+            # What this person may do without being an editor (sharing.VIEWER_OPTIONS).
+            out["may"] = {o: bool(role) and hub.sharing.viewer_may(project, ident, o) for o in VIEWER_OPTIONS}
             if ident is not None and ident.role == "admin":
                 # An admin who is not its owner: whether they are in it with their
                 # admin access ("on"), or only with the role they'd have anyway.

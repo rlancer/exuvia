@@ -66,11 +66,11 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | `GET /api/hub/export`, `POST /api/hub/import` | the whole directory as one archive, for hosts with no persistent disk (without outputs already in `EXUVIA_ARTIFACT_STORE`, or records already in a shared `EXUVIA_DB`). With `EXUVIA_AUTH` set it carries the user list too, which an import puts in place of the hub's |
 | `GET /api/users`, `PATCH /api/users/{id}` | the user list, for admins (see "Users and admins"): everyone who has signed in with their identities / change one's `role` or `disabled` |
 | `GET /api/people?q=` | enabled users whose name or email contains `q` (id, name, email), for choosing who to share with; for anyone signed in |
-| `GET /p/{project}/api/access` | what the request may do in the project: `role` (`viewer`, `editor`, `owner`, or null), owner, general access, whether a share link let it in, and its pending access request |
-| `GET/PATCH /api/projects/{project}/sharing` | who the project is shared with, its general access and owner (the owner also gets its links and access requests) / change `general` (`private`, `view`, `edit`) or hand it to a new `owner` (a user id) |
+| `GET /p/{project}/api/access` | what the request may do in the project: `role` (`viewer`, `editor`, `owner`, or null), owner, general access, whether a share link let it in, its pending access request and options asked for (`requested_options`), and what it `may` do of what viewers can be let do (`{run, chat}`) |
+| `GET/PATCH /api/projects/{project}/sharing` | who the project is shared with, its general access, owner and what its `viewers` can do besides look (the owner also gets its links, access requests and `option_requests`) / change `general` (`private`, `view`, `edit`), turn `viewers` options on or off (`{"viewers": {"run": true, "chat": false}}`; one left out stays as it is) or hand it to a new `owner` (a user id) |
 | `PUT /api/projects/{project}/sharing/people`, `DELETE .../people/{principal}` | share it with someone (`{user}` or `{email}`, and `role`: `viewer` or `editor`), or change their role / stop sharing with `user:<id>` or `email:<address>`; anyone can take themselves off |
 | `POST /api/projects/{project}/sharing/links`, `DELETE .../links/{id}` | a read-only share link (`{name, expires_in_days}`; the answer carries `url`, `/s/<token>`, once) / revoke one |
-| `POST /api/projects/{project}/sharing/requests`, `POST .../requests/{user}/approve`, `DELETE .../requests/{user}` | ask the owner for access (`{role, message}`) / grant what was asked (or `{role}`) / dismiss it, or withdraw your own |
+| `POST /api/projects/{project}/sharing/requests`, `POST .../requests/{user}/approve`, `DELETE .../requests/{user}` | ask the owner for access (`{role, message}`) / grant what was asked (or `{role}`) / dismiss it, or withdraw your own. A viewer asks for one of the `viewers` options with `{option: "run"}` or `{option: "chat"}`: turning the option on answers everyone who asked for it, and `DELETE .../requests/{user}?option=run` dismisses or withdraws one |
 | `GET /s/{token}` | open a share link: the browser keeps it in a cookie for that project's pages and API, and lands on its workbench (with `?app=<view>`, on that view as an app) |
 
 With `--scheduler external` nothing fires on its own: the host calls
@@ -116,6 +116,22 @@ to has no sharing: everyone can do everything.
   someone. `EXUVIA_DEFAULT_ACCESS` (`private`, `view` or `edit`) replaces
   all of these defaults; set it to `edit` for every new project to start
   open to editing, as it did before.
+- **What viewers can do.** Two switches in the Share dialog, both off until
+  the owner turns them on, for every viewer of the project:
+  - **Run what views offer.** The run buttons of views whose `view.json`
+    lists `run` in its `actions` work for viewers: they run the nodes the
+    view reads and what those need that is out of date. Nodes that are up to
+    date do not run again, and every other run (any node, Run stale, a
+    replay) stays an editor's. The run is the viewer's in the history. A
+    node that calls `exuvia.identity_token()` gets no token in it: that
+    takes an editor.
+  - **Chat with the agent.** A viewer's chat has the agent's
+    [read-only tools](agent.md) alone, so it answers from the project and
+    changes nothing, runs nothing and reaches no MCP server. It spends the
+    hub's model account, as an editor's does.
+
+  Both are for people who are signed in and can view the project: never for
+  a share link, nor for someone given a single published app.
 - **Share links.** A link (`/s/<token>`) opens one project read-only for
   whoever holds it, signed in or not: the graph, code, outputs, runs and
   views, but nothing that changes them. Links are never more than view-only,
@@ -124,9 +140,12 @@ to has no sharing: everyone can do everything.
   at once. exuvia keeps only a hash of each token, and the link's cookie is
   scoped to that one project's paths.
 - **Access requests.** Someone who opens a project they can't see gets a
-  page to ask for view or edit access, with a note; a viewer can ask for
-  edit access from the banner. The owner sees requests on the hub's home
-  page and answers them in the Share dialog.
+  page to ask for view or edit access, with a note. A viewer asks from
+  **Request access** (in the banner, and in a view's **Tools** when it is
+  shown as an app) to run what views offer, to chat with the agent, or for
+  edit access. The owner sees requests on the hub's home page and answers
+  them in the Share dialog; letting one viewer run or chat turns it on for
+  every viewer of the project.
 - **Email.** With an SMTP relay set up (`EXUVIA_SMTP_URL`, see "Email"
   under [Schedules, auth and settings](deploying.md#schedules-auth-and-settings)),
   people hear by email when a project is shared with them, handed to them,
@@ -138,7 +157,8 @@ What each role may do:
 | | viewer | editor | owner |
 |---|---|---|---|
 | Open it; read code, outputs, runs, history and views; query outputs; download them | yes | yes | yes |
-| Change code, run nodes and backfills, packages, parameters, use the agent | | yes | yes |
+| Run what a view offers; chat with the agent, which only reads | where the owner turned it on | yes | yes |
+| Change code, run nodes and backfills, packages, parameters, have the agent do any of it | | yes | yes |
 | Share it, make links, answer requests, hand it over, delete it | | | yes |
 
 Callers with the hub's `EXUVIA_API_TOKEN` are owners of every project. The

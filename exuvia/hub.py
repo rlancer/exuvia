@@ -637,6 +637,8 @@ class Hub:
                 if self.users is not None:
                     ws.user_lookup = self.users.get
                     ws.user_role = lambda user, pid=project_id: delegation.fresh_user_role(self, pid, user)
+                if self.sharing is not None:
+                    ws.caller_role = lambda pid=project_id: self.sharing.current_role(pid)
                 ws.visibility_info = lambda uid=None, pid=project_id: delegation.hub_visibility(self, pid, uid)
                 ws.run_identity = self.run_identity
                 ws.active_attempts = self.active_attempts
