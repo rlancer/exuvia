@@ -129,12 +129,27 @@ def _used(request: Request, ctx: Ctx, given: Given | None) -> None:
 
 def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     """Add the routes of editable tables to ``r``. A role on the project lets
-    a request in, as at every route, or a grant for the one table."""
+    a request in, as at every route, or a grant for the one table. Each is
+    there twice: ``/tables/{name}``, and ``/views/{view}/tables/{name}`` for a
+    view that names the table in its ``edits``."""
 
+    def table_ctx(request: Request, ctx: Ctx = Depends(get_ctx)) -> Ctx:
+        """The project, or 403 when a view asks for a table its ``edits``
+        doesn't name: what a view may do is read from its view.json, not its code."""
+        view, name = request.path_params.get("view"), request.path_params["name"]
+        if view is not None:
+            v = ctx.ws.graph.views.get(view)
+            if v is None:
+                raise HTTPException(404, f"no view {view}")
+            if name not in v.edits:
+                raise HTTPException(403, f'view {view} does not edit {name}: add it to "edits" in view.json')
+        return ctx
+
+    @r.get("/views/{view}/tables/{name}")
     @r.get("/tables/{name}")
     def table(
         name: str, request: Request, params: str | None = None, offset: int = 0, limit: int = 100, find: str = "",
-        show: str = "all", ctx: Ctx = Depends(get_ctx),
+        show: str = "all", ctx: Ctx = Depends(table_ctx),
     ) -> dict[str, Any]:
         """An editable table for its editor: its columns, whether the last
         save is published, and a page of rows beside those of the node it is
@@ -152,10 +167,11 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                     _deny_link_if_policy_protected(request, ctx, n)
             return tables.page(ctx.ws, name, params=query_params(params), offset=offset, limit=limit, find=find, show=show)
 
+    @r.get("/views/{view}/tables/{name}/changes")
     @r.get("/tables/{name}/changes")
     def changes(
         name: str, request: Request, before: int | None = None, key: str | None = None, limit: int = 30,
-        ctx: Ctx = Depends(get_ctx),
+        ctx: Ctx = Depends(table_ctx),
     ) -> dict[str, Any]:
         """Every save, newest first, with who made it and each row before and
         after; ``key`` (JSON) for one row's."""
@@ -165,8 +181,9 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             return tables.changes(ctx.ws, name, before=before, key=json.loads(key) if key else None, limit=limit,
                                   declared_only=given is not None and not given.reads_project)
 
+    @r.post("/views/{view}/tables/{name}/rows")
     @r.post("/tables/{name}/rows")
-    async def save(name: str, body: SaveReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    async def save(name: str, body: SaveReq, request: Request, ctx: Ctx = Depends(table_ctx)) -> dict[str, Any]:
         """Save edits as one revision, all or none. 409 with ``conflicts``
         when a row was changed since it was read, 422 with ``errors`` when the
         table doesn't take a value; the same ``request_id`` again saves nothing twice."""
@@ -181,14 +198,15 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         return out
 
     @r.post("/tables/{name}/check")
-    def check(name: str, body: CheckReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    def check(name: str, body: CheckReq, request: Request, ctx: Ctx = Depends(table_ctx)) -> dict[str, Any]:
         """What pasted rows (text for each column) would do, before any is saved."""
         _given(request, ctx, name)
         with _asked():
             return tables.check(ctx.ws, name, body.rows)
 
+    @r.post("/views/{view}/tables/{name}/revert")
     @r.post("/tables/{name}/revert")
-    async def revert(name: str, body: RevertReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    async def revert(name: str, body: RevertReq, request: Request, ctx: Ctx = Depends(table_ctx)) -> dict[str, Any]:
         """Undo one save, as a new one. 409 when a row it changed was changed again since."""
         _by_hand()
         given = await asyncio.to_thread(_given, request, ctx, name)
@@ -198,8 +216,9 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         await asyncio.to_thread(_used, request, ctx, given)
         return out
 
+    @r.post("/views/{view}/tables/{name}/publish")
     @r.post("/tables/{name}/publish")
-    async def publish(name: str, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    async def publish(name: str, request: Request, ctx: Ctx = Depends(table_ctx)) -> dict[str, Any]:
         """Publish what was saved now, instead of a little later or when asked
         (``apply="manual"``). The answer's ``status`` says how it went."""
         _by_hand()

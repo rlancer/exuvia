@@ -659,9 +659,9 @@ _TOOL_POST = re.compile(r"^/tools/([^/]+)$")
 _PUSH_POSTS = re.compile(r"^/(nodes/[^/]+/(push|retract|files)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$")
 _PUSH_DELETES = re.compile(r"^/push-batches/[^/]+$")
 # What somebody given a table may ask of it (table_grants.py): its editor's
-# routes (routes_tables.py), and nothing else of the project.
-_TABLE_GETS = re.compile(r"^/tables/([^/]+)(?:/changes)?$")
-_TABLE_POSTS = re.compile(r"^/tables/([^/]+)/(?:rows|check|revert|publish)$")
+# routes (routes_tables.py), by itself or in a view that names it, and nothing else of the project.
+_TABLE_GETS = re.compile(r"^(?:/views/[^/]+)?/tables/([^/]+)(?:/changes)?$")
+_TABLE_POSTS = re.compile(r"^(?:/views/[^/]+)?/tables/([^/]+)/(?:rows|check|revert|publish)$")
 _APP_READER_GETS = re.compile(
     r"^(/project|/view-runtime/runtime\.js"
     r"|/views/[^/]+/(bundle|data/[^/]+(/export)?|query|docs/.+|source-files/[^/]+(/(preview|download|attachments/[^/]+(/(preview|download))?))?))$"

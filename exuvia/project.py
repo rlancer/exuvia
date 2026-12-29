@@ -89,7 +89,7 @@ VIEW_ENTRY_SUFFIXES = (".tsx", ".ts", ".jsx", ".js")
 VIEW_FILE_MAX_BYTES = 512 * 1024
 VIEW_ASSET_MAX_BYTES = 5 * 1024 * 1024  # one asset
 VIEW_ASSETS_MAX_BYTES = 20 * 1024 * 1024  # all of one view's
-VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs", "actions", "canvas", "card", "publish")
+VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "edits", "docs", "actions", "canvas", "card", "publish")
 # The picture a link to the published view unfurls with (`card` in view.json):
 # the types every chat app and social site shows.
 VIEW_CARD_SUFFIXES = (".png", ".jpg", ".jpeg")
@@ -225,6 +225,8 @@ class View:
     runtime: str = "react"
     entry: str = VIEW_DEFAULT_ENTRY
     reads: list[str] = field(default_factory=list)  # nodes whose outputs it reads
+    # Editable tables (tables.py) it shows the editor of: the only ones a person can change the rows of in it.
+    edits: list[str] = field(default_factory=list)
     # Project documents whose Markdown it reads (`useDoc`), by short name: README, plan, research/notes.
     docs: list[str] = field(default_factory=list)
     # What it may ask the page to do (VIEW_ACTIONS): copyLink, share, run.
@@ -731,7 +733,7 @@ class Project:
             graph.actions[act.name] = act
         action_names = set(graph.actions)
         graph.views = {
-            v.name: v for v in (self.parse_view(name, names, action_names) for name in self.view_names())
+            v.name: v for v in (self.parse_view(name, graph.nodes, action_names) for name in self.view_names())
         }
         return graph
 
@@ -975,7 +977,7 @@ class Project:
             files.append(p)
         return files
 
-    def parse_view(self, name: str, nodes: set[str], actions: set[str] | None = None) -> View:
+    def parse_view(self, name: str, nodes: dict[str, Node], actions: set[str] | None = None) -> View:
         """Read one view folder statically. A missing or broken manifest, a
         missing entry file or a read of a node that does not exist is an error
         on the view; the view is listed all the same."""
@@ -1016,6 +1018,7 @@ class Project:
             view.runtime = clean["runtime"]
             view.entry = clean["entry"]
             view.reads = clean["reads"]
+            view.edits = clean["edits"]
             view.docs = clean["docs"]
             view.actions = clean["actions"]
             view.canvas = clean["canvas"]
@@ -1026,6 +1029,9 @@ class Project:
         unknown = [r for r in view.reads if r not in nodes]
         if unknown:
             errors.append(f"Reads unknown node(s): {', '.join(unknown)}.")
+        # A table whose own code has an error says so itself.
+        if other := [n for n in view.edits if n not in nodes or not (nodes[n].editable or nodes[n].parse_error)]:
+            errors.append(f"`edits` names what is not an editable table: {', '.join(other)}.")
         if actions is not None:
             unknown_actions = [
                 a[len(ACTION_PREFIX) :]
@@ -1083,6 +1089,8 @@ class Project:
         if problems:
             raise ValueError(" ".join(problems))
         clean["title"] = clean["title"] or name
+        if not clean["edits"]:
+            del clean["edits"]  # changes no table: leave the key out of the file
         if not clean["docs"]:
             del clean["docs"]  # reads no document: leave the key out of the file
         if not clean["actions"]:
@@ -1944,6 +1952,7 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
         "runtime": VIEW_RUNTIMES[0],
         "entry": VIEW_DEFAULT_ENTRY,
         "reads": [],
+        "edits": [],
         "docs": [],
         "actions": [],
         "canvas": None,
@@ -1987,6 +1996,12 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
             clean["reads"] = list(dict.fromkeys(reads))
         else:
             problems.append('`reads` must be a list of node names, e.g. ["prices", "rolling_vol"].')
+    edits = raw.get("edits")
+    if edits is not None:
+        if isinstance(edits, list) and all(isinstance(e, str) and NODE_NAME.match(e) for e in edits):
+            clean["edits"] = list(dict.fromkeys(edits))
+        else:
+            problems.append('`edits` must be a list of editable tables, e.g. ["theme_notes"].')
     docs = raw.get("docs")
     if docs is not None:
         try:
