@@ -18,4 +18,10 @@ describe("error feedback on admin pages and plugin installs (#800)", () => {
     expect(src).toContain('role="alert" status="error"');
     expect(src).not.toMatch(/\b(failed|notifyError)\(/);
   });
+
+  it("places toasts at bottomStart via LayerProvider so they do not cover the Agent prompt (#901)", () => {
+    const root = read("./Root.tsx");
+    expect(root).toContain('"@astryxdesign/core/Layer"');
+    expect(root).toMatch(/<LayerProvider\s+toast=\{\{\s*position:\s*"bottomStart"\s*\}\}>/);
+  });
 });

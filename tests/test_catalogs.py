@@ -9,6 +9,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -993,3 +994,181 @@ def test_a_datasets_topic_and_address_are_checked() -> None:
     for bad in ({"schema": "org/repo"}, {"table": "a.csv"}):
         with pytest.raises(ValueError, match="both schema and table"):
             catalogs.validate_catalog({**table(), "sample_tables": [{"name": "csv('org/repo', 'a.csv')", **bad}]})
+
+
+def test_ensure_extension_recovers_from_windows_rename_race(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression for #956: if another process installs and loads the extension
+    first on Windows, DuckDB's INSTALL rename fails with 'Access is denied',
+    and retrying LOAD must succeed."""
+    monkeypatch.setenv("EXUVIA_DUCKDB_EXT_LOCK_DIR", str(tmp_path))
+    calls: list[str] = []
+
+    class RacingCon:
+        def __init__(self) -> None:
+            self.load_attempts = 0
+
+        def execute(self, sql: str) -> Any:
+            calls.append(sql)
+            if sql == "LOAD httpfs":
+                self.load_attempts += 1
+                if self.load_attempts == 1:
+                    raise RuntimeError('IO Error: Extension "httpfs.duckdb_extension" not found.')
+                return self
+            if sql == "INSTALL httpfs":
+                raise RuntimeError(
+                    'IO Error: Could not move file "httpfs.duckdb_extension.tmp-1.duckdb_extension" '
+                    'to "httpfs.duckdb_extension": Access is denied.'
+                )
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    catalogs.ensure_extension(RacingCon(), "httpfs")
+    assert calls == ["LOAD httpfs", "INSTALL httpfs", "LOAD httpfs"]
+
+
+def test_ensure_extension_propagates_real_install_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """When INSTALL fails for a genuine reason and fallback LOAD also fails,
+    surface the original INSTALL error rather than masking it."""
+    monkeypatch.setenv("EXUVIA_DUCKDB_EXT_LOCK_DIR", str(tmp_path))
+    calls: list[str] = []
+
+    class FailingCon:
+        def execute(self, sql: str) -> Any:
+            calls.append(sql)
+            if sql.startswith("LOAD "):
+                raise RuntimeError("IO Error: Extension not found.")
+            if sql.startswith("INSTALL "):
+                raise RuntimeError("HTTP Error: Unable to connect to extension repository")
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    with pytest.raises(RuntimeError, match="Unable to connect to extension repository"):
+        catalogs.ensure_extension(FailingCon(), "httpfs")
+    assert calls == ["LOAD httpfs", "INSTALL httpfs", "LOAD httpfs"]
+
+
+def test_ensure_extension_serializes_concurrent_threads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two threads missing the same extension serialize via the extension lock;
+    only the first runs INSTALL and the waiter loads what the winner installed."""
+    monkeypatch.setenv("EXUVIA_DUCKDB_EXT_LOCK_DIR", str(tmp_path))
+    state_lock = threading.Lock()
+    installed = False
+    install_calls = 0
+    in_install = threading.Event()
+    proceed_install = threading.Event()
+    errors: list[BaseException] = []
+
+    class SharedCon:
+        def execute(self, sql: str) -> Any:
+            nonlocal installed, install_calls
+            if sql == "LOAD spatial":
+                with state_lock:
+                    if not installed:
+                        raise RuntimeError("Extension not found.")
+                return self
+            if sql == "INSTALL spatial":
+                with state_lock:
+                    install_calls += 1
+                in_install.set()
+                assert proceed_install.wait(timeout=5.0)
+                with state_lock:
+                    installed = True
+                return self
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    def worker() -> None:
+        try:
+            catalogs.ensure_extension(SharedCon(), "spatial")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t1 = threading.Thread(target=worker)
+    t1.start()
+    assert in_install.wait(timeout=5.0)
+    t2 = threading.Thread(target=worker)
+    t2.start()
+    # Give t2 time to fail its fast-path LOAD and block on the extension lock.
+    time.sleep(0.1)
+    proceed_install.set()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+    assert not errors
+    assert install_calls == 1
+
+
+def test_ensure_extension_serializes_concurrent_processes(tmp_path: Path) -> None:
+    """Two separate processes acquiring the extension lock do not overlap,
+    and the second process learns it waited so it can retry LOAD first."""
+    env = {**os.environ, "EXUVIA_DUCKDB_EXT_LOCK_DIR": str(tmp_path)}
+    script = (
+        "import json, sys, time\n"
+        "from pathlib import Path\n"
+        "from exuvia import catalogs\n"
+        "marker = Path(sys.argv[1])\n"
+        "out = Path(sys.argv[2])\n"
+        "hold = float(sys.argv[3])\n"
+        "with catalogs._extension_lock('httpfs', '') as waited:\n"
+        "    start = time.monotonic()\n"
+        "    if hold > 0:\n"
+        "        marker.write_text('locked')\n"
+        "        time.sleep(hold)\n"
+        "    end = time.monotonic()\n"
+        "out.write_text(json.dumps({'waited': waited, 'start': start, 'end': end}))\n"
+    )
+    marker = tmp_path / "locked"
+    out1 = tmp_path / "p1.json"
+    out2 = tmp_path / "p2.json"
+    p1 = subprocess.Popen([sys.executable, "-c", script, str(marker), str(out1), "0.35"], env=env)
+    try:
+        deadline = time.monotonic() + 10.0
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert marker.exists(), "first process did not acquire lock in time"
+        p2 = subprocess.Popen([sys.executable, "-c", script, str(marker), str(out2), "0"], env=env)
+        try:
+            assert p1.wait(timeout=15) == 0
+            assert p2.wait(timeout=15) == 0
+        finally:
+            if p2.poll() is None:
+                p2.kill()
+    finally:
+        if p1.poll() is None:
+            p1.kill()
+
+    r1 = json.loads(out1.read_text(encoding="utf-8"))
+    r2 = json.loads(out2.read_text(encoding="utf-8"))
+    assert r1["waited"] is False
+    assert r2["waited"] is True
+    assert r2["start"] >= r1["end"] - 0.01
+
+
+def test_lobster_attach_uses_ensure_extension_and_recovers_from_race(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lobster connector delegates extension installation to ensure_extension (#956)."""
+    from exuvia.connectors import lobster
+
+    monkeypatch.setenv("EXUVIA_DUCKDB_EXT_LOCK_DIR", str(tmp_path))
+    monkeypatch.setenv("LOBSTER_ICEBERG_ENDPOINT", "http://iceberg.internal")
+    monkeypatch.setenv("LOBSTER_ICEBERG_WAREHOUSE", "acct_bucket")
+    monkeypatch.delenv("LOBSTER_ICEBERG_TOKEN", raising=False)
+
+    calls: list[str] = []
+
+    class RacingLakeCon:
+        def __init__(self) -> None:
+            self.httpfs_loads = 0
+
+        def execute(self, sql: str, params: Any = None) -> Any:
+            calls.append(sql)
+            if sql == "LOAD httpfs":
+                self.httpfs_loads += 1
+                if self.httpfs_loads == 1:
+                    raise RuntimeError("Extension httpfs not found")
+                return self
+            if sql == "INSTALL httpfs":
+                raise RuntimeError("IO Error: Could not move file ... Access is denied.")
+            return self
+
+    lobster._attach(RacingLakeCon(), "lake")
+    assert calls[:3] == ["LOAD httpfs", "INSTALL httpfs", "LOAD httpfs"]
+    assert "LOAD iceberg" in calls
+
