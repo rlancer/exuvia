@@ -642,7 +642,7 @@ const NodeCell = memo(function NodeCell(props: {
         <span {...stylex.props(styles.name)} title={node.name}>
           {node.name}
         </span>
-        <Badge label={node.files ? "files" : node.kind === "python" ? "py" : "sql"} />
+        <Badge label={node.files ? "files" : node.editable ? "table" : node.kind === "python" ? "py" : "sql"} />
         <Text type="supporting" weight="medium" xstyle={statusText[status]}>
           {node.state}
         </Text>
@@ -655,7 +655,7 @@ const NodeCell = memo(function NodeCell(props: {
         {canRun && (
           <HStack gap={1} vAlign="center">
             {canEdit && <Button size="sm" variant="ghost" label="Edit" icon={<IconCode />} tooltip="Change its code in the inspector" onClick={() => onEdit(node.name)} />}
-            {!node.files && (
+            {!node.files && !node.editable && (
               <Button
                 size="sm"
                 label={busy ? "Running…" : "Run"}

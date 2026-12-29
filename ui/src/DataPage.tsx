@@ -19,6 +19,8 @@ import { api, type GraphNode, type Project } from "./api";
 import { NO_FIND, type Dataset } from "./dataCatalog";
 import { InstallCatalogDialog, SourceExplorerPane, SourcesOverviewPane, useDataSources } from "./DataSources";
 import { FilePane, FolderPane } from "./FolderPage";
+import { EditPane } from "./TablePage";
+import { SNAPSHOT } from "./snapshot";
 import { folderNodes, pickFiles, splitKey } from "./folders";
 import { DataTab } from "./Inspector";
 import { RowsTable, useAskedRows, useTableStatsRead, type OutputPart } from "./NodeOutput";
@@ -69,6 +71,8 @@ export default function DataPage(props: {
   onAddFiles: (files: File[], folder: string | null) => void;
   /** Files can be added to a folder: by an editor, on a project whose code is managed elsewhere too. */
   canAddFiles: boolean;
+  /** Rows can be entered in a table people fill in: by an editor, wherever the code is managed. */
+  canFill: boolean;
   /** A query or catalog table saved as a node: it is shown on the graph once the project has it. */
   onNodeMade: (name: string) => void;
 }) {
@@ -313,7 +317,17 @@ export default function DataPage(props: {
             );
           })()
         ) : table ? (
-          shown ? (
+          shown?.node.editable && !SNAPSHOT ? (
+            <EditPane
+              key={shown.key}
+              node={shown.node}
+              nodes={project.nodes}
+              canEdit={props.canFill}
+              onOpen={props.onTable}
+              onOpenNode={props.onOpenNode}
+              onQuery={() => addQuery(firstRows(shown.key), shown.key)}
+            />
+          ) : shown ? (
             <TablePane
               key={shown.key}
               table={shown}

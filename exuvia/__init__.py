@@ -61,6 +61,9 @@ def node(
     timeout: float | None = None,
     push: bool = False,
     files: bool = False,
+    editable: dict[str, Any] | None = None,
+    rows_from: str | dict[str, Any] | None = None,
+    apply: str = "auto",
     live: bool | float = False,
     partition_by: str | None = None,
     key: str | list[str] | None = None,
@@ -110,6 +113,22 @@ def node(
             :func:`exuvia.read_table` and its text with
             :func:`exuvia.read_pages`; :func:`exuvia.changed_files` gives only
             those it has not read yet. Like a push node it is never run.
+        editable: the node is a table people fill in in the workbench (Data):
+            labels, review status, notes, manual corrections. A dict of its
+            columns, each a type (``"text"``, ``"integer"``, ``"number"``,
+            ``"boolean"``, ``"date"``, ``"datetime"``), a list of the texts
+            to choose from, or a dict with ``type`` or ``choices`` and any of
+            ``default``, ``required``, ``help`` and ``override``. An
+            ``override`` column also gives ``<name>_is_set``, so a value
+            set to null is told from one never set. Needs a ``key``. Like a
+            push node it is never run: each published version is its output.
+        rows_from: for an editable table, the node whose rows it is about:
+            its key's values are listed to fill in, with its other columns
+            beside them. ``{"node": "themes", "show": ["name"]}`` picks the
+            columns. It is not an input of the table.
+        apply: for an editable table, ``"auto"`` (default): edits are
+            published, and what reads them re-run, a few seconds after the
+            last one; ``"manual"``: when somebody presses Apply.
         runs_on: the label of the runners that run this node, instead of the
             project's executor: ``exuvia runner --label <label>`` on a
             person's own machine (a desktop logged in to a licensed data
@@ -182,6 +201,9 @@ def node(
             "overlap": overlap,
             "push": push,
             "files": files,
+            "editable": editable,
+            "rows_from": rows_from,
+            "apply": apply,
             "live": live,
             "partition_by": partition_by,
             "key": key,

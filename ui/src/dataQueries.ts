@@ -28,10 +28,11 @@ export interface DataTable {
 const partsOf = (n: GraphNode, type: "table" | "json") =>
   n.output_kind === "multi" ? (n.schema ?? []).filter((c) => c.type === type) : [];
 
-/** Every table the graph builds, in the nodes' order: a node with several outputs gives one for each table among them. A folder of files has a page of its own (FolderPage.tsx). */
+/** Every table the graph builds, in the nodes' order: a node with several outputs gives one for each table among them. A folder of files has a page of its own (FolderPage.tsx), and so has a table people fill in (TablePage.tsx). */
 export function dataTables(nodes: GraphNode[]): DataTable[] {
   return nodes.filter((n) => !n.files).flatMap((n): DataTable[] =>
-    n.output_kind === "table"
+    // One people fill in is listed before its first, empty version is made.
+    n.output_kind === "table" || n.editable
       ? [{ key: n.name, node: n, part: null, rows: n.rows }]
       : partsOf(n, "table").map((c) => ({ key: `${n.name}.${c.name}`, node: n, part: c.name, rows: c.rows ?? null })),
   );

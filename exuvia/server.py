@@ -69,6 +69,7 @@ from .routes_project import project_routes
 from .routes_runners import _runner_routes
 from .routes_runs import history_routes, run_routes
 from .routes_sharing import _group_routes, _sharing_routes
+from .routes_tables import table_routes
 from .routes_views import timeline_routes, view_routes
 from .groups import open_groups
 from .http_util import (
@@ -172,6 +173,7 @@ def project_router(
     project_routes(r, get_ctx)
     run_routes(r, get_ctx)
     folder_routes(r, get_ctx)
+    table_routes(r, get_ctx)
     data = data_routes(r, get_ctx)
     view_routes(r, get_ctx, data, cache=view_cache)
 

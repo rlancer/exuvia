@@ -40,15 +40,19 @@ export interface SaveConflict {
 export const isSaveConflict = (detail: unknown): detail is SaveConflict =>
   !!detail && typeof detail === "object" && (detail as { conflict?: unknown }).conflict === true;
 
-/** This tab's own id: `crypto.randomUUID` where the page is a secure context, else made up the same way. */
-export const SESSION_ID: string = (() => {
+/** An id nothing else has: `crypto.randomUUID` where the page is a secure context, else made up the same way. */
+export function newId(): string {
   try {
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
   } catch {
     /* not a secure context */
   }
-  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-})();
+  // Unlike randomUUID, there on a page served over plain http too.
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** This tab's own id. */
+export const SESSION_ID: string = newId();
 
 /** Everyone else here: every session but this tab's. */
 export const others = (sessions: PresenceSession[], self: string = SESSION_ID): PresenceSession[] =>

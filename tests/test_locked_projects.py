@@ -115,7 +115,8 @@ def test_allowed_paths():
     for method, rest in [("GET", "/nodes/x"), ("POST", "/nodes/x/run"), ("POST", "/run"), ("POST", "/runs/r1/cancel"),
                          ("POST", "/backfill"), ("DELETE", "/backfill"), ("POST", "/query"), ("POST", "/views/v/refresh"),
                          ("POST", "/agent"), ("DELETE", "/agent/s1"), ("POST", "/tools/write_node"), ("POST", "/schedule/tick"),
-                         ("POST", "/folders/f/files"), ("POST", "/folders/f/change"), ("POST", "/folders/f/erase")]:
+                         ("POST", "/folders/f/files"), ("POST", "/folders/f/change"), ("POST", "/folders/f/erase"),
+                         ("POST", "/tables/t/rows"), ("POST", "/tables/t/check"), ("POST", "/tables/t/revert"), ("POST", "/tables/t/publish")]:
         assert locks.allows(method, rest), (method, rest)
     for method, rest in [("PUT", "/nodes/x"), ("POST", "/nodes"), ("DELETE", "/nodes/x"), ("PATCH", "/project"),
                          ("POST", "/nodes/x/schedule"), ("POST", "/code/tags"), ("POST", "/nodes/x/restore"),

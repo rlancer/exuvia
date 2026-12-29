@@ -426,6 +426,8 @@ export interface GraphNode {
   push?: boolean;
   /** A folder of files people upload (folders.ts): its rows are the files. */
   files?: boolean;
+  /** A table people fill in (tables.ts): its rows are what they entered. */
+  editable?: { rows_from: string | null; apply: "auto" | "manual" } | null;
   /** Its newest post to the timeline from a run exuvia started (`at`, epoch seconds) and how many it has; null: none. */
   posted?: { at: number; count: number } | null;
 }
@@ -1258,6 +1260,95 @@ export interface SheetPreview {
   more: boolean;
 }
 
+/** A value entered in an editable table. A date is `2027-01-31`, a time `2027-01-31T09:30:00` in UTC. */
+export type Entered = string | number | boolean | null;
+export type EnteredRow = Record<string, Entered>;
+
+/** One column of an editable table, as its node declares it (exuvia/tablespec.py). */
+export interface EditColumn {
+  name: string;
+  type: "text" | "integer" | "number" | "boolean" | "date" | "datetime";
+  choices: string[] | null;
+  default: Entered;
+  key: boolean;
+  required: boolean;
+  /** Entered in place of the source's value, which counts where nothing is: a row without it is not the same as one with none. */
+  override: boolean;
+  help: string;
+}
+
+/** What was entered for a row, and when it last changed: `revision` is the save that did. */
+export interface SavedRow {
+  values: EnteredRow;
+  revision: number;
+  updated_at: number;
+  updated_by: string | null;
+}
+
+/** Where a table's last save is: `applied` once SQL, Python and views read it. */
+export interface TableState {
+  status: "applied" | "publishing" | "waiting" | "failed";
+  revision: number;
+  published: number | null;
+  published_at: number | null;
+  error: string | null;
+  /** The rows don't fit the table's declaration: trying again won't help. */
+  refused: boolean;
+}
+
+export type RowsShown = "all" | "missing" | "entered" | "unmatched";
+
+/** An editable table for its editor (`GET /api/tables/{name}`): a page of rows, beside those of the node it is about. */
+export interface EditTable {
+  columns: EditColumn[];
+  key: string[];
+  apply: "auto" | "manual";
+  /** The node the rows are about, and the columns shown of it. */
+  source: { node: string; columns: Column[]; error: string | null } | null;
+  state: TableState;
+  rows: { key: EnteredRow; source: Record<string, unknown> | null; row: (SavedRow & { problems: { column: string | null; message: string }[] }) | null }[];
+  total: number;
+  offset: number;
+  counts: Partial<Record<RowsShown, number>>;
+  read_by: string[];
+  limits: { rows: number; edits: number };
+}
+
+/** One row of a save. `base` is the row's revision as it was read, 0 when there was none. */
+export interface RowEdit {
+  key: EnteredRow;
+  base: number;
+  set?: EnteredRow;
+  unset?: string[];
+  delete?: boolean;
+}
+
+export interface RowsSaved {
+  revision: number;
+  rows: { key: EnteredRow; row: SavedRow | null }[];
+}
+
+/** What a pasted row would do (`POST /api/tables/{name}/check`). */
+export interface CheckedRow {
+  key: EnteredRow;
+  status: "new" | "changed" | "same" | "wrong";
+  errors: { column: string | null; message: string }[];
+  edit: RowEdit | null;
+}
+
+/** One save of an editable table, with the rows it changed (the first hundred; `total` counts all). */
+export interface TableSave {
+  revision: number;
+  saved_at: number;
+  saved_by: string | null;
+  /** The save this one undid. */
+  reverts: number | null;
+  reverted: boolean;
+  total: number;
+  rows: { key: EnteredRow; before: EnteredRow | null; after: EnteredRow | null }[];
+}
+
+const tableUrl = (name: string, rest = "") => `/api/tables/${encodeURIComponent(name)}${rest}`;
 const folderUrl = (name: string, rest = "") => `/api/folders/${encodeURIComponent(name)}${rest}`;
 
 /** Send one file's bytes, saying how many have gone. A request of its own kind: fetch can't tell. */
@@ -1285,6 +1376,17 @@ function stageFile(folder: string, file: File, onSent: (bytes: number) => void, 
 }
 
 export const api = {
+  editTable: (name: string, q: { offset: number; limit: number; find: string; show: RowsShown }) => {
+    const params = graphParamsBody();
+    return req<EditTable>("GET", tableUrl(name, `?${new URLSearchParams({ offset: String(q.offset), limit: String(q.limit), find: q.find, show: q.show, ...(params && { params: JSON.stringify(params) }) })}`));
+  },
+  /** Save rows of an editable table, all or none: a 409's `detail.conflicts` says which were changed since, a 422's `detail.errors` what is wrong. */
+  saveRows: (name: string, request_id: string, edits: RowEdit[]) => req<RowsSaved>("POST", tableUrl(name, "/rows"), { request_id, edits }),
+  checkRows: (name: string, rows: Record<string, string>[]) => req<{ rows: CheckedRow[] }>("POST", tableUrl(name, "/check"), { rows }),
+  tableChanges: (name: string, q: { before?: number; key?: EnteredRow }) =>
+    req<{ saves: TableSave[]; more: boolean }>("GET", tableUrl(name, `/changes?${new URLSearchParams({ ...(q.before != null && { before: String(q.before) }), ...(q.key && { key: JSON.stringify(q.key) }) })}`)),
+  revertRows: (name: string, request_id: string, revision: number) => runReq<RowsSaved>("POST", tableUrl(name, "/revert"), { request_id, revision }),
+  publishTable: (name: string) => runReq<TableState>("POST", tableUrl(name, "/publish")),
   folder: (name: string) => req<Folder>("GET", folderUrl(name)),
   createFolder: (name: string, description = "") => req<Folder>("POST", "/api/folders", { name, description }),
   /** Take back a folder nothing was ever added to; refused for any other. */

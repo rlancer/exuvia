@@ -83,6 +83,7 @@ Every setting, in Python as an argument of `@exuvia.node` and in SQL as a
 | `runs_on` | run on a desktop runner with this label | Runners |
 | `publish` | after each new output, write it to a table in a lake or warehouse (`"lake:options.ohlc"`) | Publishing |
 | `push` | Python only: the output is uploaded, never computed | Push nodes |
+| `editable`, `rows_from`, `apply` | Python only: a table people fill in, in the workbench | [Editable tables](editable-tables.md) |
 | `attach` | SQL only: another database or data catalog to read (`-- attach: name = source`) | [Attach](attach.md), [Data sources](data-sources.md) |
 | `store` | SQL only: `parquet` (default) or `view` to bypass full storage and push filters into attached catalogs | [Data sources](data-sources.md) |
 | `connection` | SQL only, a PostgreSQL, Oracle or ClickHouse query run by the hub (`-- connection: warehouse`) | [Project grants for secrets and databases](hub.md#project-grants-for-secrets-and-databases) |

@@ -1085,6 +1085,7 @@ export function Workbench() {
                     onOpenNode={openNode}
                     onAddFiles={addFiles}
                     canAddFiles={canAddFiles}
+                    canFill={canRun}
                     onNodeMade={(name) => void refresh().then(() => openNode(name))}
                   />
                 </Suspense>

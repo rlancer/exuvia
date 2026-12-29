@@ -220,7 +220,8 @@ none is, it starts nothing and names no nodes, as a push on its own does.
 
 ## Uploading versioned source files
 
-For files a person adds by hand, use a folder: see [Files](files.md).
+For files a person adds by hand, use a folder: see [Files](files.md). For rows
+a person types in, see [Editable tables](editable-tables.md).
 
 Push nodes and scoped publishers can attach untouched source files (PDF,
 DOCX, XLSX, CSV, PPTX, EML, MSG, images, or any binary) to a push run via

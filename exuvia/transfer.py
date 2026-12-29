@@ -75,7 +75,7 @@ ARTIFACTS_DIR = ".exuvia/artifacts/"
 # its destinations).
 RECORD_TABLES = (
     "runs", "code_blobs", "code_revisions", "code_tags", "output_partitions", "output_files", "node_state", "posts",
-    "retention_audits", "source_files",
+    "retention_audits", "source_files", "table_rows", "table_saves", "table_changes",
 )
 MAX_ENTRIES = 100_000
 CODE_MAX_MB_ENV = "EXUVIA_IMPORT_MAX_MB"

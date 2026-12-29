@@ -149,6 +149,8 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     async def run_node(name: str, body: RunReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         _need(ctx.ws, name)
         node = ctx.ws.graph.nodes.get(name)
+        if node is not None and node.editable:
+            raise HTTPException(400, f"{name} is an editable table: its rows are entered in the workbench, not computed here")
         if node is not None and node.push:
             raise HTTPException(400, f"{name} is a push node: its output is uploaded with `exuvia push`, not run here")
         if body.full_refresh and node is not None and not node.partition_by:

@@ -309,6 +309,42 @@ TABLES = {
     erased_by text,
     primary key (project, id)
 )""",
+    # The rows of an editable table (tables.py) as they are now. They belong to
+    # the node's name, not to its runs: no refresh, retention or change to its
+    # code removes them.
+    "table_rows": """create table if not exists table_rows (
+    project text not null default '',
+    node text not null,
+    row_key text not null,        -- json {key column: value} (tablespec.row_key)
+    data text not null,           -- json {column: value}: only the columns somebody set
+    revision integer not null,    -- the save that last changed it (table_saves)
+    updated_at double precision not null,
+    updated_by text,              -- the signed-in person who saved it, by name, and their user id
+    updated_by_user text,
+    primary key (project, node, row_key)
+)""",
+    # Every save of an editable table: one numbered revision, whole or not at all.
+    "table_saves": """create table if not exists table_saves (
+    project text not null default '',
+    node text not null,
+    revision integer not null,
+    request_id text not null,     -- the browser's name for it: sent twice, it is saved once
+    request_hash text not null,   -- of what was asked, so another request can't pass for it
+    saved_at double precision not null,
+    saved_by text,
+    saved_by_user text,
+    reverts integer,              -- the revision it undoes
+    primary key (project, node, revision)
+)""",
+    "table_changes": """create table if not exists table_changes (
+    project text not null default '',
+    node text not null,
+    revision integer not null,
+    row_key text not null,
+    before text,                  -- json, the row as it was; null: it wasn't there
+    after text,                   -- json, the row as saved; null: deleted
+    primary key (project, node, revision, row_key)
+)""",
 }
 
 INDEXES = (
@@ -331,6 +367,8 @@ INDEXES = (
     "create index if not exists retention_audits_time on retention_audits(project, applied_at)",
     "create index if not exists source_files_run on source_files(project, run_id)",
     "create index if not exists source_files_node_key on source_files(project, node, source_key)",
+    "create unique index if not exists table_saves_request on table_saves(project, node, request_id)",
+    "create index if not exists table_changes_row on table_changes(project, node, row_key, revision)",
 )
 
 # Columns each table had before scopes existed, in order (for the rebuild).
@@ -647,11 +685,20 @@ def _source_files_add_folder_columns(db: Database) -> None:
             db.query(f"alter table source_files add column {col} {kind}")
 
 
+def _add_editable_tables(db: Database) -> None:
+    """Step 16: the rows people enter in editable tables, and every save of them (tables.py)."""
+    for table in ("table_rows", "table_saves", "table_changes"):
+        db.query(TABLES[table])
+    for ddl in INDEXES:
+        if " on table_saves(" in ddl or " on table_changes(" in ddl:
+            db.query(ddl)
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
     _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
     _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary, _runs_add_search_index,
-    _source_files_add_folder_columns,
+    _source_files_add_folder_columns, _add_editable_tables,
 )
 
 
