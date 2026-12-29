@@ -505,7 +505,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "exploring-data", caption: "Six thousand rides in one table: sort, filter, pick rows on the chart, write a query, or say what you want in plain words." },
   ],
   "editable-tables": [
-    { video: "editable-tables", caption: "Fill in a small shop's decisions, correct a cost, paste the rest from a spreadsheet, and watch the chart follow. Then two people change one row." },
+    { video: "editable-tables", caption: "Fill in a small shop's decisions, correct a cost, paste the rest from a spreadsheet, and watch the chart follow. Then someone who only has the app answers there, and two people change one row." },
   ],
   downloads: [
     { video: "exploring-data", caption: "What's in a node's table, from sorting and filters to SQL, with a download of just the rows you picked." },
