@@ -498,22 +498,16 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
 
     @app.patch("/api/projects/{project}/table-editors/{grant_id}")
     async def table_editors_update(project: str, grant_id: str, body: TableEditorPatch) -> dict[str, Any]:
-        """Make a person's tables these and no others."""
+        """Leave a person these of their tables, and take the others back."""
         ws = await _table_ws(project)
 
         def change() -> dict[str, Any]:
-            have = hub.table_grants.get(project, grant_id)
-            if have is None or have["revoked_at"] is not None:
+            try:
+                grant = hub.table_grants.keep(project, grant_id, body.tables)
+            except ValueError as e:
+                raise HTTPException(409, str(e)) from e
+            if grant is None:
                 raise HTTPException(404, f"no table editor {grant_id}")
-            new = [t for t in body.tables if t not in have["tables"]]
-            if new and (reason := hub.check_sharing_broadening(project, add_user_id=have["user_id"])):
-                raise HTTPException(409, reason)
-            # One they have stays as it was approved, even one whose node is gone.
-            kept = {t: have["tables"][t] for t in body.tables if t in have["tables"]}
-            if hub.table_grants.set_tables(project, grant_id, {**kept, **_sources(project, ws, new)}) is None:
-                raise HTTPException(404, f"no table editor {grant_id}")
-            if new:
-                mail.HubNotices(hub.users).tables_given(have["user_id"], sorted(new), name=hub.project_name(project), project=project)
             return _table_editors(project, ws)
 
         return await asyncio.to_thread(change)

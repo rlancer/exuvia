@@ -99,7 +99,7 @@ by itself, at `/p/<project>/?table=<table>`, with the same editor.
 |---|---|
 | see every row, the columns shown beside it from the node in `rows_from`, and that node's name | see any other node, table, view or document, the code or the graph, or which nodes read the table |
 | add, change, delete and paste rows, and undo any save | download or query the table |
-| see the table's history, with who made each change | see any other history of the project |
+| see the table's history, with who made each change | see any other history of the project, or what was entered in columns since taken out of the table |
 | start the runs that follow from what they enter, as any edit does | run anything else, or stop a run |
 
 - **The source node is approved with the table.** If `rows_from` later names

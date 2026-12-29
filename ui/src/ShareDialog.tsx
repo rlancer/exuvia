@@ -994,6 +994,8 @@ function TableEditorsSection({ project, edits }: { project: string; edits: Set<s
       return true;
     } catch (e) {
       setErr((e as Error).message);
+      // Refused, perhaps because somebody else changed them since: show how they are.
+      sharingApi.tableEditors(project).then(setInfo, () => {});
       return false;
     } finally {
       setBusy(false);

@@ -24,7 +24,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
 from .app_policy import policy_private_nodes
 from .db import Database, HubRecordStore
@@ -126,14 +126,24 @@ class TableGrantStore(HubRecordStore):
         assert row is not None
         return row, sorted(set(tables) - set(before))
 
-    def set_tables(self, project: str, grant_id: str, tables: Mapping[str, str | None]) -> dict[str, Any] | None:
-        """Make a grant for these tables and no others. None: there is no such grant now."""
-        self._q(
-            "update project_table_editors set tables=? where scope=? and project=? and id=? and revoked_at is null",
-            (json.dumps(dict(tables), sort_keys=True), self.scope, project, grant_id),
-        )
-        row = self.get(project, grant_id)
-        return row if row is not None and row["revoked_at"] is None else None
+    def keep(self, project: str, grant_id: str, tables: Iterable[str]) -> dict[str, Any] | None:
+        """Leave a grant these of its tables. None: there is no such grant
+        now; ValueError when it lacks one. It never adds: a list read before
+        a table was taken back would give it again."""
+        with self.db.transaction():
+            lock = " for update" if self.db.dialect == "postgres" else ""
+            have = self._q(
+                f"select tables from project_table_editors where scope=? and project=? and id=? and revoked_at is null{lock}",
+                (self.scope, project, grant_id),
+            )
+            if not have:
+                return None
+            before, names = json.loads(have[0]["tables"]), set(tables)
+            if lacks := sorted(names - set(before)):
+                raise ValueError(f"they don't have {', '.join(lacks)}: somebody may have taken it back since")
+            self._q("update project_table_editors set tables=? where scope=? and id=?",
+                    (json.dumps({t: before[t] for t in names}, sort_keys=True), self.scope, grant_id))
+        return self.get(project, grant_id)
 
     def get(self, project: str, grant_id: str) -> dict[str, Any] | None:
         rows = self._q(f"select {COLS} from project_table_editors where scope=? and project=? and id=?", (self.scope, project, grant_id))

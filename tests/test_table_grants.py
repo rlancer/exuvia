@@ -123,12 +123,16 @@ def test_a_viewer_given_a_table_can_change_it_too(lab):
     assert lab.save("x", name="other").status_code == 403
 
 
-def test_giving_adds_and_changing_sets(lab):
+def test_giving_adds_and_changing_leaves_some(lab):
     gid = ok(lab.give("notes"))["id"]
     again = ok(lab.give("other"))
     assert again["id"] == gid and [t["name"] for t in again["editors"][0]["tables"]] == ["notes", "other"]
     one = ok(lab.c.patch(f"/api/projects/lab/table-editors/{gid}", json={"tables": ["other"]}, headers=ADA))
     assert [t["name"] for t in one["editors"][0]["tables"]] == ["other"]
+    assert lab.page().status_code == 403 and lab.page(name="other").status_code == 200
+    # A Share dialog opened before that still lists both: taking the second back there doesn't give the first again.
+    late = lab.c.patch(f"/api/projects/lab/table-editors/{gid}", json={"tables": ["notes"]}, headers=ADA)
+    assert late.status_code == 409 and "don't have notes" in late.text
     assert lab.page().status_code == 403 and lab.page(name="other").status_code == 200
 
 
@@ -350,6 +354,39 @@ def test_private_results_are_not_shown_past_their_person(lab, monkeypatch):
     assert r.status_code == 409 and "Cannot broaden access" in r.text
 
 
+def test_columns_taken_out_are_not_shown(lab):
+    """Their values are kept for the project, not for somebody given the table since."""
+    ok(lab.save(who=ADA, note="s3cret", status="reviewed"))
+    write(lab.root / "lab", "nodes/notes.py", NOTES.replace('"note": "text",', ""))
+    ok(lab.give("notes"))
+    ada, bob = (lab.api("GET", "/tables/notes/changes", who) for who in (ADA, BOB))
+    assert "s3cret" in ada.text and "s3cret" not in bob.text
+    assert ok(bob)["saves"][0]["rows"][0]["after"] == {"theme_id": "ai", "status": "reviewed"}
+    late, saved = lab.save(status="pending"), lab.save(status="pending", base=1)
+    assert late.status_code == 409 and saved.status_code == 200
+    for r in (lab.page(), late, saved):
+        assert "s3cret" not in r.text
+    assert ok(lab.page(find="s3cret"))["total"] == 0, "nor can they be found by guessing"
+    write(lab.root / "lab", "nodes/notes.py", NOTES)
+    assert ok(lab.page(ADA))["rows"][0]["row"]["values"]["note"] == "s3cret", "and none is lost"
+
+
+def test_the_source_is_checked_as_it_is_read(lab, monkeypatch):
+    """The code can change between letting a request in and reading the rows."""
+    ok(lab.give("notes"))
+    write(lab.root / "lab", "nodes/salaries.py", THEMES.replace("def themes", "def salaries").replace("name", "secret"))
+    ok(lab.api("POST", "/nodes/salaries/run", ADA, json={"wait": 60}))
+    page = tables.page
+
+    def changed_first(*a, **kw):
+        write(lab.root / "lab", "nodes/notes.py", NOTES.replace('rows_from="themes"', 'rows_from="salaries"'))
+        return page(*a, **kw)
+
+    monkeypatch.setattr(tables, "page", changed_first)
+    got = ok(lab.page())
+    assert got["source"] is None and "salaries" not in json.dumps(got) and got["notice"]
+
+
 def test_a_deleted_project_leaves_none(lab):
     ok(lab.give("notes"))
     ok(lab.c.delete("/api/projects/lab", headers=ADA))
@@ -364,12 +401,14 @@ def test_the_store_and_its_archive(tmp_path, backend):
     row, new = s.give("p", "u1", {"b": "src", "a": None}, created_by="ada")
     assert new == ["a", "b"] and row["tables"] == {"a": None, "b": "src"}
     assert s.give("p", "u1", {"b": "src2"})[1] == [] and s.get("p", row["id"])["tables"]["b"] == "src2"
-    assert s.set_tables("p", row["id"], {"a": None})["tables"] == {"a": None}
+    assert s.keep("p", row["id"], ["a"])["tables"] == {"a": None}
+    with pytest.raises(ValueError):
+        s.keep("p", row["id"], ["a", "b"])
     s.dump_to(tmp_path / "hub.db")
     other = TableGrantStore(SQLiteDatabase(tmp_path / "b.db"), scope="x/")
     other.replace_from(tmp_path / "hub.db")
     assert [g["tables"] for g in other.list_for_project("p")] == [{"a": None}]
-    assert s.revoke("p", row["id"]) and not s.revoke("p", row["id"]) and s.set_tables("p", row["id"], {}) is None
+    assert s.revoke("p", row["id"]) and not s.revoke("p", row["id"]) and s.keep("p", row["id"], ["a"]) is None
     with pytest.raises(ValueError):
         s.give("p", "u1", {f"t{i}": None for i in range(201)})
     s.forget_project("p")

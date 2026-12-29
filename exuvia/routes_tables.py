@@ -100,6 +100,28 @@ def _told(state: dict[str, Any], given: Given | None) -> dict[str, Any]:
     return {**state, "error": NOT_APPLIED}
 
 
+@contextmanager
+def _told_rows(ctx: Ctx, name: str, given: Given | None) -> Iterator[Callable[[dict[str, Any]], dict[str, Any]]]:
+    """What a save answers, or the conflict it met, for whoever asks: without
+    what is kept of columns the table no longer has, unless they read the project."""
+    def told(rows: list[dict[str, Any]], at: str) -> None:
+        if given is not None and not given.reads_project:
+            spec = ctx.ws.graph.nodes[name].editable  # as the save read it: it is saved, whatever the code is now
+            for r in rows:
+                if r[at] is not None:
+                    r[at] = {**r[at], "values": tables.declared(spec, r[at]["values"])}
+
+    def saved(out: dict[str, Any]) -> dict[str, Any]:
+        told(out["rows"], "row")
+        return out
+
+    try:
+        yield saved
+    except tables.Conflict as e:
+        told(e.rows, "now")
+        raise
+
+
 def _used(request: Request, ctx: Ctx, given: Given | None) -> None:
     if given is not None:
         request.app.state.hub.table_grants.used(_project(ctx), auth.current())
@@ -120,11 +142,9 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         given = _given(request, ctx, name)
         if given is not None and not given.reads_project:
             with _asked():
-                source = tables.table(ctx.ws, name).editable["rows_from"]
-                hidden = bool(source) and source != given.source
                 # The source's rows as the owner approved them: at the project's own parameters.
-                out = tables.page(ctx.ws, name, offset=offset, limit=limit, find=find, show=show, hide_source=hidden)
-            return {**out, "state": _told(out["state"], given), "read_by": [], "notice": SOURCE_CHANGED if hidden else None}
+                out = tables.page(ctx.ws, name, offset=offset, limit=limit, find=find, show=show, approved={given.source}, declared_only=True)
+            return {**out, "state": _told(out["state"], given), "read_by": [], "notice": SOURCE_CHANGED if out["source_hidden"] else None}
         with _asked():
             node = tables.table(ctx.ws, name)
             for n in (name, node.editable["rows_from"]):
@@ -139,10 +159,11 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     ) -> dict[str, Any]:
         """Every save, newest first, with who made it and each row before and
         after; ``key`` (JSON) for one row's."""
-        _given(request, ctx, name)
+        given = _given(request, ctx, name)
         _deny_link_if_policy_protected(request, ctx, name)
         with _asked():
-            return tables.changes(ctx.ws, name, before=before, key=json.loads(key) if key else None, limit=limit)
+            return tables.changes(ctx.ws, name, before=before, key=json.loads(key) if key else None, limit=limit,
+                                  declared_only=given is not None and not given.reads_project)
 
     @r.post("/tables/{name}/rows")
     async def save(name: str, body: SaveReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -151,10 +172,10 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         table doesn't take a value; the same ``request_id`` again saves nothing twice."""
         _by_hand()
         given = await asyncio.to_thread(_given, request, ctx, name)
-        with _asked():
-            out = await asyncio.to_thread(
+        with _asked(), _told_rows(ctx, name, given) as told:
+            out = told(await asyncio.to_thread(
                 tables.save, ctx.ws, name, [e.model_dump() for e in body.edits], request_id=body.request_id
-            )
+            ))
             ctx.ws.tables.saved(name)
         await asyncio.to_thread(_used, request, ctx, given)
         return out
@@ -171,8 +192,8 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         """Undo one save, as a new one. 409 when a row it changed was changed again since."""
         _by_hand()
         given = await asyncio.to_thread(_given, request, ctx, name)
-        with _asked():
-            out = await asyncio.to_thread(tables.revert, ctx.ws, name, body.revision, request_id=body.request_id)
+        with _asked(), _told_rows(ctx, name, given) as told:
+            out = told(await asyncio.to_thread(tables.revert, ctx.ws, name, body.revision, request_id=body.request_id))
             ctx.ws.tables.saved(name)
         await asyncio.to_thread(_used, request, ctx, given)
         return out
