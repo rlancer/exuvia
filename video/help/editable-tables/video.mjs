@@ -1,11 +1,12 @@
 /**
  * Editable tables: Ana fills in what the shop decided about each complaint,
  * corrects a cost the model got wrong and pastes the rest from a spreadsheet,
- * and the chart follows each time. Ben changes a row that Ana changed first
+ * and the chart follows each time. Cleo, who isn't on the project, is given
+ * the one table and fills in a row. Ben changes a row that Ana changed first
  * and is asked which to keep; the history has it all.
  *
  * Everything on screen is real: `exuvia hub` with EXUVIA_AUTH=headers (hub.mjs),
- * and two people each in a browser window of their own. The shop (shop/) is invented.
+ * and three people each in a browser window of their own. The shop (shop/) is invented.
  *
  * `EXUVIA` names the command that runs exuvia (`uvx exuvia`, the release on
  * PyPI, by default); a take of an unreleased change runs the checkout:
@@ -30,8 +31,9 @@ export default async function film(s, { stage }) {
 
   const anaWindow = await s.window({ label: "Ana's browser", headers: headers("ana") });
   const benWindow = await s.window({ label: "Ben's browser", headers: headers("ben") });
-  // Both keep the side panel folded, as a browser remembers it: the table and the chart get its room.
-  for (const w of [anaWindow, benWindow])
+  const cleoWindow = await s.window({ label: "Cleo's browser", headers: headers("cleo") });
+  // All keep the side panel folded, as a browser remembers it: the table and the chart get its room.
+  for (const w of [anaWindow, benWindow, cleoWindow])
     await w.addInitScript(() => {
       if (window === window.top && !localStorage.getItem("exuvia-agent")) localStorage.setItem("exuvia-agent", "closed");
     });
@@ -151,6 +153,47 @@ export default async function film(s, { stage }) {
     await s.wait(1.2);
   });
 
+  // ---- somebody who isn't on the project -----------------------------------------------------------
+  const cleo = await s.newPage(`${HUB}/`, { context: cleoWindow });
+  await s.beat("give", async () => {
+    await s.hover(ana.getByText("Parcel left in the rain", { exact: true }), 0.8, { on: "parcels" });
+    await s.said("Under Share", { lead: 1 });
+    await s.click(button(ana, "Share"), { on: "Share" });
+    const share = ana.getByRole("dialog");
+    const who = share.getByRole("combobox", { name: "Who fills them in" });
+    await who.waitFor();
+    await s.click(who, { on: "gives her" });
+    await s.type("cleo", { cps: 9 });
+    await s.click(ana.getByRole("option", { name: /cleo/i }));
+    await s.click(share.getByRole("button", { name: "Give", exact: true }));
+    await share.getByRole("button", { name: /^More for cleo/i }).waitFor();
+    await s.wait(1);
+  });
+  await cleo.reload();
+  await cleo.getByRole("link", { name: /decisions/ }).waitFor();
+  await s.show(cleo);
+  await s.beat("home", async () => {
+    await s.click(cleo.getByRole("link", { name: /decisions/ }), { on: "And it's all" });
+    await cell(cleo, "note", "Parcel").waitFor();
+    await s.wait(0.6);
+  });
+  await s.beat("cleo", async () => {
+    await s.click(cleo.getByRole("combobox", { name: "decision of Parcel left in the rain" }), { on: "picks" });
+    await s.click(cleo.getByRole("option", { name: "fix", exact: true }), { on: "fix" });
+    await s.click(cell(cleo, "note", "Parcel"), { on: "says how" });
+    await s.type("Waterproof bags", { cps: 14 });
+    await s.press("Enter");
+    await applied(cleo);
+    await s.wait(0.5);
+  });
+  await ana.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await s.show(ana);
+  await s.beat("follows", async () => {
+    await board("$6,900");
+    await s.hover(chart.getByText("Waterproof bags"), 1, { dx: 0.9 });
+  });
+  await top(ana, "Data").click();
+
   // ---- two people ----------------------------------------------------------------------------------
   const ben = await s.newPage(`${HUB}/p/homeware/`, { context: benWindow });
   await node(ben, "decisions").waitFor();
@@ -185,7 +228,7 @@ export default async function film(s, { stage }) {
   });
   await s.show(ana);
   await s.beat("final", async () => {
-    await board("$5,940");
+    await board("$6,900");
     await s.wait(2);
   });
 
