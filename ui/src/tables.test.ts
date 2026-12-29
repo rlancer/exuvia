@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type RowEdit, type RowsSaved, type SavedRow } from "./api";
-import { cells, changeLines, pasted, readEntry, rowId, Saver, shownEntry } from "./tables";
+import { cells, changeLines, isThere, pasted, readEntry, rowId, Saver, shownEntry } from "./tables";
+
+describe("rows", () => {
+  it("are gone once deleted, unless the source has them", () => {
+    expect(isThere({ source: null, row: null, draft: null })).toBe(false);
+    expect(isThere({ source: { n: 1 }, row: null, draft: null })).toBe(true);
+    expect(isThere({ source: null, row: null, draft: { delete: true } })).toBe(true); // until it is saved
+  });
+});
 
 describe("values", () => {
   it("reads what was typed by the column's type", () => {
     expect(readEntry({ type: "number" }, " 1,234.5 ")).toEqual({ value: 1234.5 });
-    expect(readEntry({ type: "number" }, "1,5")).toEqual({ error: "is a number" });
-    expect(readEntry({ type: "integer" }, "1.5")).toEqual({ error: "is a whole number" });
+    expect(readEntry({ type: "number" }, "1,5")).toEqual({ error: "must be a number" });
+    expect(readEntry({ type: "integer" }, "1.5")).toEqual({ error: "must be a whole number" });
     expect(readEntry({ type: "text" }, "a ")).toEqual({ value: "a " });
     expect(readEntry({ type: "text" }, " ")).toEqual({ value: null });
     expect(readEntry({ type: "datetime" }, "2027-01-31 09:30")).toEqual({ value: "2027-01-31T09:30" });

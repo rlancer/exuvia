@@ -143,10 +143,10 @@ def check_value(col: dict[str, Any], v: Any) -> Any:
         return None
     if kind == "text":
         if not isinstance(v, str):
-            raise ValueError("is text")
+            raise ValueError("must be text")
         most = MAX_KEY_TEXT if col.get("key") else MAX_TEXT
         if len(v) > most:
-            raise ValueError(f"is up to {most:,} characters")
+            raise ValueError(f"can have up to {most:,} characters")
         try:
             v.encode("utf-8")
         except UnicodeEncodeError:
@@ -154,45 +154,45 @@ def check_value(col: dict[str, Any], v: Any) -> Any:
         if col.get("choices"):
             if v not in col["choices"]:
                 some = ", ".join(col["choices"][:8]) + (", ..." if len(col["choices"]) > 8 else "")
-                raise ValueError(f"is one of {some}")
+                raise ValueError(f"must be one of {some}")
         elif col.get("required") and not v.strip():
             raise ValueError("needs a value")
         return v
     if kind == "boolean":
         if not isinstance(v, bool):
-            raise ValueError("is yes or no")
+            raise ValueError("must be yes or no")
         return v
     if kind in ("integer", "number"):
         if isinstance(v, bool) or not isinstance(v, (int, float)):
-            raise ValueError("is a whole number" if kind == "integer" else "is a number")
+            raise ValueError("must be a whole number" if kind == "integer" else "must be a number")
         if isinstance(v, float) and not math.isfinite(v):
-            raise ValueError("is a number")
+            raise ValueError("must be a number")
         if kind == "integer":
             if v != int(v):
-                raise ValueError("is a whole number")
+                raise ValueError("must be a whole number")
             if abs(int(v)) > MAX_INT:
-                raise ValueError(f"is a whole number up to {MAX_INT:,}")
+                raise ValueError(f"must be a whole number up to {MAX_INT:,}")
             return int(v)
         try:
             return float(v)
         except OverflowError:
-            raise ValueError("is too large a number") from None
+            raise ValueError("is too large") from None
     if not isinstance(v, str):
-        raise ValueError("is a date, as 2027-01-31" if kind == "date" else "is a date and time, as 2027-01-31T09:30")
+        raise ValueError("must be a date, as 2027-01-31" if kind == "date" else "must be a date and time, as 2027-01-31T09:30")
     if kind == "date":
         try:
             if len(v) != 10:
                 raise ValueError
             return date.fromisoformat(v).isoformat()
         except ValueError:
-            raise ValueError("is a date, as 2027-01-31") from None
+            raise ValueError("must be a date, as 2027-01-31") from None
     try:
         at = datetime.fromisoformat(v)
         if at.tzinfo is not None:  # kept as the rest of a project's times are: UTC, without a zone
             at = at.astimezone(UTC).replace(tzinfo=None)
         return at.isoformat(timespec="seconds")
     except (ValueError, OverflowError):
-        raise ValueError("is a date and time, as 2027-01-31T09:30") from None
+        raise ValueError("must be a date and time, as 2027-01-31T09:30") from None
 
 
 _YES, _NO = {"true", "yes", "y", "1"}, {"false", "no", "n", "0"}
@@ -209,14 +209,14 @@ def from_text(col: dict[str, Any], text: str) -> Any:
     if kind == "boolean":
         if s.lower() in _YES | _NO:
             return s.lower() in _YES
-        raise ValueError("is yes or no")
+        raise ValueError("must be yes or no")
     if kind in ("integer", "number"):
         # 1,234.5 as a spreadsheet shows it; 1,5 is not guessed at.
         plain = s.replace(",", "") if re.fullmatch(r"[+-]?\d{1,3}(,\d{3})+(\.\d+)?", s) else s
         try:
             n = int(plain) if re.fullmatch(r"[+-]?\d+", plain) else float(plain)
         except ValueError:
-            raise ValueError("is a whole number" if kind == "integer" else "is a number") from None
+            raise ValueError("must be a whole number" if kind == "integer" else "must be a number") from None
         return check_value(col, n)
     return check_value(col, s)
 

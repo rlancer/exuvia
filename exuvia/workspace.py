@@ -1789,7 +1789,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         up_to_date: list[str] = []
         running: dict[str, str] = {}
         if cascade and did_change:
-            started, _, up_to_date, running = self.cascade_from([name], params)
+            # What people enter is published without being asked for, also before the rest of a new project has run.
+            started, _, up_to_date, running = self.cascade_from([name], params, ready_only=edited is not None)
         run_out = self.store.run(run_id) or {}
         return {
             **run_out, "receipt": receipt, "cascade": started, "up_to_date": up_to_date, "already_running": running,
@@ -2274,7 +2275,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         return {"ok": True, "batch_id": batch_id, "status": "aborted"}
 
     def cascade_from(
-        self, names: list[str], params: dict[str, Any] | None = None
+        self, names: list[str], params: dict[str, Any] | None = None, *, ready_only: bool = False
     ) -> tuple[list[str], asyncio.Task[Any] | None, list[str], dict[str, str]]:
         """Start one cascade from all of ``names`` together: every node
         downstream of any of them that cascades, in one run, as a push or a
@@ -2285,6 +2286,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         brings up to date, {node: that run's id}: both are left as they are.
         Each node's run names the run that set it off (``cascade_from``): of
         the latest runs of ``names`` it reads from, the one that ended last.
+        ``ready_only`` leaves out the nodes that read one with no output yet
+        which this doesn't run either: they could only fail.
         KeyError: no such node."""
         self.graph = self.project.load()
         for name in names:
@@ -2307,6 +2310,15 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 break
             held -= gone
         up_to_date = [n for n in downstream if n not in targets and n not in held]
+        while ready_only:
+            made_here = {*targets, *held}
+            ready = [
+                t for t in targets
+                if all(status[d]["artifact_id"] or d in made_here for d in self.graph.upstream(t))
+            ]
+            if ready == targets:
+                break
+            targets = ready
         running = {n: self._inflight[(n, status[n]["params_key"])] for n in sorted(held)}
         if not targets:
             return [], None, up_to_date, running
