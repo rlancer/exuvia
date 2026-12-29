@@ -566,7 +566,8 @@ def test_a_plugin_that_does_not_load_says_why_by_its_field(chrome, manifests, mo
 def test_toast_does_not_cover_agent_prompt(chrome, tmp_path, monkeypatch):  # noqa: F811 - the fixture
     """A toast appears at bottom-left, never over the Agent prompt at bottom-right (#901)."""
     monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     root = tmp_path / "proj"
     (root / "nodes").mkdir(parents=True)
     (root / "nodes" / "a.sql").write_text("select 1 as x\n", encoding="utf-8")
