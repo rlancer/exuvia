@@ -80,10 +80,10 @@ export const VIDEOS = {
     docs: "canvas",
   },
   "editable-tables": {
-    id: "pqUgi9yNQcw",
+    id: "dKm8MDi35gk",
     title: "Editable tables",
-    length: "1:43",
-    summary: "What people know, next to what the data says: fill in a table by hand, correct a model's number, paste from a spreadsheet, and the chart built on it follows.",
+    length: "2:13",
+    summary: "What people know, next to what the data says: fill in a table by hand, correct a model's number, paste from a spreadsheet, and let someone answer right in the app. The chart built on it follows.",
     docs: "editable-tables",
   },
   views: {

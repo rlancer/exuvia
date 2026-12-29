@@ -4,13 +4,19 @@ header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 h1 { margin: 0; font-size: 36px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 header p { margin: 0; color: var(--muted); font-size: 15px; }
 section { position: relative; flex: 1; min-height: 0; }
-.row { position: absolute; left: 0; right: 0; height: calc(100% / var(--count)); top: calc(100% / var(--count) * var(--rank)); display: grid; grid-template-columns: 230px minmax(0, 1fr) 62px; align-items: center; gap: 14px; transition: top 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.row { position: absolute; left: 0; right: 0; height: calc(100% / var(--count)); top: calc(100% / var(--count) * var(--rank)); display: grid; grid-template-columns: 230px minmax(0, 1fr) 158px; align-items: center; gap: 14px; transition: top 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .name { font-size: 14.5px; line-height: 1.25; }
 .name small { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .track { display: flex; align-items: center; gap: 10px; }
 .bar { height: 22px; width: calc((100% - 64px) * var(--share)); border-radius: 4px; background: color-mix(in srgb, var(--muted) 45%, transparent); transition: width 0.9s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.5s; }
 .cost { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tag { justify-self: start; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.choose { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.choose button { flex: 1; border: 0; padding: 4px 8px; background: none; color: var(--muted); font: 12.5px var(--sans); cursor: pointer; }
+.choose button:hover { background: var(--panel-2); color: var(--text); }
+.choose button[aria-pressed="true"] { background: var(--panel-2); color: var(--text); font-weight: 600; }
+.choose button:first-child[aria-pressed="true"] { color: var(--accent); }
+.name input { width: 190px; margin-top: 2px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); font: 12px var(--sans); }
 .fix .bar { background: var(--accent); }
 .fix .tag { color: var(--accent); }
 .fix .cost { color: var(--text); }

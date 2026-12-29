@@ -1,62 +1,62 @@
 {
  "intro": {
-  "duration": 5.747
+  "duration": 5.825
  },
  "board": {
-  "duration": 9.378
+  "duration": 9.3
  },
  "code": {
-  "duration": 7.889
+  "duration": 7.549
  },
  "open": {
-  "duration": 4.885
+  "duration": 5.068
  },
  "fill": {
-  "duration": 8.751
+  "duration": 8.594
  },
  "lit": {
-  "duration": 4.493
+  "duration": 4.415
  },
  "correct": {
-  "duration": 11.494
+  "duration": 11.572
  },
  "top": {
-  "duration": 2.038
+  "duration": 1.985
  },
  "paste": {
-  "duration": 8.385
+  "duration": 8.438
  },
  "saved": {
   "duration": 2.351
  },
  "left": {
-  "duration": 3.5
+  "duration": 3.448
  },
  "give": {
-  "duration": 10.501
+  "duration": 10.971
  },
  "home": {
-  "duration": 6.74
+  "duration": 6.557
  },
  "cleo": {
-  "duration": 2.299
+  "duration": 3.631
  },
  "follows": {
-  "duration": 4.415
+  "duration": 4.807
  },
  "both": {
-  "duration": 5.042
+  "duration": 5.198
  },
  "choose": {
-  "duration": 4.153
+  "duration": 4.232
  },
  "history": {
-  "duration": 6.034
+  "duration": 6.113
  },
  "final": {
-  "duration": 5.381
+  "duration": 5.538
  },
  "outro": {
-  "duration": 1.411
+  "duration": 1.437
  }
 }

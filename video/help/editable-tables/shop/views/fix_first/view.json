@@ -3,5 +3,6 @@
   "description": "What each complaint costs a month, and what was decided about it.",
   "runtime": "react",
   "entry": "App.tsx",
-  "reads": ["fix_list"]
+  "reads": ["fix_list"],
+  "edits": ["decisions"]
 }
