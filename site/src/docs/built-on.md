@@ -50,7 +50,7 @@
 
 ### Requests
 
-[Uvicorn](https://github.com/Kludex/uvicorn) serves the [FastAPI](https://fastapi.tiangolo.com/) app that handles workbench and API requests. [Starlette](https://github.com/Kludex/starlette) lets readers fetch just part of a large file. [orjson](https://github.com/ijl/orjson) encodes query results as JSON.
+[Uvicorn](https://github.com/Kludex/uvicorn) serves the [FastAPI](https://fastapi.tiangolo.com/) app that handles workbench and API requests. [Starlette](https://github.com/Kludex/starlette) lets readers fetch just part of a large file. [Pydantic](https://github.com/pydantic/pydantic) checks what a request sends and encodes query results as JSON.
 
 ### Run history
 

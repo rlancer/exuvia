@@ -9,7 +9,7 @@ import sys
 from contextvars import ContextVar
 from pathlib import Path
 
-chosen: ContextVar[str] = ContextVar("chosen", default="orjson")
+chosen: ContextVar[str] = ContextVar("chosen", default="pydantic_core")
 
 
 def main(folder: Path, port: int) -> None:
@@ -50,7 +50,7 @@ def main(folder: Path, port: int) -> None:
 
     async def picking(scope, receive, send):
         if scope["type"] == "http":
-            chosen.set(dict(scope["headers"]).get(b"x-encoder", b"orjson").decode())
+            chosen.set(dict(scope["headers"]).get(b"x-encoder", b"pydantic_core").decode())
         await app(scope, receive, send)
 
     uvicorn.run(picking, host="127.0.0.1", port=port, log_level="warning")

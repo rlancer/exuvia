@@ -14,13 +14,17 @@ import json
 import math
 import re
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 
 from exuvia import outputs
 from exuvia.outputs import _json_default, encode_json, json_value
 
+try:
+    import orjson
+except ImportError:
+    orjson = None
 try:
     import msgspec
 except ImportError:
@@ -33,7 +37,6 @@ try:
     import rapidjson
 except ImportError:
     rapidjson = None
-import orjson
 import pydantic_core
 
 Encode = Callable[[Any], bytes]
@@ -79,7 +82,7 @@ def raw_rapidjson(c: Any) -> bytes:
 
 # -- exact ---------------------------------------------------------------------
 def before(c: Any) -> bytes:
-    """A Python pass over every value, then json.dumps: what orjson replaced."""
+    """A Python pass over every value, then json.dumps: what a native encoder replaced."""
     return json.dumps(
         json_value(c), ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=str
     ).encode()
@@ -106,6 +109,21 @@ def is_table(c: Any) -> bool:
 
 FLOATS = re.compile(r"DOUBLE|FLOAT")
 SMALL_DECIMAL = r"DECIMAL\(\d+,(?:[7-9]|[1-3]\d)\)"  # str() may write 1E-7
+
+
+def orjson_exact(content: Any) -> bytes:
+    """The ``encode_json`` that orjson wrote, until pydantic_core did."""
+    cols = content.get("columns") if isinstance(content, dict) else None
+    try:
+        if isinstance(cols, list) and any("TIME ZONE" in c["type"] for c in cols):
+            return orjson.dumps(
+                content,
+                default=lambda v: v.isoformat() if isinstance(v, (datetime, date, time)) else _json_default(v),
+                option=orjson.OPT_PASSTHROUGH_DATETIME,
+            )
+        return raw_orjson(content)
+    except orjson.JSONEncodeError:
+        return before(content)
 
 
 def exact(raw: Encode, types: str, *, nan: bool) -> Encode:
@@ -138,18 +156,18 @@ def exact(raw: Encode, types: str, *, nan: bool) -> Encode:
 
 
 RAW: dict[str, Encode | None] = {
-    "orjson": raw_orjson,
-    "msgspec": raw_msgspec if msgspec else None,
     "pydantic_core": raw_pydantic,
+    "orjson": raw_orjson if orjson else None,
+    "msgspec": raw_msgspec if msgspec else None,
     "stdlib": raw_stdlib,
     "ujson": raw_ujson if ujson else None,
     "rapidjson": raw_rapidjson if rapidjson else None,
 }
 WRITTEN_DIFFERENTLY = r"TIME ZONE|INTERVAL|BLOB|VARIANT|MAP\(|" + SMALL_DECIMAL
 EXACT: dict[str, Encode | None] = {
-    "orjson": encode_json,
+    "pydantic_core": encode_json,
+    "orjson": orjson_exact if orjson else None,
     "msgspec": exact(raw_msgspec, WRITTEN_DIFFERENTLY, nan=True) if msgspec else None,
-    "pydantic_core": exact(raw_pydantic, WRITTEN_DIFFERENTLY, nan=True),
     "stdlib": exact(raw_stdlib, r"MAP\(", nan=False),
     "ujson": exact(raw_ujson, r"MAP\(|DECIMAL", nan=False) if ujson else None,
     "rapidjson": exact(raw_rapidjson, r"MAP\(|TIME ZONE|BLOB", nan=False) if rapidjson else None,

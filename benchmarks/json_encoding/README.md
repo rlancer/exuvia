@@ -9,7 +9,7 @@ benchmark's own process.
 ## Run it
 
 ```bash
-uv run --with msgspec --with ujson --with python-rapidjson exuvia run benchmarks/json_encoding
+uv run --with orjson --with msgspec --with ujson --with python-rapidjson exuvia run benchmarks/json_encoding
 uv run exuvia serve benchmarks/json_encoding
 ```
 
@@ -21,10 +21,11 @@ parameters: `repeats`, `big_rows`, `requests`.
 
 | Writer | |
 |---|---|
-| `orjson` | today's `encode_json` |
-| `msgspec`, `pydantic_core`, `stdlib`, `ujson`, `rapidjson` | the library, with the columns it would write differently (by DuckDB type: time zones, intervals, blobs, maps, small decimals) put through `json_value` first |
+| `pydantic_core` | today's `encode_json` |
+| `orjson` | the `encode_json` before it |
+| `msgspec`, `stdlib`, `ujson`, `rapidjson` | the library, with the columns it would write differently (by DuckDB type: time zones, intervals, blobs, maps, small decimals) put through `json_value` first |
 | `duckdb_sql` | DuckDB writes each row as JSON text, so no value becomes a Python object; column types it does not cover go the `stdlib` way |
-| `before` | `json_value` over every value, then `json.dumps`: what `encode_json` replaced |
+| `before` | `json_value` over every value, then `json.dumps`: what the first native encoder replaced |
 
 | Column in `summary` | |
 |---|---|
@@ -38,6 +39,8 @@ A JSON answer of a table stops at 5,000 rows (`outputs.JSON_MAX`), so the
 100,000-row answer is timed at the encoder only: no request returns it as JSON.
 
 ## Measured
+
+When orjson was still `encode_json`; pydantic_core then took its place.
 
 Windows 11, Intel N95 (4 cores), 16 GB, balanced power plan, other programs
 open; CPython 3.14.0, DuckDB 2.0.1, orjson 3.13.0, msgspec 0.23.0,
@@ -81,7 +84,7 @@ Output against today's, over 50 DuckDB expressions and the six table answers:
 
 | Writer | |
 |---|---|
-| pydantic_core | the same bytes everywhere |
+| orjson | the same bytes everywhere |
 | msgspec | `1e16` where today writes `1e+16`: the same number |
 | stdlib | `1e-07` and `1e-05` where today writes `1e-7` and `0.00001`: the same numbers |
 | ujson | `1e-5` where today writes `0.00001`: the same number |

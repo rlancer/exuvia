@@ -53,7 +53,7 @@ def bench_requests(bench_encoder: pd.DataFrame) -> pd.DataFrame:
         try:
             for _ in range(600):
                 try:
-                    ask(connect(), "orjson", "page_200")
+                    ask(connect(), "pydantic_core", "page_200")
                     break
                 except OSError:
                     if server.poll() is not None:
@@ -61,7 +61,7 @@ def bench_requests(bench_encoder: pd.DataFrame) -> pd.DataFrame:
                     time.sleep(0.1)
             con = connect()
             for payload in ("page_200", "mixed_5k", "wide_numeric_5k", "text_5k", "typed_nan_5k"):
-                want = json.loads(ask(con, "orjson", payload)[1])
+                want = json.loads(ask(con, "pydantic_core", payload)[1])
                 for name in names:
                     if json.loads(ask(con, name, payload)[1]) != want:
                         raise RuntimeError(f"{name} answers {payload} differently")

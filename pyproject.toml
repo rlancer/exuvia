@@ -19,6 +19,7 @@ classifiers = [
 ]
 dependencies = [
     "fastapi>=0.115",
+    "pydantic>=2.12",  # request models, and pydantic_core writes data answers as JSON (exuvia/outputs.py)
     "starlette>=0.39",  # FileResponse answers Range requests (GET /api/artifacts/...)
     "uvicorn[standard]>=0.30",
     "pandas>=2.2",
@@ -35,7 +36,6 @@ dependencies = [
     "xlsxwriter>=3.1",
     "openpyxl>=3.1",  # reads the Excel files people upload (exuvia/filetext.py)
     "cryptography>=42",  # encrypts the projects' secrets (exuvia/envvars.py)
-    "orjson>=3.10",
     "markdown-it-py>=3",  # renders what a node emails (exuvia.email) as HTML (exuvia/mail.py)
     "botocore>=1.34",  # finds the output bucket's AWS credentials and refreshes them (exuvia/artifacts.py)
     # Project timezones (zoneinfo) on a system without a tz database (a

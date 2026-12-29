@@ -39,6 +39,8 @@ PINNED = [
     ("'-inf'::float", "null"),
     ("123.450::decimal(10,3)", '"123.450"'),
     ("0.0000001::decimal(10,7)", '"0.0000001"'),
+    ("0::decimal(10,8)", '"0.00000000"'),
+    ("[0.0000001::decimal(38,10)]", '["0.0000001000"]'),
     ("12345678901234567890123456789.123::decimal(38,3)", '"12345678901234567890123456789.123"'),
     ("[9007199254740993::decimal(19,0), null]", '["9007199254740993",null]'),
     ("'héllo ☃ \"q\" \\n'", '"héllo ☃ \\"q\\" \\\\n"'),
@@ -56,13 +58,17 @@ PINNED = [
     ("'infinity'::timestamp", '"9999-12-31T23:59:59.999999"'),
     ("timestamptz '2024-07-02 03:04:05.5+00'", '"2024-07-01T23:04:05.500000-04:00"'),
     ("timestamptz '2024-01-02 03:04:05+00'", '"2024-01-01T22:04:05-05:00"'),
-    # local mean time: an offset with seconds, which orjson would cut to -04:56
+    # local mean time: an offset with seconds, which pydantic_core would cut to -04:56
     ("timestamptz '1850-01-01 00:00:00+00'", '"1849-12-31T19:03:58-04:56:02"'),
     ("time '03:04:05.25'", '"03:04:05.250000"'),
     ("'03:04:05+02'::timetz", '"03:04:05+02:00"'),
     ("interval '1 day 2 hours 3.5 seconds'", '"1 day, 2:00:03.500000"'),
     ("interval '14 months'", '"420 days, 0:00:00"'),
     ("'\\xAA\\x00ab'::blob", "\"b'\\\\xaa\\\\x00ab'\""),
+    ("'ab'::blob", "\"b'ab'\""),
+    ("'ab'::blob::variant", "\"b'ab'\""),
+    ("(interval '1 day')::variant", '"1 day, 0:00:00"'),
+    ("time_ns '03:04:05.25'", '"03:04:05.250000"'),
     ("'550e8400-e29b-41d4-a716-446655440000'::uuid", '"550e8400-e29b-41d4-a716-446655440000"'),
     ("'0101'::bit", '"0101"'),
     ("'123456789012345678901234567890'::varint", '"123456789012345678901234567890"'),
@@ -78,6 +84,8 @@ PINNED = [
     ("map([1, 2], ['a', 'b'])", '{"1":"a","2":"b"}'),
     ("map([timestamp '2024-01-01 01:02:03'], [1])", '{"2024-01-01 01:02:03":1}'),
     ("map([1.5], [1])", '{"1.5":1}'),
+    ("map([true], [1])", '{"True":1}'),
+    ("{'m': map([true], ['ab'::blob])}", '{"m":{"True":"b\'ab\'"}}'),
 ]
 
 
@@ -111,14 +119,31 @@ def test_timestamp_ns_round_trip(con):
 
 
 def test_an_answer_of_every_type_at_once(con):
-    """One answer with every pinned type as a column: one value that
-    orjson cannot write (a MAP's int key, a HUGEINT) takes the whole answer
-    down the slow path, and that writes the rest the same."""
+    """One answer with every pinned type as a column: the columns that go
+    through ``json_value`` first leave the others as they were."""
     sql = "select " + ", ".join(f"{e} as c{i}" for i, (e, _) in enumerate(PINNED))
     raw = query_json(con, sql, 10, raw=True)
     want = "[[" + ",".join(w for _, w in PINNED) + "]]"
     assert encode_json(raw) == before(query_json(con, sql, 10))
     assert json.loads(encode_json(raw))["rows"] == json.loads(want)
+
+
+def test_utc_timestamps_keep_their_offset(con):
+    """``+00:00``, as ``isoformat`` writes it: not ``Z``."""
+    c = con.cursor()
+    c.execute("set timezone = 'UTC'")
+    sql = "select timestamptz '2024-01-02 03:04:05+00' as t, [timestamptz '2024-01-02 03:04:05.5+00'] as l, 1 as n"
+    assert json.loads(encode_json(query_json(c, sql, 10, raw=True)))["rows"] == [
+        ["2024-01-02T03:04:05+00:00", ["2024-01-02T03:04:05.500000+00:00"], 1]
+    ]
+
+
+def test_deep_nesting_takes_the_slow_path():
+    """pydantic_core refuses nesting past its limit."""
+    deep: list = []
+    for _ in range(400):
+        deep = [deep]
+    assert encode_json({"value": deep}) == before({"value": deep})
 
 
 def test_python_values_as_before():
@@ -138,7 +163,7 @@ def test_python_values_as_before():
 
 @pytest.mark.parametrize("v", [1e-9, 1.5e-9, 3.14159e-7, 1e-5, 9.999999e-5])
 def test_a_tiny_float_is_the_same_number_spelled_differently(v):
-    """The one difference: orjson writes a float between 1e-9 and 1e-4
+    """The one difference: pydantic_core writes a float between 1e-9 and 1e-4
     without the exponent's leading zero (1e-7, 1e-07 before) or without an
     exponent (0.00001, 1e-05 before). Any JSON reader reads the same float."""
     new, old = encode_json([v]), before([v])

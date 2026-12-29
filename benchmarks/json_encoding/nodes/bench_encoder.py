@@ -60,7 +60,7 @@ def bench_encoder(check_values: pd.DataFrame, bench_memory: pd.DataFrame) -> pd.
             jobs["duckdb_sql", "function_ms"] = partial(written, query, rows)
         took = timed(jobs, n)
         fetch = took.pop(("fetch", "fetch_ms"), None)
-        size = len(EXACT["orjson"](content))
+        size = len(EXACT["pydantic_core"](content))
         for name in dict.fromkeys(k for k, _ in took):
             function = took[name, "function_ms"]
             total = function if name == "duckdb_sql" else None if fetch is None else fetch + function
