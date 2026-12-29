@@ -48,18 +48,18 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             Made with agents. <span>Judged by a pig.</span>
           </p>
           <p>
-            The awards for the year’s most wonderful projects by independent makers and their AI agents. One Diamond and five winners, from the <b>{c2026.marked}</b> projects of 2026 in the Slopdex.
+            See how far AI has come. Discover the year’s most wonderful projects by independent makers and their AI agents: one Diamond, five winners, and thousands more to explore.
           </p>
           <p className="note">
-            Counted from public GitHub repositories on {dateOf(months[0].read_on)}. <a href="#how">How we know, and what we can’t say</a>.
+            Found among public GitHub projects that credit an agent. <a href="#how">How we know, and what we can’t say</a>.
           </p>
           <p className="buttons">
             <a className="button dark" href="#awards">
               Meet the winners
             </a>
-            <a className="button" href="#arrivals">
-              Read the report
-            </a>
+            <button className="button" onClick={() => onBrowse()}>
+              Explore them all
+            </button>
           </p>
         </div>
         <Ceremony />
@@ -120,7 +120,7 @@ export function Report({ facts, all, onBrowse, onSuspects }: { facts: Facts; all
             <a className="button" href="#year">
               See your own year
             </a>
-            <Share label="Share the Sloppies" text={`The Sloppies ${picks.year}. Made with agents. Judged by a pig.`} url={siteUrl()} />
+            <Share label="Share the Sloppies" text={`See how far AI has come. The Sloppies ${picks.year}, judged by a pig.`} url={siteUrl()} />
           </p>
         </div>
       </section>
