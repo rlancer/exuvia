@@ -24,7 +24,7 @@ from datetime import date, datetime, tzinfo
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-from . import attach, destinations, filestamp
+from . import attach, destinations, filestamp, tablespec
 from .keys import key_columns, on_duplicate_value
 
 NODE_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -170,6 +170,9 @@ class Node:
     # A folder of files people add in the workbench (folders.py): a push node
     # whose output lists them, one row a file.
     files: bool = False
+    # A table people fill in (tables.py): a push node whose output is the rows
+    # they entered. How it is declared, as tablespec.parse gives it.
+    editable: dict[str, Any] | None = None
     # Optional declared table schema ({column: type_name}) checked on push (#740).
     schema: dict[str, str] | None = None
     # The label of the runners (``exuvia runner --label``) that run it on
@@ -1352,6 +1355,7 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
     if fn is None:
         raise ValueError("No function decorated with @exuvia.node found.")
     node.line = fn.lineno
+    table: dict[str, Any] = {}  # what only an editable table takes
     node.deps = [a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs]
     node.description = (ast.get_docstring(fn) or ast.get_docstring(tree) or "").strip()
     if isinstance(call, ast.Call):
@@ -1376,6 +1380,9 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
                 if not isinstance(value, bool):
                     raise ValueError(f"`files` must be True or False, not {value!r}.")
                 node.files = value
+            elif kw.arg in ("editable", "rows_from", "apply"):
+                if value is not None:
+                    table[kw.arg] = value
             elif kw.arg == "schema":
                 node.schema = _schema_value(value)
             elif kw.arg == "runs_on":
@@ -1403,6 +1410,8 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
                 )
     if node.files:
         _check_files(node)
+    if table:
+        _check_editable(node, table)
     _check_key(node)
     if node.push:
         _check_push(node)
@@ -1478,6 +1487,27 @@ def _check_files(node: Node) -> None:
             f"A folder of files (`files=True`) lists the files people add to it, so it can't have {', '.join(set_too)}. "
             "Put that on a node that reads the folder."
         )
+    node.push = True
+
+
+def _check_editable(node: Node, table: dict[str, Any]) -> None:
+    """An editable table: its output is the rows people entered (tables.py).
+    Like a folder of files it is a push node in everything else."""
+    if "editable" not in table:
+        raise ValueError(f"`{next(iter(table))}` is for an editable table: declare its columns with `editable={{...}}` too.")
+    set_too = [
+        name for name, on in (
+            ("files", node.files), ("params", node.params), ("partition_by", node.partition_by), ("merge", node.merge),
+            ("on_duplicate", node.on_duplicate != "error"), ("schema", node.schema), ("runs_on", node.runs_on),
+        ) if on
+    ]
+    if set_too:
+        raise ValueError(
+            f"An editable table (`editable={{...}}`) holds the rows people enter, so it can't have {', '.join(set_too)}."
+        )
+    node.editable = tablespec.parse(table["editable"], node.key, table.get("rows_from"), table.get("apply", "auto"))
+    if node.editable["rows_from"] == node.name:
+        raise ValueError("`rows_from` names another node: the one whose rows the table is about.")
     node.push = True
 
 

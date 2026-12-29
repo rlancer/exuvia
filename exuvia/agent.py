@@ -1908,6 +1908,8 @@ class Agent:
         target = args["name"]
         if target not in ws.graph.nodes:
             return False, f"no node named {target}", {}
+        if ws.graph.nodes[target].editable:
+            return False, f"{target} is an editable table: people enter its rows in the workbench (Data), and it is published by itself. It is never run.", {"node": target}
         if ws.graph.nodes[target].push:
             return False, (
                 f"{target} is a push node: its output is uploaded from another machine with "

@@ -95,7 +95,7 @@ def from_env() -> dict[str, Lock]:
 
 
 # What a locked project still takes besides reads (GET), by its API path
-# after /p/<id>/api: runs and their control, files put in a folder, publishing, the read-only
+# after /p/<id>/api: runs and their control, files put in a folder, rows entered in a table, publishing, the read-only
 # POSTs (queries, presence, a view's refresh), what a view's page reports
 # back, the agent (whose tools check the lock themselves, LOCKED_TOOLS) and
 # the scheduler's tick. Everything else changes code or settings.
@@ -103,6 +103,7 @@ _ALLOWED = re.compile(
     r"^/("
     r"nodes/[^/]+/(run|publish|push|retract|files|filter)"
     r"|folders/[^/]+/(check|files|change|discard|erase)"
+    r"|tables/[^/]+/(rows|check|revert|publish)"
     r"|push-batches(/[^/]+(/(nodes/[^/]+|commit))?)?"
     r"|run|run-stale|cascade|backfill|runs/[^/]+/cancel|schedule/tick"
     r"|query(/export)?|views/[^/]+/query(/export)?|timeline/[^/]+/query(/export)?|presence"

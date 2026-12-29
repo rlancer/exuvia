@@ -131,6 +131,13 @@ const PAGES: PageSpec[] = [
     summary: "Drop PDFs, spreadsheets and documents on the workbench: kept once per project with their versions, read as tables, searched by page, and read again only when they change.",
   },
   {
+    slug: "editable-tables",
+    group: "Connecting data",
+    source: { doc: "editable-tables.md" },
+    title: "Editable tables",
+    summary: "Small tables people fill in: labels, review status, notes and corrections, declared in a node, edited in the workbench with a history, and read by SQL, Python and views as any output.",
+  },
+  {
     slug: "data-sources",
     group: "Connecting data",
     source: { doc: "data-sources.md" },

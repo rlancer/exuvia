@@ -73,6 +73,8 @@ export const IconDownload = icon(<path d="M8 2v8.5M4.5 7 8 10.5 11.5 7M2.5 11.5v
 export const IconUpload = icon(<path d="M8 10.5V2M4.5 5.5 8 2l3.5 3.5M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5" />);
 /** A table: rows and columns. */
 export const IconTable = icon(<path d="M2.8 3h10.4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM1.8 6.4h12.4M1.8 9.7h12.4M6.2 6.4V13" />);
+/** What happened before: a clock turned back. */
+export const IconHistory = icon(<path d="M3 8a5 5 0 1 0 1.5-3.6M3 2.5V5h2.5M8 5.2V8l2 1.3" />);
 /** Share: three linked nodes. */
 export const IconShare = icon(
   <>

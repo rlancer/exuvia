@@ -292,6 +292,8 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
             node = graph.nodes.get(n)
             if node is None:
                 raise HTTPException(400, f"no node named {n} in project {project}")
+            if node.editable:
+                raise HTTPException(400, f"node {n} is an editable table: people enter its rows, so nothing is pushed to it")
             if not node.push:
                 raise HTTPException(400, f"node {n} is not a push node (push=True is required)")
         return clean
@@ -314,7 +316,7 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         role = require(project, "viewer")
         manage = role == "owner"
         graph = Project(hub.root / project).load()
-        push_nodes = sorted(n.name for n in graph.nodes.values() if n.push)
+        push_nodes = sorted(n.name for n in graph.nodes.values() if n.push and not n.editable)
         grants = (
             [_enrich_publisher(r) for r in hub.publishers.list_for_project(project, include_revoked=include_revoked)]
             if manage and hub.publishers is not None

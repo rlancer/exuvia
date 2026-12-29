@@ -79,7 +79,7 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
         <span {...stylex.props(styles.name)} title={g.name}>{g.name}</span>
         {unsaved && <StatusDot variant="accent" label="Unsaved changes" tooltip="Unsaved changes" />}
         <span {...stylex.props(styles.kind)}>
-          <Badge label={g.files ? "files" : g.kind === "python" ? "py" : "sql"} />
+          <Badge label={g.files ? "files" : g.editable ? "table" : g.kind === "python" ? "py" : "sql"} />
         </span>
       </div>
       {g.description ? <div {...stylex.props(styles.desc)}>{summary(g.description)}</div> : null}
