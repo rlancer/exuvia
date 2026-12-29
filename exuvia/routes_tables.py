@@ -14,6 +14,7 @@ from . import auth, tables
 from .http_util import query_params
 from .routes_base import Ctx
 from .routes_data import _deny_link_if_policy_protected
+from .table_grants import Given, is_person, refusal
 
 
 class Edit(BaseModel):
@@ -57,12 +58,56 @@ def _by_hand() -> None:
     """Rows are entered by people: an agent's token, or a run's leave to act
     for somebody, is not leave to do it for them."""
     ident = auth.current()
-    if ident is not None and ident.method not in ("oidc", "headers"):
+    if ident is not None and not is_person(ident):
         raise HTTPException(403, "only a signed-in person can change an editable table's rows, not an agent token")
 
 
+CODE_ERROR = "this table can't be filled in at the moment: its code has an error. Ask whoever gave it to you"
+NOT_APPLIED = "Something went wrong as the rows were applied. They are kept, and this is tried again: if it stays, tell whoever gave you the table."
+SOURCE_CHANGED = "The rows this table is about changed to others, which its project's owner has to share with you: until then only what was entered is shown."
+
+
+def _given(request: Request, ctx: Ctx, name: str) -> Given | None:
+    """The grant that lets the request at this table (table_grants.py), or
+    None for a role on the project. 403 when it isn't this table's, or the
+    table can't be given (any more)."""
+    given: Given | None = getattr(request.state, "table_given", None)
+    if given is None:
+        return None
+    if given.table != name:
+        raise HTTPException(403, f"you were given {given.table} to fill in, and no other table")
+    with _asked():
+        try:
+            tables.table(ctx.ws, name)
+        except tables.TableError as e:  # it quotes the code, which they may not read
+            raise HTTPException(400, str(e) if given.reads_project else CODE_ERROR) from e
+    hub = getattr(request.app.state, "hub", None)
+    if reason := refusal(getattr(hub, "app_access", None), _project(ctx), ctx.ws.graph, name):
+        raise HTTPException(403, reason)
+    return given
+
+
+def _project(ctx: Ctx) -> str:
+    return ctx.ws.project_id or ctx.ws.project.root.name
+
+
+def _told(state: dict[str, Any], given: Given | None) -> dict[str, Any]:
+    """A table's state for whoever asks: what went wrong with the rows is
+    theirs to put right; what went wrong with the server or its storage
+    names things of the project's."""
+    if given is None or given.reads_project or not state["error"] or state["refused"]:
+        return state
+    return {**state, "error": NOT_APPLIED}
+
+
+def _used(request: Request, ctx: Ctx, given: Given | None) -> None:
+    if given is not None:
+        request.app.state.hub.table_grants.used(_project(ctx), auth.current())
+
+
 def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
-    """Add the routes of editable tables to ``r``."""
+    """Add the routes of editable tables to ``r``. A role on the project lets
+    a request in, as at every route, or a grant for the one table."""
 
     @r.get("/tables/{name}")
     def table(
@@ -72,6 +117,14 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         """An editable table for its editor: its columns, whether the last
         save is published, and a page of rows beside those of the node it is
         about (tables.page)."""
+        given = _given(request, ctx, name)
+        if given is not None and not given.reads_project:
+            with _asked():
+                source = tables.table(ctx.ws, name).editable["rows_from"]
+                hidden = bool(source) and source != given.source
+                # The source's rows as the owner approved them: at the project's own parameters.
+                out = tables.page(ctx.ws, name, offset=offset, limit=limit, find=find, show=show, hide_source=hidden)
+            return {**out, "state": _told(out["state"], given), "read_by": [], "notice": SOURCE_CHANGED if hidden else None}
         with _asked():
             node = tables.table(ctx.ws, name)
             for n in (name, node.editable["rows_from"]):
@@ -86,44 +139,51 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     ) -> dict[str, Any]:
         """Every save, newest first, with who made it and each row before and
         after; ``key`` (JSON) for one row's."""
+        _given(request, ctx, name)
         _deny_link_if_policy_protected(request, ctx, name)
         with _asked():
             return tables.changes(ctx.ws, name, before=before, key=json.loads(key) if key else None, limit=limit)
 
     @r.post("/tables/{name}/rows")
-    async def save(name: str, body: SaveReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    async def save(name: str, body: SaveReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Save edits as one revision, all or none. 409 with ``conflicts``
         when a row was changed since it was read, 422 with ``errors`` when the
         table doesn't take a value; the same ``request_id`` again saves nothing twice."""
         _by_hand()
+        given = await asyncio.to_thread(_given, request, ctx, name)
         with _asked():
             out = await asyncio.to_thread(
                 tables.save, ctx.ws, name, [e.model_dump() for e in body.edits], request_id=body.request_id
             )
             ctx.ws.tables.saved(name)
+        await asyncio.to_thread(_used, request, ctx, given)
         return out
 
     @r.post("/tables/{name}/check")
-    def check(name: str, body: CheckReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    def check(name: str, body: CheckReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """What pasted rows (text for each column) would do, before any is saved."""
+        _given(request, ctx, name)
         with _asked():
             return tables.check(ctx.ws, name, body.rows)
 
     @r.post("/tables/{name}/revert")
-    async def revert(name: str, body: RevertReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    async def revert(name: str, body: RevertReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Undo one save, as a new one. 409 when a row it changed was changed again since."""
         _by_hand()
+        given = await asyncio.to_thread(_given, request, ctx, name)
         with _asked():
             out = await asyncio.to_thread(tables.revert, ctx.ws, name, body.revision, request_id=body.request_id)
             ctx.ws.tables.saved(name)
+        await asyncio.to_thread(_used, request, ctx, given)
         return out
 
     @r.post("/tables/{name}/publish")
-    async def publish(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    async def publish(name: str, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Publish what was saved now, instead of a little later or when asked
         (``apply="manual"``). The answer's ``status`` says how it went."""
         _by_hand()
+        given = await asyncio.to_thread(_given, request, ctx, name)
         with _asked():
             node = tables.table(ctx.ws, name)
             await ctx.ws.tables.now(name)
-            return await asyncio.to_thread(tables.state, ctx.ws, name, node.editable)
+            return _told(await asyncio.to_thread(tables.state, ctx.ws, name, node.editable), given)

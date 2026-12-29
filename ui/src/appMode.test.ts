@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectParam } from "./api";
 import { readAppHost } from "./appHost";
-import { appFrameOf, appSearch, appUrl, appViewOf, linkOnAppHost, linkToApp, paramsOf, projectRoot } from "./appMode";
+import { appFrameOf, appSearch, appUrl, appViewOf, linkOnAppHost, linkToApp, paramsOf, projectRoot, tableOf } from "./appMode";
 import { hostNavMatches } from "./hostIcons";
 
 const specs: ProjectParam[] = [
@@ -12,6 +12,12 @@ const specs: ProjectParam[] = [
 ];
 
 describe("app mode addresses", () => {
+  it("reads the table a page opens by itself only when it is a node's name", () => {
+    expect(tableOf("?table=theme_notes")).toBe("theme_notes");
+    expect(tableOf("?table=../x")).toBeNull();
+    expect(tableOf("?app=board")).toBeNull();
+  });
+
   it("reads the view only when it is a view name", () => {
     expect(appViewOf("?app=vol_board")).toBe("vol_board");
     expect(appViewOf("?embed&app=vol_board")).toBe("vol_board");

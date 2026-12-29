@@ -724,6 +724,7 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     from exuvia.integrations import IntegrationStore
     from exuvia.isolation import Isolation, Pool
     from exuvia.publishers import PublisherStore
+    from exuvia.table_grants import TableGrantStore
     from exuvia.resources import ResourceStore
     from exuvia.sharing import SharingStore
     from exuvia.users import UserStore
@@ -740,6 +741,7 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
             "data_keys": DataKeyStore(db, scope="h/"),
             "apps": AppStore(db, scope="h/"),
             "publishers": PublisherStore(db, scope="h/"),
+            "table_grants": TableGrantStore(db, scope="h/"),
             "app_access": AppAccessStore(db, scope="h/"),
             "isolation": Isolation(db, scope="h/", pools={"desk": Pool("desk", "http://desk", "t")}),
         }
@@ -764,6 +766,7 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     here["data_keys"].create(ann.id, "dashboard", ["sales"])
     here["apps"].put("sales", "board", "vol_board", by=ann.id)
     here["publishers"].create_token("sales", "desk-feed", ["raw_prices"], created_by="ann", created_by_user=ann.id)
+    here["table_grants"].give("sales", bob.id, {"labels": "raw_prices"}, created_by="ann", created_by_user=ann.id)
     here["app_access"].set_approved_outputs("sales", "board", ["summary"], ["notes"], approved_by="ann", approved_by_user=ann.id)
     here["app_access"].set_policy(
         "sales",

@@ -143,6 +143,8 @@ def _hub_routes(
             "groups": hub.groups.visible(auth.current()),
             "hub_env": {"variables": len(hub.groups.hub_env_rows()), "can_edit": is_admin()},
         }
+        if given := given_tables(out["projects"]):
+            out["tables"] = given
         if agent_mcp_enabled():
             # The MCP servers an admin offers everyone (agent_mcp.py): how many, and whether the caller changes them.
             ident = auth.current()
@@ -163,6 +165,16 @@ def _hub_routes(
             owned = auth.current_uid() is not None
             out["sharing"] = {"people": hub.sharing.people, "default_access": new_project_general(owned)}
         return out
+
+    def given_tables(projects: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """The editable tables the caller was given to fill in (table_grants.py),
+        in projects they don't edit themselves."""
+        edits = {p["id"] for p in projects if p.get("access") in (None, "editor", "owner")}
+        return [
+            {"project": pid, "project_name": hub.project_name(pid), "table": t}
+            for pid, names in hub.table_grants.all_given(auth.current()).items() if pid not in edits and hub.exists(pid)
+            for t in names
+        ]
 
     def with_activity(projects: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Each project with when the caller last opened it (``opened_at``)

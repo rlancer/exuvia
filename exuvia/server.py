@@ -42,6 +42,7 @@ from .audit import AuditMiddleware, AuditStore
 from .apphosts import AppStore, apps_config
 from .app_access import AppAccessStore, RenderPassStore
 from .publishers import PublisherStore
+from .table_grants import Given, TableGrantStore
 from .backup import Backup, BackupStore
 from .mirrors import Mirrors, enabled as mirrors_enabled
 from .datakeys import DataKeyStore
@@ -657,6 +658,10 @@ _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")
 _TOOL_POST = re.compile(r"^/tools/([^/]+)$")
 _PUSH_POSTS = re.compile(r"^/(nodes/[^/]+/(push|retract|files)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$")
 _PUSH_DELETES = re.compile(r"^/push-batches/[^/]+$")
+# What somebody given a table may ask of it (table_grants.py): its editor's
+# routes (routes_tables.py), and nothing else of the project.
+_TABLE_GETS = re.compile(r"^/tables/([^/]+)(?:/changes)?$")
+_TABLE_POSTS = re.compile(r"^/tables/([^/]+)/(?:rows|check|revert|publish)$")
 _APP_READER_GETS = re.compile(
     r"^(/project|/view-runtime/runtime\.js"
     r"|/views/[^/]+/(bundle|data/[^/]+(/export)?|query|docs/.+|source-files/[^/]+(/(preview|download|attachments/[^/]+(/(preview|download))?))?))$"
@@ -672,6 +677,15 @@ def _is_push_request(request: Request) -> bool:
     if request.method == "DELETE":
         return bool(_PUSH_DELETES.match(rest))
     return False
+
+
+def _table_asked(request: Request) -> str | None:
+    """The table whose editor a request is from."""
+    m = _PROJECT_API_REST.match(request.url.path)
+    rest = (m.group(1) or "/") if m else request.url.path
+    tests = _TABLE_GETS if request.method == "GET" else _TABLE_POSTS if request.method == "POST" else None
+    found = tests.match(rest) if tests else None
+    return found.group(1) if found else None
 
 
 def _is_app_reader_request(request: Request) -> bool:
@@ -751,6 +765,7 @@ def create_hub_app(
     hub.activity = ActivityStore(hub.groups.db, scope=hub.groups.scope)
     hub.data_keys = DataKeyStore(hub.groups.db, scope=hub.groups.scope)
     hub.publishers = PublisherStore(hub.groups.db, scope=hub.groups.scope)
+    hub.table_grants = TableGrantStore(hub.groups.db, scope=hub.groups.scope)
     hub.app_access = AppAccessStore(hub.groups.db, scope=hub.groups.scope)
     hub.render_passes = RenderPassStore(hub.groups.db, scope=hub.groups.scope)
     # Views as apps at hostnames of their own (apphosts.py): the names, on
@@ -880,7 +895,11 @@ def create_hub_app(
     app.state._runners_can_see = lambda p: hub.exists(p) and role_on(p) is not None
     app.router.routes.extend(_cached_runner_routes())
 
-    def _check_ctx_access(project: str, request: Request, need: str) -> tuple[set[str] | None, dict[str, dict[str, Any]] | None]:
+    def _check_ctx_access(
+        project: str, request: Request, need: str
+    ) -> tuple[set[str] | None, dict[str, dict[str, Any]] | None, Given | None]:
+        """What lets the request in: ``(push nodes, app scope, table)``, all
+        None for a role on the project. 403 when nothing does."""
         if not PROJECT_ID.match(project) or not hub.exists(project):
             raise HTTPException(404, f"no project {project}")
         ident = auth.current()
@@ -891,30 +910,36 @@ def create_hub_app(
             allowed = hub.publishers.allowed_nodes(project, ident)
             if not allowed:
                 raise HTTPException(403, f"this publisher token has no approved push nodes on project {project}")
-            return allowed, None
+            return allowed, None, None
         role = role_on(project)
         if at_least(role, need):
-            return None, None
+            return None, None, None
         if _is_push_request(request) and hub.publishers is not None:
             allowed = hub.publishers.allowed_nodes(project, ident)
             if allowed:
                 if ident is not None and ident.uid:
                     hub.publishers.touch_user_grant(project, ident.uid)
-                return allowed, None
+                return allowed, None, None
         if role is None and _is_app_reader_request(request) and hub.app_access is not None:
             scope = hub.app_access.reader_scope(project, ident, hub.groups)
             if scope:
-                return None, scope
+                return None, scope, None
+        table = _table_asked(request)
+        if table is not None:
+            given = hub.table_grants.given(project, ident)
+            if table in given:
+                return None, None, Given(table, given[table], reads_project=role is not None)
         raise HTTPException(403, denial(project, role, need))
 
     async def get_ctx(project: str, request: Request) -> Ctx:
         # The rules may need a database read: off the event loop (the thread
         # gets this request's context, so it sees who is signed in).
         need = _needed_role(request)
-        allowed_push, app_scope = await asyncio.to_thread(_check_ctx_access, project, request, need)
+        allowed_push, app_scope, given = await asyncio.to_thread(_check_ctx_access, project, request, need)
         request.state.publisher_nodes = allowed_push
         request.state.app_reader_scope = app_scope
-        if app_scope is None:
+        request.state.table_given = given
+        if app_scope is None and given is None:
             await asyncio.to_thread(note_use, project, need)
         return await hub.get(project)
 
@@ -984,6 +1009,11 @@ def _cached_hub_access_routes() -> list[Any]:
             "user": ident.as_dict() if ident and ident.method != "link" else None,
             "link": bool(ident and ident.link == project),
         }
+        given = hub.table_grants.given(project, ident)
+        if given:  # editable tables they may fill in, whatever else they may do (table_grants.py)
+            out["tables"] = sorted(given)
+        if given or role:
+            out["name"] = hub.project_name(project)
         if app_scope:
             out["app_access"] = {
                 "views": sorted(app_scope),
@@ -1011,6 +1041,8 @@ def _cached_hub_access_routes() -> list[Any]:
         # Code managed elsewhere (locks.py): the page shows it and offers no edits.
         lock = hub.locks.get(project) if role else None
         out["locked"] = lock.as_dict() if lock else None
+        if given and not role and (lock := hub.locks.get(project)) and lock.run_confirm:
+            out["run_confirm"] = lock.run_confirm  # what they enter runs what reads it
         return out
 
     _HUB_ACCESS_ROUTES = list(r.routes)

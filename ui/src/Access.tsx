@@ -89,8 +89,8 @@ export function sideTabFor<T extends string>(kept: T, hasAgent: boolean): T | "f
  * this dialog (runGate.ts).
  */
 export function RunConfirm(props: { children: ReactNode }) {
-  const { locked } = useAccess();
-  const text = locked?.run_confirm ?? null;
+  const { locked, access } = useAccess();
+  const text = locked?.run_confirm ?? access?.run_confirm ?? null;
   const [answer, setAnswer] = useState<((ok: boolean) => void) | null>(null);
   useEffect(() => {
     if (!text) return;
@@ -168,7 +168,9 @@ export function ViewOnlyBanner() {
         <Text weight="semibold">View only.</Text>{" "}
         {access.link
           ? "You opened this project with a share link: you can look at its graph, data and views, but not change them."
-          : "You can look at this project but not change it."}
+          : access.tables?.length
+            ? `You can look at this project, and fill in ${access.tables.join(", ")}.`
+            : "You can look at this project but not change it."}
       </Text>
       {access.can_request &&
         (sent ? (

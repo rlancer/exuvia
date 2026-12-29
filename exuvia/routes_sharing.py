@@ -6,20 +6,22 @@ and variables, and putting a project in one; groups.py).
 
 from __future__ import annotations
 
+import asyncio
 import html
 import time as _time
 from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from . import auth, locks, mail
+from . import auth, locks, mail, tables
 from .envvars import EnvError, public as envvars_public
 from .project import NODE_NAME
 from .routes_apps import APP_SCOPE
 from .routes_base import EnvVarReq
 from .sharing import GRANT_ROLES, LINK_COOKIE, MAX_LINK_DAYS, at_least
+from .table_grants import refusal
 
 
 class SharingPatch(BaseModel):
@@ -71,6 +73,16 @@ class PublisherCreate(BaseModel):
 class PublisherPatch(BaseModel):
     name: str | None = None
     nodes: list[str] | None = None
+
+
+class TableEditorAdd(BaseModel):
+    user: str | None = None  # a user id, or
+    email: str | None = None  # the email of someone who has signed in
+    tables: list[str] = Field(min_length=1, max_length=200)
+
+
+class TableEditorPatch(BaseModel):
+    tables: list[str] = Field(min_length=1, max_length=200)
 
 
 def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], store: Callable[[], Any]) -> None:
@@ -404,6 +416,115 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         if not hub.publishers.revoke(project, grant_id):
             raise HTTPException(404, f"no active publisher grant {grant_id}")
         return {"ok": True, "id": grant_id, "revoked": True}
+
+    # -- who fills in an editable table without editing the project (table_grants.py) --
+
+    def _sources(project: str, ws: Any, names: list[str]) -> dict[str, str | None]:
+        """The tables to give, each with the node its rows are about. 400 for one that can't be."""
+        out: dict[str, str | None] = {}
+        for name in names:
+            try:
+                node = tables.table(ws, name)
+            except KeyError as e:
+                raise HTTPException(400, str(e.args[0])) from e
+            except tables.TableError as e:
+                raise HTTPException(400, str(e)) from e
+            if reason := refusal(hub.app_access, project, ws.graph, name):
+                raise HTTPException(400, reason)
+            out[name] = node.editable["rows_from"]
+        return out
+
+    def _table_editors(project: str, ws: Any) -> dict[str, Any]:
+        ws.graph = ws.project.load()
+        editable = {n.name: n for n in ws.graph.nodes.values() if n.editable and not n.parse_error}
+        people = []
+        for g in hub.table_grants.list_for_project(project):
+            u = hub.users.get(g["user_id"]) if hub.users is not None else None
+            people.append({
+                "id": g["id"], "user": {"id": g["user_id"], "name": u.name if u else g["user_id"], "email": u.email if u else None},
+                "created_at": g["created_at"], "created_by": g["created_by"], "last_used": g["last_used"],
+                # Why each does not do what it did when it was given, if so.
+                "tables": [
+                    {"name": t, "problem": "gone" if t not in editable else "source" if editable[t].editable["rows_from"] not in (None, src) else None}
+                    for t, src in sorted(g["tables"].items())
+                ],
+            })
+        return {
+            "project": project, "editors": people,
+            "tables": [
+                {"name": n.name, "source": n.editable["rows_from"], "shows": tables.shown_columns(ws, n.editable),
+                 "refused": refusal(hub.app_access, project, ws.graph, n.name)}
+                for n in sorted(editable.values(), key=lambda n: n.name)
+            ],
+        }
+
+    async def _table_ws(project: str) -> Any:
+        await asyncio.to_thread(require, project, "owner")
+        return (await hub.get(project)).ws
+
+    @app.get("/api/projects/{project}/table-editors")
+    async def table_editors(project: str) -> dict[str, Any]:
+        """Who may fill in which editable tables without being an editor, and
+        the tables there are, each with the columns it shows of the node it is about."""
+        ws = await _table_ws(project)
+        return await asyncio.to_thread(_table_editors, project, ws)
+
+    @app.post("/api/projects/{project}/table-editors", status_code=201)
+    async def table_editors_add(project: str, body: TableEditorAdd) -> dict[str, Any]:
+        """Let someone who has signed in fill in ``tables``, beside any they
+        have. Giving one again approves the node it is about now."""
+        ws = await _table_ws(project)
+
+        def give() -> dict[str, Any]:
+            if hub.users is None:
+                raise HTTPException(400, "nobody signs in on this hub (see EXUVIA_AUTH), so there is nobody to give a table to")
+            if not body.user and not body.email:
+                raise HTTPException(400, "give user (a user id) or email")
+            u = hub.users.get(body.user) if body.user else hub.users.by_email(body.email or "")
+            if u is None:
+                raise HTTPException(404, f"no user {body.user or body.email}: they have to sign in once first")
+            if reason := hub.check_sharing_broadening(project, add_user_id=u.id):
+                raise HTTPException(409, reason)
+            try:
+                grant, new = hub.table_grants.give(
+                    project, u.id, _sources(project, ws, body.tables), created_by=auth.current_id(), created_by_user=by())
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            if new:
+                mail.HubNotices(hub.users).tables_given(u.id, new, name=hub.project_name(project), project=project)
+            return {"id": grant["id"], **_table_editors(project, ws)}
+
+        return await asyncio.to_thread(give)
+
+    @app.patch("/api/projects/{project}/table-editors/{grant_id}")
+    async def table_editors_update(project: str, grant_id: str, body: TableEditorPatch) -> dict[str, Any]:
+        """Make a person's tables these and no others."""
+        ws = await _table_ws(project)
+
+        def change() -> dict[str, Any]:
+            have = hub.table_grants.get(project, grant_id)
+            if have is None or have["revoked_at"] is not None:
+                raise HTTPException(404, f"no table editor {grant_id}")
+            new = [t for t in body.tables if t not in have["tables"]]
+            if new and (reason := hub.check_sharing_broadening(project, add_user_id=have["user_id"])):
+                raise HTTPException(409, reason)
+            # One they have stays as it was approved, even one whose node is gone.
+            kept = {t: have["tables"][t] for t in body.tables if t in have["tables"]}
+            if hub.table_grants.set_tables(project, grant_id, {**kept, **_sources(project, ws, new)}) is None:
+                raise HTTPException(404, f"no table editor {grant_id}")
+            if new:
+                mail.HubNotices(hub.users).tables_given(have["user_id"], sorted(new), name=hub.project_name(project), project=project)
+            return _table_editors(project, ws)
+
+        return await asyncio.to_thread(change)
+
+    @app.delete("/api/projects/{project}/table-editors/{grant_id}")
+    async def table_editors_remove(project: str, grant_id: str) -> dict[str, Any]:
+        """Take a person's tables back, at once. What they entered stays."""
+        ws = await _table_ws(project)
+        if not await asyncio.to_thread(hub.table_grants.revoke, project, grant_id):
+            raise HTTPException(404, f"no table editor {grant_id}")
+        return await asyncio.to_thread(_table_editors, project, ws)
 
 
 def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], role_on: Callable[[str], str | None]) -> None:

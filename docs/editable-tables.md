@@ -79,9 +79,45 @@ all of them or none. An empty cell leaves what is there alone.
 be undone first.
 
 Editors of the project can change rows, in a project whose code is
-[locked](deploying.md) too; viewers can read them and their history. An
-agent's token can't enter rows. Applying runs what reads the table, as any new
+[locked](deploying.md) too, and so can the people
+[given the table](#people-who-arent-editors). Viewers can read the rows and
+their history. An agent's token can't enter rows. Applying runs what reads the table, as any new
 output does.
+
+## People who aren't editors
+
+On a hub where people sign in, a project's owner can give somebody a table to
+fill in without sharing the project: **Share → Tables to fill in**, tick the
+tables, name the person and press **Give**. They must have signed in to the hub
+once. Giving another table later adds to those they have.
+
+They get an email with the link, where the hub [sends email](deploying.md#email),
+and find the table on their hub home page under **Tables to fill in**. It opens
+by itself, at `/p/<project>/?table=<table>`, with the same editor.
+
+| They can | They can't |
+|---|---|
+| see every row, the columns shown beside it from the node in `rows_from`, and that node's name | see any other node, table, view or document, the code or the graph, or which nodes read the table |
+| add, change, delete and paste rows, and undo any save | download or query the table |
+| see the table's history, with who made each change | see any other history of the project |
+| start the runs that follow from what they enter, as any edit does | run anything else, or stop a run |
+
+- **The source node is approved with the table.** If `rows_from` later names
+  another node, they see only what was entered until the owner presses
+  **Allow** in the Share dialog. A change to `show`, or a new column in the
+  same node, needs no approval.
+- **It is theirs alone.** Their agent's token, a share link or a run started
+  for them can't use it.
+- **Taking it back** works at once, from the menu beside their name. The rows
+  they entered stay, under their name.
+- **Tables with a data policy** can't be given: those whose own rows, or whose
+  source's, an app's [data policy](hub.md#app-scoped-reader-access) filters by
+  reader, and those a policy looks up its roles or entitlements in. If a policy
+  comes later, the table closes for them until it is gone.
+
+A viewer of the project who is given a table fills it in from the workbench.
+Giving tables and taking them back is in the hub's
+[audit log](hub.md#audit-log).
 
 ## Overrides
 

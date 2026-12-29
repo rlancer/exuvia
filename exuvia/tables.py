@@ -677,13 +677,14 @@ def _plain(v: Any) -> Any:
 
 def page(
     ws: Workspace, name: str, *, params: dict[str, Any] | None = None, offset: int = 0, limit: int = 100,
-    find: str = "", show: str = "all",
+    find: str = "", show: str = "all", hide_source: bool = False,
 ) -> dict[str, Any]:
     """The table for its editor: how it is declared, where its last save is,
     and a page of rows. Each row has its ``key``, what the node it is about
     says of it (``source``, None when that has no such row) and what was
     entered (``row``, None when nothing was). ``show``: ``all``, ``missing``
-    (nothing entered), ``entered``, or ``unmatched`` (not in the source). Blocking."""
+    (nothing entered), ``entered``, or ``unmatched`` (not in the source).
+    ``hide_source``: without the source's rows. Blocking."""
     if show not in SHOWS:
         raise TableError(f"show is one of {', '.join(SHOWS)}")
     node = table(ws, name)
@@ -699,10 +700,11 @@ def page(
     source: dict[str, Any] | None = None
     got: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]]
     counts: dict[str, int]
-    if spec["rows_from"]:
+    if spec["rows_from"] and not hide_source:
         try:
             columns, got, counts, total = _joined(ws, spec, mine, params, offset, limit, find, show)
-            source = {"node": spec["rows_from"], "columns": columns, "error": None}
+            made = ws.store.last_success(spec["rows_from"], "", include_log=False)
+            source = {"node": spec["rows_from"], "columns": columns, "error": None, "made_at": made.get("finished_at") if made else None}
         except TableError as e:
             source = {"node": spec["rows_from"], "columns": [], "error": str(e)}
         except Exception:  # noqa: BLE001 - what was entered is shown whatever became of the source
@@ -729,6 +731,32 @@ def page(
     }
 
 
+def _beside(spec: dict[str, Any], has: list[str]) -> list[str]:
+    """Which of its source's columns a table shows beside what is entered."""
+    cols = {c["name"]: c for c in spec["columns"]}
+    wanted = spec["show"] or [c for c in has if c in cols and cols[c]["override"]] + [c for c in has if c not in cols]
+    beside = [c for c in dict.fromkeys(wanted) if c not in spec["key"]]
+    return beside if spec["show"] else beside[:SHOW_COLUMNS]
+
+
+def shown_columns(ws: Workspace, spec: dict[str, Any]) -> list[str]:
+    """The source's columns a table shows, as far as is known now. Blocking."""
+    from .outputs import outputs_db
+
+    src = spec["rows_from"]
+    if not src or src not in ws.graph.nodes:
+        return []
+    if spec["show"]:
+        return _beside(spec, spec["show"])
+    con = outputs_db(ws, None, only=[src], include_history=False)
+    try:
+        return _beside(spec, [r[0] for r in con.execute(f"describe select * from {_lit(src)}").fetchall()])
+    except Exception:  # noqa: BLE001 - no such view: it has not run
+        return []
+    finally:
+        con.close()
+
+
 def _words(data: dict[str, Any]) -> str:
     return " ".join(str(v) for v in data.values() if v is not None).lower()
 
@@ -753,12 +781,9 @@ def _joined(
             raise TableError(f"{src} has no table yet") from None
         if missing := [k["name"] for k in keys if k["name"] not in has]:
             raise TableError(f"{src} has no column {', '.join(missing)}")
-        wanted = spec["show"] or [c for c in has if c in cols and cols[c]["override"]] + [c for c in has if c not in cols]
         if gone := [c for c in spec["show"] or [] if c not in has]:
             raise TableError(f"{src} has no column {', '.join(gone)}")
-        beside = [c for c in dict.fromkeys(wanted) if c not in spec["key"]]
-        if not spec["show"]:
-            beside = beside[:SHOW_COLUMNS]
+        beside = _beside(spec, list(has))
 
         def value(c: str) -> str:
             kind = has[c].split("(")[0]
