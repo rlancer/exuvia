@@ -147,7 +147,7 @@ def test_a_table_is_a_push_node_with_typed_columns(tmp_path):
     ("key='id', editable={'id': 'text'}", "besides its key"),
     ("key='id', editable={'id': 'number', 'n': 'text'}", "text, integer or date"),
     ("key='id', editable={'id': 'text', 'n': 'blob'}", "one of text, integer"),
-    ("key='id', editable={'id': 'text', 'n': {'type': 'integer', 'default': 'x'}}", "the default of n: is a whole number"),
+    ("key='id', editable={'id': 'text', 'n': {'type': 'integer', 'default': 'x'}}", "the default of n: must be a whole number"),
     ("key='id', editable={'id': 'text', 'n': {'type': 'text', 'width': 3}}", "unknown settings width"),
     ("key='id', editable={'id': 'text', 'n': {'type': 'number', 'override': True, 'default': 1}}", "takes no default"),
     ("key='id', editable={'id': 'text', 'n': {'type': 'number', 'override': True}, 'n_is_set': 'boolean'}", "two columns would be named n_is_set"),
@@ -221,7 +221,7 @@ def test_a_save_is_whole_or_not_at_all(desk):
     assert r.status_code == 422
     errors = r.json()["detail"]["errors"]
     assert {(e["index"], e["column"]) for e in errors} == {(1, "status"), (1, "exposure"), (2, "theme_id"), (3, "theme_id")}
-    assert next(e for e in errors if e["column"] == "status")["message"] == "is one of pending, reviewed"
+    assert next(e for e in errors if e["column"] == "status")["message"] == "must be one of pending, reviewed"
     assert desk.page()["state"]["revision"] == 0 and desk.row("ai") is None
 
 
@@ -300,6 +300,23 @@ def test_a_batch_is_one_version_and_a_run_keeps_the_one_it_started_on(desk):
     inputs = desk.c.app.state.ws.store.run(run["id"])["inputs"]
     assert inputs["notes"] == used["artifact_id"] != desk.runs()[0]["artifact_id"]
     assert used["receipt"]["table_revision"] == 1
+
+
+def test_publishing_runs_nothing_that_can_only_fail(project):
+    """A new project publishes its empty table by itself: what also reads a node that never ran waits for that node."""
+    write(project, "nodes/alone.sql", "select count(*) as n from notes")
+    write(project, "nodes/after_joined.sql", "select count(*) as n from joined")
+    with TestClient(create_app(project)) as c:
+        d = Desk(c, project)
+        d.applied()
+        until(lambda: [r["status"] for r in d.runs("alone")] == ["success"])
+        d.put("ai", note="hold")
+        d.applied()
+        until(lambda: d.sql("select n from alone") == [[1]])
+        assert d.runs("joined") == [] and d.runs("after_joined") == []
+        d.run("themes")
+        until(lambda: [r["status"] for r in d.runs("after_joined")] == ["success"])
+        assert [r["status"] for r in d.runs("joined")] == ["success"]
 
 
 def test_a_run_makes_the_first_version_of_a_table_it_reads(project, monkeypatch):
@@ -507,7 +524,7 @@ def test_pasted_text_is_checked_before_it_is_saved(desk):
     ]}))["rows"]
     assert [r["status"] for r in got] == ["same", "new", "wrong", "wrong", "wrong", "wrong"]
     assert got[1]["edit"] == {"key": {"theme_id": "gold"}, "base": 0, "set": {"status": "reviewed", "exposure": 1234.5}}
-    assert [r["errors"][0]["message"] for r in got[2:]] == ["is a number", "needs a value", "is the same row as number 2", "is not a column of this table"]
+    assert [r["errors"][0]["message"] for r in got[2:]] == ["must be a number", "needs a value", "is the same row as number 2", "is not a column of this table"]
     assert desk.page()["state"]["revision"] == 1
     ok(desk.send([got[1]["edit"]]))
     assert desk.row("gold")["values"]["exposure"] == 1234.5
@@ -518,7 +535,7 @@ def test_limits(desk, monkeypatch):
     r = desk.send([{"key": {"theme_id": str(i)}, "base": 0, "set": {}} for i in range(3)])
     assert r.status_code == 400 and "up to 2 rows, and this would make 3" in r.json()["detail"]
     r = desk.send([{"key": {"theme_id": "a"}, "base": 0, "set": {"note": "x" * 10_001}}])
-    assert r.json()["detail"]["errors"][0]["message"] == "is up to 10,000 characters"
+    assert r.json()["detail"]["errors"][0]["message"] == "can have up to 10,000 characters"
     monkeypatch.setattr(tables, "MAX_ROW_BYTES", 100)
     r = desk.send([{"key": {"theme_id": "a"}, "base": 0, "set": {"note": "x" * 200}}])
     assert r.status_code == 422 and desk.page()["state"]["revision"] == 0
@@ -567,9 +584,9 @@ def test_a_declaration_the_rows_do_not_fit_loses_none_of_them(desk):
     changed = NOTES.replace('["pending", "reviewed"]', '["pending", "done"]').replace('"note": "text",', "")
     write(desk.root, "nodes/notes.py", changed)
     st = until(lambda: (s := desk.page()["state"])["status"] == "failed" and s)
-    assert st["refused"] and "ai: status is one of pending, done" in st["error"]
+    assert st["refused"] and "ai: status must be one of pending, done" in st["error"]
     p = desk.page()
-    assert p["problems"] == [{"key": {"theme_id": "ai"}, "column": "status", "message": "is one of pending, done"}]
+    assert p["problems"] == [{"key": {"theme_id": "ai"}, "column": "status", "message": "must be one of pending, done"}]
     assert desk.sql("select note, status from notes") == [["hold", "reviewed"]]  # the last version stays
     graph = ok(desk.c.get("/api/project"))
     assert next(x for x in graph["nodes"] if x["name"] == "notes")["state"] == "failed"

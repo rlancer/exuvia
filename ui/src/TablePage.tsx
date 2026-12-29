@@ -24,7 +24,7 @@ import { IconHistory, IconPlus, IconRerun, IconSearch, IconTable } from "./icons
 import { onPageEvent } from "./pageEvents";
 import { newId } from "./presence";
 import { runAllowed } from "./runGate";
-import { changeLines, keyText, pasted, readEntry, rowId, Saver, shownEntry, type Draft } from "./tables";
+import { changeLines, isThere, keyText, pasted, readEntry, rowId, Saver, shownEntry, type Draft } from "./tables";
 import { failed, notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot, statusText } from "./ui/state";
@@ -37,6 +37,11 @@ const FIND_FROM = 12;
 const SETTLE_MS = 300;
 /** Rows of a paste shown before it is saved. */
 const PASTE_SHOWN = 100;
+
+/** A column at least `px` wide, that takes its share of what is left: the narrow ones don't widen with the widest. */
+const share = (px: number) => proportional(px / 100, { minWidth: px });
+/** What a value of each type needs, with the button that resets it. */
+const WIDTHS: Record<EditColumn["type"], number> = { text: 200, integer: 120, number: 120, boolean: 120, date: 200, datetime: 170 };
 
 interface Asked {
   page: number;
@@ -192,11 +197,13 @@ export function EditPane(props: {
 
   const state = table.state;
   const at = where(state, table.apply, saver);
-  const lines: Line[] = table.rows.map((r) => {
-    const id = rowId(r.key);
-    const row = saver.row(id, r.row);
-    return { id, key: r.key, source: r.source, row, draft: saver.draft(id), problems: row === r.row ? (r.row?.problems ?? []) : [] };
-  });
+  const lines: Line[] = table.rows
+    .map((r) => {
+      const id = rowId(r.key);
+      const row = saver.row(id, r.row);
+      return { id, key: r.key, source: r.source, row, draft: saver.draft(id), problems: row === r.row ? (r.row?.problems ?? []) : [] };
+    })
+    .filter(isThere);
   const conflicts = [...saver.drafts].filter(([, d]) => d.now !== undefined);
   // Refused rows that are not on this page: said above the rows, or nobody would know why they aren't saved.
   const elsewhere = [...saver.drafts].filter(([id, d]) => d.errors && !lines.some((l) => l.id === id));
@@ -211,7 +218,7 @@ export function EditPane(props: {
       (k): TableColumn<Line> => ({
         key: `key:${k}`,
         header: k,
-        width: proportional(1, { minWidth: 120 }),
+        width: share(160),
         renderCell: (l) => (
           <Text weight="medium" maxLines={2} xstyle={styles.words}>
             {shownEntry(l.key[k])}
@@ -226,7 +233,7 @@ export function EditPane(props: {
         (c): TableColumn<Line> => ({
           key: `source:${c.name}`,
           header: c.name,
-          width: proportional(1, { minWidth: 110 }),
+          width: share(/CHAR|TEXT|STRING/i.test(c.type) ? 130 : 100),
           renderCell: (l) => (
             <Text color="secondary" maxLines={2}>
               {l.source ? shownEntry(l.source[c.name]) : ""}
@@ -238,7 +245,7 @@ export function EditPane(props: {
       (c): TableColumn<Line> => ({
         key: `entered:${c.name}`,
         header: c.help ? <span title={c.help}>{c.name}</span> : c.name,
-        width: proportional(c.type === "text" && !c.choices ? 2 : 1, { minWidth: c.type === "date" || (c.type === "text" && !c.choices) ? 200 : 150 }),
+        width: share(c.choices ? 140 : WIDTHS[c.type]),
         renderCell: (l) => <Cell column={c} line={l} saver={saver} canEdit={canEdit} from={about?.node ?? null} />,
       }),
     ),

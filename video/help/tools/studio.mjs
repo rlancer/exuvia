@@ -210,6 +210,7 @@ export class Studio {
     await context.addInitScript(CURSOR);
     if (label) {
       await context.addInitScript((text) => {
+        if (window !== window.top) return; // a view in the page is not a window of its own
         const put = () => {
           if (document.getElementById("__helpWindow") || !document.body) return;
           const tag = document.createElement("div");

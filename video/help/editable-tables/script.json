@@ -1,0 +1,26 @@
+{
+  "title": "Editable tables",
+  "docs": "editable-tables",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, who narrates the films too. The figures are the ones shop/nodes/complaints.py has, and video.mjs stops a take that shows others.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "What the data can't tell you", "pad": 0.5, "text": "Some things aren't in your data. Somebody just knows them. Here's where they write them down."},
+    {"id": "board", "pad": 0.5, "text": "This is a small shop's list of complaints, and what a model thinks each one costs a month. But what will they fix? That's for people to decide."},
+    {"id": "code", "chapter": "Declare the columns", "pad": 0.5, "text": "So, give them a table. It's a node with no code in it. You say which rows it's about, and which columns people fill in."},
+    {"id": "open", "pad": 0.4, "text": "Open the table, and every complaint is already there, waiting for an answer."},
+    {"id": "fill", "chapter": "Fill it in", "pad": 0.4, "text": "The chipped mugs? We'll fix those. And a note, to say how. There's no save button. A few seconds later, it's applied."},
+    {"id": "lit", "pad": 0.7, "text": "And the chart has it. One fix, nineteen hundred dollars a month."},
+    {"id": "correct", "chapter": "Correct a number", "pad": 0.4, "text": "You can correct the model, too. It says the teapot lids cost four hundred and twenty. Ana knows it's more like twenty-six hundred. The estimate isn't lost. One click brings it back."},
+    {"id": "top", "pad": 0.7, "text": "And straight to the top it goes."},
+    {"id": "paste", "chapter": "Paste from a spreadsheet", "pad": 0.4, "text": "Already have some answers in a spreadsheet? Paste them in. Every row is checked before anything is saved, and this one has a typo."},
+    {"id": "saved", "pad": 0.5, "text": "Put it right, and save all three."},
+    {"id": "left", "pad": 0.6, "text": "Not filled in shows what's left. Three to go."},
+    {"id": "both", "chapter": "Two people, one row", "pad": 0.4, "text": "Now, Ben is writing a note about the wrong colours. But Ana got there first."},
+    {"id": "choose", "pad": 0.6, "text": "Nothing is overwritten. Ben sees both, and picks one."},
+    {"id": "history", "chapter": "Who changed what", "pad": 0.7, "text": "And every change is in the history, with who made it. If one was a mistake, undo it."},
+    {"id": "final", "pad": 0.8, "text": "So there's your list. The model's numbers, and what your people know, in one place."},
+    {"id": "outro", "pad": 0.8, "text": "What do your people know?"}
+  ]
+}

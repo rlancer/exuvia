@@ -11,6 +11,9 @@ export const rowId = (key: EnteredRow) => JSON.stringify(Object.keys(key).sort()
 /** A row's key as a person says it. */
 export const keyText = (key: EnteredRow) => Object.values(key).map(String).join(", ");
 
+/** Whether there is still a row to show: one that was deleted, and that the source hasn't either, is gone. */
+export const isThere = (l: { source: unknown; row: unknown; draft: unknown }) => !!(l.source || l.row || l.draft);
+
 /** A value as it is shown, and typed. */
 export function shownEntry(v: unknown): string {
   if (v === null || v === undefined) return "";
@@ -27,13 +30,13 @@ export function readEntry(col: Pick<EditColumn, "type">, text: string): { value:
   if (!t) return { value: null };
   if (col.type === "integer" || col.type === "number") {
     const n = /^[+-]?(\d+|\d{1,3}(,\d{3})+)?(\.\d*)?(e[+-]?\d+)?$/i.test(t) && /\d/.test(t) ? Number(t.replace(/,/g, "")) : NaN;
-    if (!Number.isFinite(n)) return { error: "is a number" };
-    if (col.type === "integer" && !Number.isSafeInteger(n)) return { error: "is a whole number" };
+    if (!Number.isFinite(n)) return { error: "must be a number" };
+    if (col.type === "integer" && !Number.isSafeInteger(n)) return { error: "must be a whole number" };
     return { value: n };
   }
   if (col.type === "datetime") {
     const m = /^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d(?::\d\d)?))?$/.exec(t);
-    return m && !Number.isNaN(Date.parse(m[1])) ? { value: `${m[1]}T${m[2] ?? "00:00"}` } : { error: "is a date and time, as 2027-01-31 09:30" };
+    return m && !Number.isNaN(Date.parse(m[1])) ? { value: `${m[1]}T${m[2] ?? "00:00"}` } : { error: "must be a date and time, as 2027-01-31 09:30" };
   }
   return { value: text };
 }

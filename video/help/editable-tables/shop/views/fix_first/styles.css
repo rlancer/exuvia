@@ -1,0 +1,17 @@
+/* The page's theme variables follow exuvia's light and dark mode. */
+main { box-sizing: border-box; height: 100vh; min-height: 440px; padding: 20px 26px; display: flex; flex-direction: column; gap: 14px; font-family: var(--sans); color: var(--text); }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+h1 { margin: 0; font-size: 36px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+header p { margin: 0; color: var(--muted); font-size: 15px; }
+section { position: relative; flex: 1; min-height: 0; }
+.row { position: absolute; left: 0; right: 0; height: calc(100% / var(--count)); top: calc(100% / var(--count) * var(--rank)); display: grid; grid-template-columns: 230px minmax(0, 1fr) 62px; align-items: center; gap: 14px; transition: top 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.name { font-size: 14.5px; line-height: 1.25; }
+.name small { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.track { display: flex; align-items: center; gap: 10px; }
+.bar { height: 22px; width: calc((100% - 64px) * var(--share)); border-radius: 4px; background: color-mix(in srgb, var(--muted) 45%, transparent); transition: width 0.9s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.5s; }
+.cost { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tag { justify-self: start; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.fix .bar { background: var(--accent); }
+.fix .tag { color: var(--accent); }
+.fix .cost { color: var(--text); }
+.ignore { opacity: 0.45; }
