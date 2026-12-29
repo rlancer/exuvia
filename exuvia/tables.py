@@ -703,8 +703,11 @@ def page(
         try:
             columns, got, counts, total = _joined(ws, spec, mine, params, offset, limit, find, show)
             source = {"node": spec["rows_from"], "columns": columns, "error": None}
-        except Exception as e:  # noqa: BLE001 - what was entered is shown whatever became of the source
-            source = {"node": spec["rows_from"], "columns": [], "error": str(e) if isinstance(e, TableError) else f"{type(e).__name__}: {e}"}
+        except TableError as e:
+            source = {"node": spec["rows_from"], "columns": [], "error": str(e)}
+        except Exception:  # noqa: BLE001 - what was entered is shown whatever became of the source
+            log.warning("could not read %s for the table %s", spec["rows_from"], name, exc_info=True)
+            source = {"node": spec["rows_from"], "columns": [], "error": "Its rows couldn't be read: the server's log says why."}
     if source is None or source["error"]:
         key = {c["name"]: c for c in spec["columns"]}
         keyed = sorted(((json.loads(r["row_key"]), r) for r in mine), key=lambda kr: tuple(kr[0][k] for k in key if k in spec["key"]))

@@ -465,6 +465,13 @@ def test_a_source_with_a_key_on_many_rows_and_one_that_has_not_run(desk):
     desk.put("ai", note="x")
     write(desk.root, "nodes/notes.py", NOTES.replace('"themes"', '"nowhere"'))
     p = until(lambda: (p := desk.page())["source"]["error"] and p)
+    write(desk.root, "nodes/notes.py", NOTES)
+    until(lambda: not desk.page()["source"]["error"])
+    with pytest.MonkeyPatch.context() as m:  # what went wrong inside is for the log, not the page
+        m.setattr(tables, "_joined", lambda *a: (_ for _ in ()).throw(OSError("/srv/secret/path")))
+        broken = desk.page()
+    assert "couldn't be read" in broken["source"]["error"] and "secret" not in json.dumps(broken)
+    assert [r["key"]["theme_id"] for r in broken["rows"]] == ["ai"]
     assert "no node named nowhere" in p["source"]["error"] and [r["key"]["theme_id"] for r in p["rows"]] == ["ai"]
 
 

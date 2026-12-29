@@ -47,7 +47,8 @@ export function newId(): string {
   } catch {
     /* not a secure context */
   }
-  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+  // Unlike randomUUID, there on a page served over plain http too.
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** This tab's own id. */
