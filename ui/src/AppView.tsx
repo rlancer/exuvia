@@ -42,8 +42,11 @@ import type { Params } from "./views/protocol";
 import { busy, projectOpener, Refreshing, useLiveRefresh, ViewFrame, ViewOpenContext, ViewPageContext, workbenchLinks, type ViewPage } from "./views/frame";
 import { ParamBar, paramsState, useParamChange } from "./views/params";
 import { useScreen } from "./onScreen";
-import { publishPageEvent } from "./pageEvents";
+import { onPageEvent, publishPageEvent } from "./pageEvents";
 import { useAwake } from "./awake";
+
+/** How long after an edit the app asks for new outputs often: it is applied after a few seconds, then what reads it runs. */
+const EDITED_POLL_FOR_MS = 45_000;
 
 const SidePanel = lazy(() => import("./AgentPanel").then((m) => ({ default: m.SidePanel })));
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
@@ -207,6 +210,16 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
     else if (asked.current) corner.current?.querySelector("button")?.focus();
   }, [asking]);
 
+  // Somebody with only the app who fills in one of its tables: what reads it runs in a moment, and they wait to see it.
+  const [edited, setEdited] = useState(0);
+  useEffect(() => onPageEvent((e) => e.type === "edited" && setEdited(Date.now())), []);
+  useEffect(() => {
+    if (!edited) return;
+    const t = window.setTimeout(() => setEdited(0), EDITED_POLL_FOR_MS);
+    return () => clearTimeout(t);
+  }, [edited]);
+  const waits = refreshing.length + (edited ? 1 : 0);
+
   // Anonymous share-link app views poll GET /api/project with ETag / 304 while awake.
   useEffect(() => {
     if (updateMode !== "poll") return;
@@ -225,12 +238,12 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
       slept.current = false;
       check();
     }
-    const timer = window.setInterval(check, pollIntervalMs(refreshing.length));
+    const timer = window.setInterval(check, pollIntervalMs(waits));
     return () => {
       live = false;
       window.clearInterval(timer);
     };
-  }, [awake, updateMode, overrides, refreshing.length, pollProject]);
+  }, [awake, updateMode, overrides, waits, pollProject]);
 
   const refreshNow = useCallback(async () => {
     try {

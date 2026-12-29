@@ -25,7 +25,8 @@ import { IconHistory, IconPlus, IconRerun, IconSearch, IconTable } from "./icons
 import { onPageEvent } from "./pageEvents";
 import { newId } from "./presence";
 import { runAllowed } from "./runGate";
-import { changeLines, isThere, keyText, pasted, readEntry, rowId, Saver, shownEntry, type Draft } from "./tables";
+import { changeLines, isThere, keyText, readEntry, rowId, shownEntry } from "./entries";
+import { pasted, Saver, type Draft } from "./tables";
 import { failed, notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot, statusText } from "./ui/state";

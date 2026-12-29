@@ -58,6 +58,7 @@ headlessly or iframe the UI:
 | `GET /api/tables/{name}/changes?before=&key=` | every save, newest first, with who made it and each row `before` and `after`; `key` (JSON) for one row |
 | `POST /api/tables/{name}/revert` | `{request_id, revision}`: undo one save, as a new one; 409 when a row it changed was changed again since |
 | `POST /api/tables/{name}/publish` | apply what is saved now; answers the `state` |
+| `/api/views/{view}/tables/{name}`, and its `/changes`, `/rows`, `/revert`, `/publish` | the same for a view, which reaches only the tables in its `edits` |
 | `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh, `already_running` what a run already going brings up to date (`{node: run id}`); with `wait`, reports as `POST /api/run` does |
 | `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP. `topics` names its parts, `?topic=` returns one of them, and `brief` is the few lines an MCP client gets as it connects |

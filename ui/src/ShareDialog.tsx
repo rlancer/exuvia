@@ -67,7 +67,7 @@ const EXPIRY: { label: string; days: number | null }[] = [
 ];
 
 /** A view, as Share offers it to open as an app. */
-type ViewRef = { name: string; title?: string | null };
+type ViewRef = { name: string; title?: string | null; /** The editable tables people change in it. */ edits?: string[] };
 
 const looksLikeEmail = (s: string) => /^[^\s@]+@[^\s@]+$/.test(s.trim());
 
@@ -708,6 +708,8 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
     load();
   }, [load]);
 
+  const edits = props.views.find((v) => v.name === view)?.edits;
+
   const toggleRead = (node: string, on: boolean) => {
     setSelectedReads((cur) => (on ? [...new Set([...cur, node])] : cur.filter((x) => x !== node)));
   };
@@ -842,6 +844,11 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
             value={view}
             onChange={(v) => v && setView(v)}
           />
+        )}
+        {!!edits?.length && (
+          <Text type="supporting" color="secondary">
+            {`People can fill in ${edits.join(", ")} in this app. A reader sees the app either way, but can do that only when you also give them ${edits.length === 1 ? "the table" : "the tables"}, under Tables to fill in.`}
+          </Text>
         )}
         {err && <Banner status="error" title={err} />}
         {info?.broader_access?.has_broader_access && (

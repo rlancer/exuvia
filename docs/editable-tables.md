@@ -119,6 +119,90 @@ A viewer of the project who is given a table fills it in from the workbench.
 Giving tables and taking them back is in the hub's
 [audit log](hub.md#audit-log).
 
+## In your own app
+
+People can fill a table in without seeing the workbench: in a
+[view](views.md), beside the charts that follow from it. Name the table in
+`edits` in its `view.json`:
+
+```json
+{ "reads": ["book"], "edits": ["theme_notes"] }
+```
+
+`<EditableTable>` is the editor of the workbench's Data tab in the view's own
+colours: a line for each row of the source, values saved as they are entered,
+what is wrong beside the field, both versions when two people changed one row,
+filters, adding a row, and the history with **Undo**. It doesn't paste rows.
+
+```tsx
+import { EditableTable } from "exuvia";
+
+<EditableTable table="theme_notes" columns={["name", "status", "note"]} labels={{ name: "Theme" }} />
+```
+
+`columns` picks and orders the columns, the source's and those entered;
+`labels` are their names on screen; `pageSize` (50), `show` (`"missing"` to
+start with what is left to do), `isBare` (without the line above the rows),
+`className` and `style`.
+
+`useEditable` is the same table for controls of your own:
+
+```tsx
+import { useEditable } from "exuvia";
+
+export default function Review() {
+  const notes = useEditable("theme_notes", { show: "missing" });
+  if (notes.error) return <p>{notes.error}</p>;
+  return notes.rows.map((row) => (
+    <article key={String(row.key.theme_id)}>
+      <h3>{String(row.source?.name)}</h3>
+      {notes.canEdit && (
+        <button
+          onClick={async () => {
+            const done = await notes.save(row, { status: "reviewed" });
+            if (done.conflict) alert(`${done.row?.updated_by} changed it first`);
+            else if (done.errors) alert(Object.values(done.errors).join(", "));
+          }}
+        >
+          Reviewed
+        </button>
+      )}
+    </article>
+  ));
+}
+```
+
+| | |
+|---|---|
+| `rows` | a page of rows: `key`, `source` (what the node in `rows_from` says of it, or null), `values` (what was entered; a column nobody filled in isn't there), `revision` (0: nothing entered), `updatedAt`, `updatedBy`, `problems` |
+| `useEditable(table, {find, show, limit, offset})` | which rows: with these words, `"all"`, `"missing"`, `"entered"` or `"unmatched"`, 100 to a page (500 at most). `total` and `counts` say how many there are |
+| `canEdit` | whether the person looking may change rows: hide what would |
+| `save(row, values)` | change values of a row; `row` is one of `rows`, or a key (`{theme_id: "ai"}`) |
+| `add(values)` | a new row, its key among the values; `conflict` when there is one already |
+| `saveAll([{row, values}, …])` | several at once, each saved or refused by itself |
+| `clear(row, columns)` | take values away: an override goes back to the source's |
+| `remove(row)` | take away all that was entered for a row. Deleting more than one row at once makes the page ask first |
+| `history({row, before})`, `undo(revision)` | every save with who made it; put one back |
+| `state`, `applyNow()` | `applied`, `publishing`, `waiting` or `failed`, as [in the editor](#the-editor); apply now, for `apply="manual"` |
+| `columns`, `key`, `source`, `loading`, `error`, `saving`, `reload()` | how the table is declared, and where reading and saving are |
+
+Each save answers `{ok, row}`, or `{ok: false}` with `errors` by column (`""`
+for the row), or `conflict` and the `row` as somebody else left it: nothing of
+theirs is written over, and saving again puts yours in its place.
+
+- **Who can.** An editor of the project, or somebody
+  [given the table](#people-who-arent-editors). Someone who
+  has [only the app](hub.md#app-scoped-reader-access) needs the table as well.
+  The server decides, whatever the view shows.
+- **Saved under their name.** The page saves, for the person looking, once they
+  have clicked or typed in the view: a view can't save anything as it opens.
+  There is no question at each save.
+- **What reads the table follows** a few seconds later, and the view's
+  `useTable` and `useQuery` with it.
+- In a timeline post, the agent's chat and a [published view](publish-views.md)
+  the rows can't be changed, or shown this way: read the table with `useTable`
+  there.
+
 ## Overrides
 
 A column with `override` corrects a value the source already has. The editor
@@ -169,4 +253,5 @@ database have. A code export, a copy of a project and a git mirror have the
 declaration and none of the rows.
 
 Everything the editor does is in the [HTTP API](http-api.md), under
-`/api/tables`.
+`/api/tables`. The tables a view names in `edits` are also under
+`/api/views/{view}/tables`.

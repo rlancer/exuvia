@@ -52,6 +52,10 @@ import {
 } from "./protocol";
 import { createDocumentViewer, registerDocumentRenderer, resolveFileId } from "./DocumentViewer";
 
+import { createUseEditable, type Editable, type EditableOptions, type EditableRow, type RowRef } from "./editable";
+import { createEditableTable, type EditableTableProps } from "./EditableTable";
+import type { RowOutcome } from "./protocol";
+
 export { registerDocumentRenderer };
 
 export type {
@@ -61,6 +65,12 @@ export type {
   ConnectOutcome,
   ConnectResult,
   DocText,
+  Editable,
+  EditableOptions,
+  EditableRow,
+  EditableTableProps,
+  RowOutcome,
+  RowRef,
   SearchHit,
   SearchOptions,
   SearchResult,
@@ -91,11 +101,13 @@ export type {
 type Call = <M extends Method>(method: M, args: RequestArgs[M]) => Promise<ResultOf[M]>;
 
 interface State {
-  view: { name: string; title: string; reads: string[]; docs: string[]; actions: string[] };
+  view: { name: string; title: string; reads: string[]; edits: string[]; docs: string[]; actions: string[] };
   params: ParamsState;
   dark: boolean;
   /** Per read node, bumped when its output is replaced. */
   versions: Record<string, number>;
+  /** Per editable table, bumped when somebody changed it or its edits were applied. */
+  tables: Record<string, number>;
   /** Bumped when an OAuth integration connect succeeds so `useIntegrations()` reloads. */
   integrationsVersion: number;
   /** Read nodes being re-run (a live node refreshing as the view opened, or any run). */
@@ -139,10 +151,11 @@ function tellContext(): void {
 
 let call: Call = () => Promise.reject(new Error("The view runtime is not connected."));
 let state: State = {
-  view: { name: "", title: "", reads: [], docs: [], actions: [] },
+  view: { name: "", title: "", reads: [], edits: [], docs: [], actions: [] },
   params: { params: {}, specs: [] },
   dark: false,
   versions: {},
+  tables: {},
   integrationsVersion: 0,
   refreshing: [],
   runs: {},
@@ -167,7 +180,7 @@ export const internal = {
   connect(fn: Call, view: ViewBundle, params: ParamsState, dark: boolean, refreshing: string[] = [], session: ViewSession = NO_SESSION) {
     call = fn;
     set({
-      view: { name: view.name, title: view.title, reads: view.reads, docs: view.docs ?? [], actions: view.actions ?? [] },
+      view: { name: view.name, title: view.title, reads: view.reads, edits: view.edits ?? [], docs: view.docs ?? [], actions: view.actions ?? [] },
       params,
       dark,
       integrationsVersion: 0,
@@ -200,6 +213,9 @@ export const internal = {
     nodes.forEach((n) => (versions[n] = (versions[n] ?? 0) + 1));
     set({ versions, params });
     changeListeners.forEach((l) => l(nodes));
+  },
+  tablesChanged(tables: string[]) {
+    set({ tables: { ...state.tables, ...Object.fromEntries(tables.map((t) => [t, (state.tables[t] ?? 0) + 1])) } });
   },
   theme(dark: boolean) {
     set({ dark });
@@ -534,7 +550,7 @@ export function useAgentContext(context: AgentContext | null): void {
   }, [id, said]);
 }
 
-/** The view's name, title, reads, docs and actions. */
+/** The view's name, title, reads, edits, docs and actions. */
 export function useView(): State["view"] {
   return useStore().view;
 }
@@ -656,6 +672,22 @@ export function ExternalLink(props: {
     err ? createElement("span", { role: "alert", style: { marginLeft: 6, color: "var(--failed)", fontSize: 12 } }, err) : null,
   );
 }
+
+/**
+ * An editable table, to show and change your own way: `const notes =
+ * useEditable("theme_notes")`, then `notes.rows` and
+ * `notes.save(row, { status: "reviewed" })`. The table is named in `edits` in
+ * the view.json; rows are saved as the person looking, who has to have
+ * clicked or typed in the view, by the page and only if `notes.canEdit`.
+ * Each save says what became of it (`ok`, `errors`, `conflict`).
+ */
+export const useEditable = createUseEditable({
+  call: (method, args) => call(method, args),
+  useVersion: (table) => useStore().tables[table] ?? 0,
+});
+
+/** The ready-made editor of an editable table: `<EditableTable table="theme_notes" />`. */
+export const EditableTable = createEditableTable(useEditable);
 
 /** Metadata for a versioned source file produced by a declared read node (#737). */
 export function fileMeta(file: SourceFileRef): Promise<SourceFileMeta> {
