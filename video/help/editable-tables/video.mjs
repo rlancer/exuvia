@@ -1,8 +1,8 @@
 /**
  * Editable tables: Ana fills in what the shop decided about each complaint,
  * corrects a cost the model got wrong and pastes the rest from a spreadsheet,
- * and the chart follows each time. Cleo, who isn't on the project, is given
- * the one table and fills in a row. Ben changes a row that Ana changed first
+ * and the chart follows each time. Cleo, who has only the chart as an app, is
+ * given the one table and fills in a row there. Ben changes a row that Ana changed first
  * and is asked which to keep; the history has it all.
  *
  * Everything on screen is real: `exuvia hub` with EXUVIA_AUTH=headers (hub.mjs),
@@ -154,10 +154,15 @@ export default async function film(s, { stage }) {
   });
 
   // ---- somebody who isn't on the project -----------------------------------------------------------
-  const cleo = await s.newPage(`${HUB}/`, { context: cleoWindow });
+  const cleo = await s.newPage(`${HUB}/p/homeware/?app=fix_first`, { context: cleoWindow });
+  const app = cleo.locator("iframe").first().contentFrame();
+  await app.getByText("Parcel left in the rain").waitFor();
   await s.beat("give", async () => {
     await s.hover(ana.getByText("Parcel left in the rain", { exact: true }), 0.8, { on: "parcels" });
-    await s.said("Under Share", { lead: 1 });
+    await s.said("She has this", { lead: 0.3 });
+    await s.show(cleo);
+    await s.said("under Share", { lead: 0.9 });
+    await s.show(ana);
     await s.click(button(ana, "Share"), { on: "Share" });
     const share = ana.getByRole("dialog");
     const who = share.getByRole("combobox", { name: "Who fills them in" });
@@ -170,28 +175,27 @@ export default async function film(s, { stage }) {
     await s.wait(1);
   });
   await cleo.reload();
-  await cleo.getByRole("link", { name: /decisions/ }).waitFor();
+  const decide = app.getByRole("group", { name: "What to do about Parcel left in the rain" }).getByRole("button", { name: "fix" });
+  await decide.waitFor();
   await s.show(cleo);
   await s.beat("home", async () => {
-    await s.click(cleo.getByRole("link", { name: /decisions/ }), { on: "And it's all" });
-    await cell(cleo, "note", "Parcel").waitFor();
-    await s.wait(0.6);
+    await s.hover(decide, 1.2, { on: "in the app" });
   });
   await s.beat("cleo", async () => {
-    await s.click(cleo.getByRole("combobox", { name: "decision of Parcel left in the rain" }), { on: "picks" });
-    await s.click(cleo.getByRole("option", { name: "fix", exact: true }), { on: "fix" });
-    await s.click(cell(cleo, "note", "Parcel"), { on: "says how" });
+    await s.click(decide, { on: "picks fix" });
+    const how = app.getByRole("textbox", { name: "How to fix Parcel left in the rain" });
+    await how.waitFor({ timeout: 30000 });
+    await s.click(how, { on: "says how" });
     await s.type("Waterproof bags", { cps: 14 });
     await s.press("Enter");
-    await applied(cleo);
-    await s.wait(0.5);
+  });
+  await s.beat("follows", async () => {
+    await app.getByRole("heading", { name: "$6,900", exact: true }).waitFor({ timeout: 30000 });
+    await app.getByText("Waterproof bags").waitFor({ timeout: 30000 });
+    await s.hover(app.getByText("Waterproof bags"), 1, { dx: 0.9 });
   });
   await ana.getByRole("dialog").getByRole("button", { name: "Done" }).click();
   await s.show(ana);
-  await s.beat("follows", async () => {
-    await board("$6,900");
-    await s.hover(chart.getByText("Waterproof bags"), 1, { dx: 0.9 });
-  });
   await top(ana, "Data").click();
 
   // ---- two people ----------------------------------------------------------------------------------
