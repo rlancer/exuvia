@@ -146,23 +146,58 @@ nodes without becoming a full project editor, a project owner can grant
 
 ## Incremental key retraction
 
-A keyed push node (`push=True, key=[...]`) can retract specific records
-without re-uploading the entire table:
+A keyed merge push node — one that declares `push=True`, `partition_by`,
+`key`, and `merge=True` — can retract specific records without re-uploading
+the entire table:
+
+```python
+@exuvia.node(push=True, partition_by="day", key=["id"], merge=True)
+def model_scores():
+    ...
+```
+
+Each retraction entry must include the `partition_by` column and every `key`
+column (and no other columns, with no nulls):
 
 ```python
 exuvia.retract(
     "https://exuvia.example.com/p/research",
     "model_scores",
-    [{"id": "rec_104"}, {"id": "rec_109"}],
+    [
+        {"day": "2026-11-20", "id": "rec_104"},
+        {"day": "2026-11-20", "id": "rec_109"},
+    ],
     note="vendor correction",
 )
 ```
 
 ```bash
 exuvia push model_scores --retract retracted_keys.json --url https://exuvia.example.com/p/research
+# or pass individual keys inline:
+exuvia push model_scores --retract-key day=2026-11-20,id=rec_104 --url https://exuvia.example.com/p/research
 ```
 
-Over HTTP, call `POST /api/nodes/{name}/retract` with `{"keys": [...], "params": {...}, "note": "..."}` (or pass `?retract=` alongside a push to upsert and retract in one run). Each push or retraction returns a `receipt` (`inserted`, `updated`, `retracted`, `active_rows`). Retracted keys disappear from the active output while prior runs stay in history; to reverse a mistaken withdrawal, push the key again.
+(`exuvia.retract` and `--retract` accept a `.json`, `.csv`, or `.parquet` file
+containing the partition and key columns; in Python, `keys` may also be a list
+of dicts or a DataFrame. To upsert and retract in one run, pass `retract=` to
+`exuvia.push(...)` or give both a data file and `--retract` / `--retract-key`
+on the CLI.)
+
+Over HTTP, call `POST /api/nodes/{name}/retract` with
+`{"keys": [...], "params": {...}, "note": "...", "cascade": true}` (optionally
+with `"drop_partitions": [...]` or `"upsert_parquet_b64": "..."`), or pass
+`?retract=` alongside a `POST /api/nodes/{name}/push` body to upsert and
+retract in one run. Each push or retraction returns a `receipt` with its row
+and partition counts (`upserted_rows`, `retracted_keys_requested`,
+`retracted_rows`, `total_rows`, `changed_partitions`, `removed_partitions`,
+and `changed`, alongside `run_id`, `node`, `artifact_id`, `submitted_by`, and
+`submitted_at`). Retracting an already-absent key is a no-op
+(`receipt.retracted_rows` is `0`, `receipt.changed` is `false`, and nothing
+downstream cascades); retracting the last row in a partition removes that
+partition (listed in `receipt.removed_partitions`); updating and retracting
+the same key in one push fails with `422`. Retracted keys disappear from the
+active output while prior runs stay in history; to reverse a mistaken
+withdrawal, push the key again.
 
 ## Dropping partitions
 

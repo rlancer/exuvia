@@ -208,6 +208,26 @@ def build_default_description(summary: str, docs: str | None) -> str:
     return "\n\n".join(parts)
 
 
+CHAPTER_START_RE = re.compile(r"^(?:0:00|00:00|0:00:00|00:00:00)\s+\S")
+CHAPTER_LINE_RE = re.compile(r"^(?:\d{1,2}:)?\d{1,2}:\d{2}\s+\S")
+
+
+def extract_chapters(description: str) -> str | None:
+    """Extract a YouTube chapters block starting at 0:00 from a description, if present."""
+    lines = description.splitlines()
+    for i, line in enumerate(lines):
+        if CHAPTER_START_RE.match(line.strip()):
+            block = [line.strip()]
+            for nxt in lines[i + 1 :]:
+                stripped = nxt.strip()
+                if CHAPTER_LINE_RE.match(stripped):
+                    block.append(stripped)
+                else:
+                    break
+            return "\n".join(block)
+    return None
+
+
 def append_chapters(description: str, chapters_text: str) -> str:
     chapters = chapters_text.strip()
     if not chapters:
@@ -215,9 +235,34 @@ def append_chapters(description: str, chapters_text: str) -> str:
     if chapters in description:
         return description
     # Avoid duplicating chapters if timestamps starting at 0:00 are already included.
-    if re.search(r"(?m)^0:00\s+\S", description):
+    if extract_chapters(description):
         return description
     return f"{description.rstrip()}\n\n{chapters}" if description.strip() else chapters
+
+
+def resolve_update_chapters(
+    form: dict[str, Any],
+    live_description: str,
+    *,
+    no_chapters: bool = False,
+) -> tuple[str, str]:
+    """Keep live YouTube chapters on --update when no local chapters file is present,
+    unless --no-chapters was passed. Returns (description, human_status)."""
+    desc = str(form["description"])
+    live_chapters = extract_chapters(live_description)
+    if no_chapters:
+        if live_chapters and not extract_chapters(desc):
+            count = len(live_chapters.splitlines())
+            return desc, f"removing {count} live chapters (--no-chapters)"
+        return desc, "none (--no-chapters)"
+    if form.get("chapters"):
+        return desc, f"from {form['chapters']}"
+    if extract_chapters(desc):
+        return desc, "inline in description"
+    if live_chapters:
+        count = len(live_chapters.splitlines())
+        return append_chapters(desc, live_chapters), f"kept {count} live chapters from YouTube"
+    return desc, "none (no local chapters file and none on live video)"
 
 
 def load_form(name: str, args: argparse.Namespace) -> dict[str, Any]:
@@ -714,10 +759,17 @@ def change_existing(form: dict[str, Any], args: argparse.Namespace) -> None:
         return
 
     if args.update:
-        print(f"Update {vid}:\n  {current['snippet']['title']}\n  -> {form['title']}")
+        desc, chapter_status = resolve_update_chapters(
+            form, current["snippet"].get("description", ""), no_chapters=args.no_chapters
+        )
+        updated_form = {**form, "description": desc}
+        problems = validate_form(updated_form)
+        if problems:
+            sys.exit("Cannot update:\n  - " + "\n  - ".join(problems))
+        print(f"Update {vid}:\n  {current['snippet']['title']}\n  -> {updated_form['title']}\n  Chapters: {chapter_status}")
         if not args.yes and input("Send title, description, tags and category? Type yes: ").strip().lower() != "yes":
             sys.exit("Nothing changed.")
-        yt.videos().update(part="snippet", body={"id": vid, "snippet": snippet_body(form)}).execute()
+        yt.videos().update(part="snippet", body={"id": vid, "snippet": snippet_body(updated_form)}).execute()
         print("Updated.")
         return
 
@@ -758,7 +810,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--tags", help="comma-separated tags")
     ap.add_argument("--category", help=f"YouTube category ID (default: {CATEGORY_SCIENCE_TECH}, Science & Technology)")
     ap.add_argument("--chapters", help="chapters text file to append to description (default: sibling `<stem>-chapters.txt`)")
-    ap.add_argument("--no-chapters", action="store_true", help="do not append a chapters file")
+    ap.add_argument("--no-chapters", action="store_true", help="do not append a chapters file (and on --update, drop any live chapters)")
     ap.add_argument("--captions-file", help="path to .srt captions file (default: sibling `<stem>.srt`)")
     ap.add_argument("--no-captions", action="store_true", help="skip uploading captions")
     ap.add_argument("--thumbnail", help="path to JPEG/PNG thumbnail (default: `site/src/assets/videos/<name>.jpg`)")
@@ -833,6 +885,20 @@ def main(argv: list[str] | None = None) -> None:
                 else f"set visibility to {'public' if args.publish else args.set_privacy} on"
             )
             print(f"Would {action} {form['video_id'] or '<missing --video-id>'}: {form['title']}")
+            if args.update:
+                print(f"  Description: {len(form['description'])} chars")
+                if args.no_chapters:
+                    ch_note = "none (--no-chapters; any live chapters on YouTube will be removed)"
+                elif form["chapters"]:
+                    ch_note = str(form["chapters"])
+                elif extract_chapters(form["description"]):
+                    ch_note = "inline in description"
+                else:
+                    ch_note = (
+                        "none found locally (will keep live chapters from YouTube; "
+                        "pass --chapters <file> to replace or --no-chapters to remove)"
+                    )
+                print(f"  Chapters:    {ch_note}")
             if args.captions:
                 print(f"  Captions:  {form['captions'] or 'none found'}")
             if args.set_thumbnail:
