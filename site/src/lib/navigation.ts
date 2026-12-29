@@ -29,7 +29,7 @@ export const menus: Menu[] = [
       ["Platform overview", "/product/"],
       ...Object.entries(products).map(([slug, name]): [string, string] => [name, `/product/${slug}/`]),
       ["Move an app to a hub", "/product/teams/#move"],
-      ["Deploy for $0", "/docs/deploy-free/"],
+      ["Deploy without a server", "/docs/deploy-free/"],
       ["All features", "/features/"],
     ],
   },

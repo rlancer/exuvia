@@ -466,7 +466,7 @@ export default function App() {
                 </a>
               )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/nyc_taxi">Read the source</a>
-              <a href="https://exuvia.run/docs/deploy-free/">Publish one like it for $0</a>
+              <a href="https://exuvia.run/docs/deploy-free/">Publish one like it</a>
             </p>
             <h3>What is measured, and what is drawn in</h3>
             <p className="quiet">

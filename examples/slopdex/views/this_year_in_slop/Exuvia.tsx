@@ -77,7 +77,7 @@ export function Made({ projects }: { projects: string }) {
           Read the source
         </a>
         <a className="button" href="https://exuvia.run/docs/deploy-free/">
-          Publish one like it for $0
+          Publish one like it
         </a>
       </p>
     </section>

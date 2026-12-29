@@ -244,7 +244,7 @@ const PAGES: PageSpec[] = [
     group: "Deployment and administration",
     source: { doc: "deploy-free.md" },
     title: "Deploy free",
-    summary: "Host a live, scheduled data app for $0 with no server: GitHub Actions runs the pipeline, Cloudflare serves the app. The two files, the two secrets, and what the free tiers leave out.",
+    summary: "Host a live, scheduled public data app with no server: GitHub Actions runs the pipeline, Cloudflare serves the app. The two files, the two secrets, and what the free tiers leave out.",
   },
   {
     slug: "deploying",

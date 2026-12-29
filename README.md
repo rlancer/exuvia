@@ -2,18 +2,24 @@
 
 **An open-source AI data app development platform.**
 
-exuvia gives you and your AI agents one platform to build, schedule and ship
-internal data apps. Data pipelines are plain Python and SQL files whose outputs
-are stored as Parquet in your own bucket, React views turn those outputs into
-standalone apps with auth and sharing built in, and an AI agent (built-in, or
-Claude Code, Cursor or Codex over MCP) reads, writes, runs and visually tests
-the whole app alongside you.
+Your coding agent builds the internal data apps your team needs, and exuvia
+runs them: on a schedule, behind your own sign-in, on your own infrastructure.
+Data pipelines are plain Python and SQL files whose outputs are stored as
+Parquet in your own bucket. React views turn those outputs into standalone apps
+with auth and sharing built in. The agent (built-in, or Claude Code, Cursor or
+Codex over MCP) reads, writes, runs and visually tests the whole app alongside
+you.
 
-**Live data apps for $0, with no server.** GitHub Actions can run a project's
-pipeline on a schedule and Cloudflare can serve the app it builds, both within
-their free tiers: see
-[Deploy free](https://github.com/rlancer/exuvia/blob/main/docs/deploy-free.md), or open
-[one that runs this way](https://exuvia.run/demos/climate-warming/).
+[![The exuvia workbench: a graph of Python and SQL nodes, one node's chart and rows, and the agent beside them](https://raw.githubusercontent.com/rlancer/exuvia/main/site/src/assets/shots/workbench.png)](https://exuvia.run/)
+
+**See apps built with it:**
+[every month of warming since 1850](https://exuvia.run/demos/climate-warming/) ·
+[everything in orbit](https://exuvia.run/demos/satellites/) ·
+[what 24 companies tell investors could go wrong](https://exuvia.run/demos/sec-research/)
+
+**Start here:** [Quick start](#quick-start) ·
+[Run it for your team](#run-it-for-your-team) ·
+[Docs](https://exuvia.run/docs/) · [Videos](https://exuvia.run/docs/videos/)
 
 *exuvia* (n.): the shell a lobster leaves behind when it molts. Every run
 leaves one too: an immutable, content-addressed output you can go back to.
@@ -67,14 +73,14 @@ the scheduling and storage of an orchestrator without slow deploy loops:
 
 There are two ways to ship what you build, from the same project files:
 
-| | **static, for $0** | **a hub** |
+| | **a hub** | **static files** |
 |---|---|---|
-| Runs on | GitHub Actions and Cloudflare, no server | one container on your own infrastructure |
-| Good for | public apps, demos, open data, a page that gets a lot of traffic | internal tools, private data, a team building together |
-| Data is refreshed | on a cron, by rebuilding the app | per node, on a cron, or live when a view opens |
-| Who can open it | anyone with the address | people you share it with, through sign-in |
-| Earlier runs | not kept, unless you add a bucket and a database | every output kept and queryable |
-| Set up | [Deploy free](https://github.com/rlancer/exuvia/blob/main/docs/deploy-free.md) | [Deploying](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md) |
+| Good for | internal tools, private data, a team building together | public apps, demos, open data, a page that gets a lot of traffic |
+| Runs on | one container on your own infrastructure | GitHub Actions and Cloudflare, no server |
+| Who can open it | people you share it with, through sign-in | anyone with the address |
+| Data is refreshed | per node, on a cron, or live when a view opens | on a cron, by rebuilding the app |
+| Earlier runs | every output kept and queryable | not kept, unless you add a bucket and a database |
+| Set up | [Deploying](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md) | [Deploy free](https://github.com/rlancer/exuvia/blob/main/docs/deploy-free.md) |
 
 ## Quick start
 
@@ -129,6 +135,23 @@ To search your own PDFs and answer questions from them, follow
 [Document search and RAG](https://github.com/rlancer/exuvia/blob/main/docs/document-search.md).
 To follow themes over time as well, start from the
 [research desk example](https://github.com/rlancer/exuvia/blob/main/examples/sec_research/README.md): six years of annual reports, with an index stored as plain Parquet.
+
+## Run it for your team
+
+A hub is one container that serves many projects and the web UI, with sharing
+per person or group. On a host with Docker Compose:
+
+```bash
+curl -O https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/compose.yaml
+echo "EXUVIA_API_TOKEN=$(openssl rand -hex 16)" > .env
+docker compose up -d --wait --pull always
+# → open http://localhost:7420 and enter the token from .env
+```
+
+[Deploying](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md) has Swarm and
+Kubernetes, sign-in with your identity provider over OIDC, TLS, and storage in
+Postgres and S3. Node code runs as the hub's own user unless you add an
+executor: see [Execution model](https://github.com/rlancer/exuvia/blob/main/docs/execution-model.md).
 
 ## Set up with your agent
 

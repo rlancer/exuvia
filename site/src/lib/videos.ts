@@ -55,7 +55,7 @@ export const VIDEOS = {
     id: "PGrkNXM9spk",
     title: "New York, drawn by its cabs: how it was made",
     length: "2:16",
-    summary: "How the city's own taxi records become a map nobody drew: one Friday of 2010 ride by ride, the years since, and the seventeen SQL and Python files behind a page published for $0.",
+    summary: "How the city's own taxi records become a map nobody drew: one Friday of 2010 ride by ride, the years since, and the seventeen SQL and Python files behind a page published as static files.",
     docs: "data-sources",
   },
   "sec-research": {
@@ -69,7 +69,7 @@ export const VIDEOS = {
     id: "xyVGri4ct10",
     title: "Every month since 1850: how it was made",
     length: "1:53",
-    summary: "How NOAA's whole temperature record becomes a globe you can turn: eleven Python and SQL files, a WebGL view with no graphics library, and a page published for $0.",
+    summary: "How NOAA's whole temperature record becomes a globe you can turn: eleven Python and SQL files, a WebGL view with no graphics library, and a page published as static files.",
     docs: "data-sources",
   },
   "exploring-data": {

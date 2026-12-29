@@ -551,7 +551,7 @@ export default function App() {
                 </a>
               )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/climate_warming">Read the source</a>
-              <a href="https://exuvia.run/docs/deploy-free/">Publish one like it for $0</a>
+              <a href="https://exuvia.run/docs/deploy-free/">Publish one like it</a>
             </p>
             <p className="quiet">
               Degrees are against 1850–1900 unless the text says otherwise. {climate.lastMonths < 12 ? `${climate.lastYear} covers January to ${MONTH_NAMES[climate.lastMonths - 1]}. ` : ""}Readings were sparse in the nineteenth century, most of all in the far south, and NOAA reconstructs what is missing, so early maps are less certain than late ones. Stations are not spread evenly: North America and Europe have most of them. Relief and city lights: NASA. Coastlines and borders: Natural Earth.
