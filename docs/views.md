@@ -297,7 +297,7 @@ export default function App() {
 | `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. The frame cannot save files itself, so the page does |
 | `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` leads nowhere, since the sandbox may not navigate the page and the frame may not leave its view; `open` rejects when the project has no such thing |
 | `useDoc(name)`, `doc(name)` | a project document's Markdown, `{name, title, text}`, for a document listed in `docs` in the view.json; read when the view opens |
-| `<EditableTable table="theme_notes" />`, `useEditable(table)` | a table people fill in, listed in `edits` in the view.json: ready made, or for controls of your own ([In your own app](editable-tables.md#in-your-own-app)) |
+| `<EditableTable table="theme_notes" />`, `useEditable(table)` | a table people fill in, listed in `edits` in the view.json ([In your own app](editable-tables.md#in-your-own-app)) |
 | `useAgentContext({region, selected})` | tells [the agent](agent.md) what is chosen in the view, so a question about it is answered for that. JSON, up to 4,000 characters |
 | `useSession()`, `session()` | who is looking and where: `user`, `role`, `link`, `project`, `hub`, `surface`, `address` and `actions` (below) |
 | `copyLink()`, `share()`, `run(nodes?, opts?)` | ask the page to copy the view's link, open the Share dialog, or run read nodes; each needs its name in `actions` in the view.json and a click (below) |
@@ -450,7 +450,7 @@ origin is `"null"`, so the origin says nothing):
 | page → frame | `changed {nodes, params}` | outputs the view reads were replaced; driven by `/api/events` |
 | page → frame | `refreshing {nodes}` | the read nodes being re-run now (empty when none) |
 | page → frame | `runUpdate {run}` | live status, progress, per-read-node states, error, and bound params of a tracked `run()` request |
-| page → frame | `tables {tables}` | somebody changed these editable tables, or an edit was applied |
+| page → frame | `tables {tables}` | these editable tables changed |
 | page → frame | `theme {dark}` | |
 | page → frame | `session {session}` | who is looking, or what the view may ask for, changed |
 | frame → page | `status {phase}` | `compiled`, `rendered`, or `compile`/`runtime` with `error`, `file`, `stack` |
@@ -461,8 +461,6 @@ server. It answers `doc` only for a document in `docs`, and `open` only for a
 node, view or document the project has. It passes on `copyLink`, `share`,
 `run`, `openExternal` and `connect` only when the view lists them in `actions` and a click asked for them,
 and `run` only for nodes in `reads`.
-It reads and saves only the tables in `edits`, and saves only once a person has
-used the view.
 It caches table answers by `artifact_id` (an id names its content). When the
 view's files change (its `hash`), the frame is rebuilt.
 
