@@ -1285,6 +1285,8 @@ export interface SavedRow {
   revision: number;
   updated_at: number;
   updated_by: string | null;
+  /** Saved by an agent (which kind), for `updated_by`; null: by hand. */
+  by_agent?: string | null;
 }
 
 /** Where a table's last save is: `applied` once SQL, Python and views read it. */
@@ -1305,6 +1307,8 @@ export interface EditTable {
   columns: EditColumn[];
   key: string[];
   apply: "auto" | "manual";
+  /** Agents may change its rows too (`agents=True` in its code). */
+  agents?: boolean;
   /** The node the rows are about, and the columns shown of it. */
   source: { node: string; columns: Column[]; error: string | null; made_at?: number | null } | null;
   state: TableState;
@@ -1347,6 +1351,7 @@ export interface TableSave {
   revision: number;
   saved_at: number;
   saved_by: string | null;
+  by_agent?: string | null;
   /** The save this one undid. */
   reverts: number | null;
   reverted: boolean;

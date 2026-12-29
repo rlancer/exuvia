@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type RowEdit, type RowsSaved, type SavedRow } from "./api";
-import { changeLines, isThere, readEntry, rowId, shownEntry } from "./entries";
+import { byWhom, changeLines, isThere, readEntry, rowId, shownEntry } from "./entries";
 import { cells, pasted, Saver } from "./tables";
 
 describe("rows", () => {
@@ -153,4 +153,8 @@ describe("Saver", () => {
     saver.discard(rowId(A));
     expect(saver.unsaved).toBe(0);
   });
+});
+
+it("a save by an agent is never shown as the person's own", () => {
+  expect([byWhom("ada", null), byWhom("ada", "mcp"), byWhom(null, "agent"), byWhom(null, null)]).toEqual(["ada", "an agent of ada", "an agent", null]);
 });

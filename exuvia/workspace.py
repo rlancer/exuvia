@@ -187,6 +187,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.user_role: Callable[[Any], str | None] | None = None
         # The role of whoever a request is from (sharing.py), set by a hub that shares projects.
         self.caller_role: Callable[[], str | None] | None = None
+        # Why agents may not change an editable table's rows (table_grants.py), set by a hub: its apps' data policies.
+        self.table_refusal: Callable[[str], str | None] | None = None
         self.visibility_info: Callable[[str | None], dict[str, Any]] | None = None
         self.run_identity: run_identity.RunIdentityIssuer | None = None
         self.active_attempts: run_identity.ActiveAttemptStore | None = None

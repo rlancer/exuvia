@@ -14,7 +14,7 @@ from . import auth, tables
 from .http_util import query_params
 from .routes_base import Ctx
 from .routes_data import _deny_link_if_policy_protected
-from .table_grants import Given, is_person, refusal
+from .table_grants import Given, agent_refusal, is_person, refusal
 
 
 class Edit(BaseModel):
@@ -50,16 +50,22 @@ def _asked() -> Iterator[None]:
         raise HTTPException(409, {"message": str(e), "conflicts": e.rows}) from e
     except tables.InvalidRows as e:
         raise HTTPException(422, {"message": str(e), "errors": e.errors}) from e
+    except tables.NotForAgents as e:
+        raise HTTPException(403, str(e)) from e
     except ValueError as e:  # TableError among them
         raise HTTPException(400, str(e)) from e
 
 
-def _by_hand() -> None:
-    """Rows are entered by people: an agent's token, or a run's leave to act
-    for somebody, is not leave to do it for them."""
+def _agent(ctx: Ctx, name: str) -> str | None:
+    """Who changes rows: None for a person (or the operator), ``"api"`` for an
+    agent with a person's token, which tables.py lets in only where the
+    table's code does. 403 for anyone else, such as a run acting for somebody."""
     ident = auth.current()
-    if ident is not None and not is_person(ident):
-        raise HTTPException(403, "only a signed-in person can change an editable table's rows, not an agent token")
+    if ident is None or is_person(ident):
+        return None
+    if reason := agent_refusal(ctx.ws, name):
+        raise HTTPException(403, reason)
+    return "api"
 
 
 CODE_ERROR = "this table can't be filled in at the moment: its code has an error. Ask whoever gave it to you"
@@ -187,11 +193,11 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         """Save edits as one revision, all or none. 409 with ``conflicts``
         when a row was changed since it was read, 422 with ``errors`` when the
         table doesn't take a value; the same ``request_id`` again saves nothing twice."""
-        _by_hand()
         given = await asyncio.to_thread(_given, request, ctx, name)
+        agent = await asyncio.to_thread(_agent, ctx, name)
         with _asked(), _told_rows(ctx, name, given) as told:
             out = told(await asyncio.to_thread(
-                tables.save, ctx.ws, name, [e.model_dump() for e in body.edits], request_id=body.request_id
+                tables.save, ctx.ws, name, [e.model_dump() for e in body.edits], request_id=body.request_id, agent=agent
             ))
             ctx.ws.tables.saved(name)
         await asyncio.to_thread(_used, request, ctx, given)
@@ -208,10 +214,10 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.post("/tables/{name}/revert")
     async def revert(name: str, body: RevertReq, request: Request, ctx: Ctx = Depends(table_ctx)) -> dict[str, Any]:
         """Undo one save, as a new one. 409 when a row it changed was changed again since."""
-        _by_hand()
         given = await asyncio.to_thread(_given, request, ctx, name)
+        agent = await asyncio.to_thread(_agent, ctx, name)
         with _asked(), _told_rows(ctx, name, given) as told:
-            out = told(await asyncio.to_thread(tables.revert, ctx.ws, name, body.revision, request_id=body.request_id))
+            out = told(await asyncio.to_thread(tables.revert, ctx.ws, name, body.revision, request_id=body.request_id, agent=agent))
             ctx.ws.tables.saved(name)
         await asyncio.to_thread(_used, request, ctx, given)
         return out
@@ -221,9 +227,11 @@ def table_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     async def publish(name: str, request: Request, ctx: Ctx = Depends(table_ctx)) -> dict[str, Any]:
         """Publish what was saved now, instead of a little later or when asked
         (``apply="manual"``). The answer's ``status`` says how it went."""
-        _by_hand()
         given = await asyncio.to_thread(_given, request, ctx, name)
+        agent = await asyncio.to_thread(_agent, ctx, name)
         with _asked():
             node = tables.table(ctx.ws, name)
+            if agent:
+                tables.open_to_agents(name, node.editable)
             await ctx.ws.tables.now(name)
             return _told(await asyncio.to_thread(tables.state, ctx.ws, name, node.editable), given)

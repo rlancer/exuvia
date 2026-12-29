@@ -40,6 +40,7 @@ from .pool import WarmPool
 from .sources import SourcePool
 from .project import ACTION_DIR, VIEW_DIR, Project, clean_name, is_link
 from .store import Store, project_scope, stored_paths_at
+from .table_grants import refusal
 
 PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SKIP_DIRS = {"__pycache__", "node_modules"}
@@ -641,6 +642,8 @@ class Hub:
                     ws.user_role = lambda user, pid=project_id: delegation.fresh_user_role(self, pid, user)
                 if self.sharing is not None:
                     ws.caller_role = lambda pid=project_id: self.sharing.current_role(pid)
+                ws.table_refusal = lambda name, pid=project_id, _ws=ws: refusal(
+                    self.app_access, pid, _ws.graph, name, who="the people who edit the project, not by an agent")
                 ws.visibility_info = lambda uid=None, pid=project_id: delegation.hub_visibility(self, pid, uid)
                 ws.run_identity = self.run_identity
                 ws.active_attempts = self.active_attempts

@@ -49,3 +49,8 @@ export function changeLines(r: TableSave["rows"][number], name: (column: string)
     .filter((c) => !(c in r.key) && from[c] !== to[c] && (r.before || to[c] !== null))
     .map((c) => `${name(c)}: ${!r.before ? say(to[c]) : !r.after ? say(from[c]) : `${say(from[c])} → ${say(to[c])}`}`);
 }
+
+/** Who made a save, as its table says it: a person, or an agent for them. Null: nobody signed in made it. */
+export function byWhom(who: string | null | undefined, agent: string | boolean | null | undefined): string | null {
+  return agent ? (who ? `an agent of ${who}` : "an agent") : (who ?? null);
+}

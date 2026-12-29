@@ -55,6 +55,8 @@ const ON: Record<string, [string, string]> = {
   read_view_log: ["reading the console of", "read the console of"],
   interact_view: ["trying out", "tried out"],
   screenshot_view: ["looking at a picture of", "looked at a picture of"],
+  read_rows: ["reading the rows of", "read the rows of"],
+  edit_rows: ["changing rows of", "changed rows of"],
   define_param: ["setting the parameter", "set the parameter"],
   delete_param: ["deleting the parameter", "deleted the parameter"],
   set_stage: ["arranging the stage", "arranged the stage"],

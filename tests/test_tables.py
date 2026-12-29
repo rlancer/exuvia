@@ -560,6 +560,21 @@ def test_every_save_is_kept_and_can_be_undone(desk):
     assert undo(99).status_code == 404
 
 
+def test_saves_are_undone_one_after_another(desk):
+    """A save can be undone once those after it were: its rows are as it left them again."""
+    undo = lambda n, rid=None: desk.c.post("/api/tables/notes/revert", json={"revision": n, "request_id": rid or uuid.uuid4().hex})  # noqa: E731
+    desk.put("ai", note="one")
+    desk.put("ai", base=1, note="two")
+    ok(desk.send([{"key": {"theme_id": "ai"}, "base": 2, "delete": True}]))
+    assert undo(2).status_code == undo(1).status_code == 409
+    assert ok(undo(3))["revision"] == 4 and desk.row("ai")["values"]["note"] == "two"
+    first, again = (ok(undo(2, "undo-the-second")) for _ in range(2))  # the answer was lost
+    assert first["revision"] == again["revision"] == 5 and again["replayed"] and desk.row("ai")["values"]["note"] == "one"
+    ok(undo(1))
+    assert desk.row("ai") is None
+    assert undo(2).status_code == 409
+
+
 def test_rows_outlive_refreshes_retention_and_the_node_itself(desk):
     desk.put("ai", note="keep me", exposure=1)
     desk.put("gone", note="unmatched")
@@ -668,7 +683,7 @@ def test_a_person_may_and_an_agents_token_may_not(tmp_path, monkeypatch):
         body = {"request_id": "request-1", "edits": [{"key": {"theme_id": "ai"}, "base": 0, "set": {"note": "hi"}}]}
         token = ok(c.post("/api/me/tokens", json={"name": "agent"}, headers=as_("ada")))["token"]
         r = c.post("/p/lab/api/tables/notes/rows", json=body, headers={"Authorization": f"Bearer {token}"})
-        assert r.status_code == 403 and "not an agent token" in r.text
+        assert r.status_code == 403 and "only people can change the rows of notes" in r.text
         ok(c.put("/api/projects/lab/sharing/people", json={"email": "bob@example.com", "role": "viewer"}, headers=as_("ada")))
         assert c.post("/p/lab/api/tables/notes/rows", json=body, headers=as_("bob")).status_code == 403
         saved = ok(c.post("/p/lab/api/tables/notes/rows", json=body, headers=as_("ada")))

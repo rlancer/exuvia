@@ -20,6 +20,8 @@ export interface EditableRow {
   revision: number;
   updatedAt: number | null;
   updatedBy: string | null;
+  /** An agent saved it, for `updatedBy`. */
+  byAgent: boolean;
   /** Why it doesn't fit the table as it is declared now. */
   problems: { column: string | null; message: string }[];
 }
@@ -72,7 +74,7 @@ const isRow = (r: RowRef): r is EditableRow => typeof (r as EditableRow).key ===
 
 const shown = (r: Read): EditableRow => ({
   key: r.key, source: r.source, values: r.row?.values ?? {}, revision: r.row?.revision ?? 0,
-  updatedAt: r.row?.updated_at ?? null, updatedBy: r.row?.updated_by ?? null, problems: r.row?.problems ?? [],
+  updatedAt: r.row?.updated_at ?? null, updatedBy: r.row?.updated_by ?? null, byAgent: !!r.row?.by_agent, problems: r.row?.problems ?? [],
 });
 
 /** For tests: the rows on screen once one was saved, or found changed by somebody else. A new one goes last until the table is read again. */

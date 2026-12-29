@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ago } from "../ago";
 import type { EditColumn, Entered, EnteredRow, RowsShown, SavedRow, TableSave } from "../api";
-import { changeLines, keyText, readEntry, rowId, shownEntry } from "../entries";
+import { byWhom, changeLines, keyText, readEntry, rowId, shownEntry } from "../entries";
 import type { Editable, EditableOptions, EditableRow } from "./editable";
 import type { RowOutcome } from "./protocol";
 
@@ -203,11 +203,11 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
           const key = Object.fromEntries(JSON.parse(id) as [string, Entered][]);
           const now = t.rows.find((r) => rowId(r.key) === id);
           const said = (v: EnteredRow, c: string) => (c in v ? shownEntry(v[c]) || "empty" : "nothing");
-          const over = now ?? { key, source: null, values: {}, revision: theirs?.revision ?? 0, updatedAt: null, updatedBy: null, problems: [] };
+          const over = now ?? { key, source: null, values: {}, revision: theirs?.revision ?? 0, updatedAt: null, updatedBy: null, byAgent: false, problems: [] };
           return (
             <div key={id} className="exv-et-note" role="alert">
               <div className="exv-et-grow">
-                <b>{theirs ? `${theirs.updated_by ?? "Somebody"} changed ${keyText(key)} ${ago(theirs.updated_at)}, before your edit was saved` : `${keyText(key)} was deleted before your edit was saved`}</b>
+                <b>{theirs ? `${byWhom(theirs.updated_by, theirs.by_agent) ?? "Somebody"} changed ${keyText(key)} ${ago(theirs.updated_at)}, before your edit was saved` : `${keyText(key)} was deleted before your edit was saved`}</b>
                 <div className="exv-et-dim">
                   {p.delete ? "You deleted it." : [...Object.keys(p.set), ...p.unset].map((c) => `${name(c)}: ${theirs ? `theirs “${said(theirs.values, c)}”, ` : ""}yours “${said(p.set, c)}”`).join(" · ")}
                 </div>
@@ -247,7 +247,7 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
                         </td>
                       ))}
                       <td className="exv-et-dim" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-                        {whole ? <span className="exv-et-bad">{whole}</span> : p ? (p.errors ? "not saved" : p.conflict ? "to be settled" : "saving") : r.updatedAt ? [r.updatedBy, ago(r.updatedAt)].filter(Boolean).join(", ") : ""}
+                        {whole ? <span className="exv-et-bad">{whole}</span> : p ? (p.errors ? "not saved" : p.conflict ? "to be settled" : "saving") : r.updatedAt ? [byWhom(r.updatedBy, r.byAgent), ago(r.updatedAt)].filter(Boolean).join(", ") : ""}
                       </td>
                       {t.canEdit && (
                         <td>
@@ -484,7 +484,7 @@ function History({ editable: t, name }: { editable: Editable; name: (c: string) 
       {saves?.map((s) => (
         <div key={s.revision} className="exv-et-cell" style={{ alignItems: "flex-start" }}>
           <div>
-            <div className="exv-et-dim">{[s.saved_by, ago(s.saved_at), s.reverts ? "undid an earlier change" : null, s.reverted ? "undone since" : null].filter(Boolean).join(" · ")}</div>
+            <div className="exv-et-dim">{[byWhom(s.saved_by, s.by_agent), ago(s.saved_at), s.reverts ? "undid an earlier change" : null, s.reverted ? "undone since" : null].filter(Boolean).join(" · ")}</div>
             {s.rows.map((r) => {
               const what = !r.before ? "added" : !r.after ? "deleted" : null;
               const lines = changeLines(r, name);

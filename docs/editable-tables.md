@@ -34,6 +34,7 @@ no rows, as soon as the file is saved.
 | `key` | the column or columns that identify a row, among those declared: `text`, `integer` or `date`. Required |
 | `rows_from` | the node the rows are about, if there is one: `"themes"`, or `{"node": "themes", "show": ["name", "exposure"]}` to choose the columns shown beside what is entered. It needs the key's columns, under the same names |
 | `apply` | `"auto"` (the default) applies edits a few seconds after the last one; `"manual"` waits for **Apply** |
+| `agents` | `True` lets [agents](#agents) change the rows too. Without it only people can |
 
 A column's settings:
 
@@ -81,8 +82,47 @@ be undone first.
 Editors of the project can change rows, in a project whose code is
 [locked](deploying.md) too, and so can the people
 [given the table](#people-who-arent-editors). Viewers can read the rows and
-their history. An agent's token can't enter rows. Applying runs what reads the table, as any new
-output does.
+their history. Agents can change rows only where the table's code
+[lets them](#agents). Applying runs what reads the table, as any new output
+does.
+
+## Agents
+
+Only people change a table's rows, unless its code says agents may too:
+
+```python
+@exuvia.node(key="theme_id", rows_from="themes", agents=True, editable={...})
+```
+
+The table's page then says **Agents can change rows too**. It holds for
+[the workbench's agent](agent.md) and for an agent of your own, over
+[MCP](mcp.md) or the [HTTP API](http-api.md) with a person's agent token.
+
+- **They act for an editor.** An agent can do this for somebody who can edit
+  the project, and for nobody else: not in a viewer's chat, not for somebody
+  who was only given the table, not with a share link or a publisher's token,
+  and not in a node's run.
+- **What they can do** is what the editor of the table does: add rows, change
+  and clear values, delete rows, undo any save, and apply. Nobody is asked to
+  confirm it.
+- **The same checks hold**: the values a column takes, a row that somebody
+  changed in the meantime, a save that is whole or not at all, and the
+  [limits](#limits-and-what-is-kept-where).
+- **The history says so.** A save reads "an agent of Ada", and so does the row
+  it changed. **Undo** takes it back as any other.
+- **Tables with a data policy** stay closed to agents, whatever the code says:
+  those an app's [data policy](hub.md#app-scoped-reader-access) filters by
+  reader, or looks up its roles or entitlements in.
+
+Whoever can change the project's code can set `agents`, and an agent that
+writes code for an editor is one of them. It is told to do so only when asked.
+In a project whose code is [locked](deploying.md) the setting comes with the
+code, and nobody changes it on the hub.
+
+The agent's tools are `read_rows` (the rows, or with `history` the saves) and
+`edit_rows` (edits, `undo` and `apply`). On a server nobody signs in to, a
+request to the HTTP API counts as the person's own: only the agent's tools are
+known to be an agent there.
 
 ## People who aren't editors
 
@@ -174,7 +214,7 @@ export default function Review() {
 
 | | |
 |---|---|
-| `rows` | a page of rows: `key`, `source` (what the node in `rows_from` says of it, or null), `values` (what was entered; a column nobody filled in isn't there), `revision` (0: nothing entered), `updatedAt`, `updatedBy`, `problems` |
+| `rows` | a page of rows: `key`, `source` (what the node in `rows_from` says of it, or null), `values` (what was entered; a column nobody filled in isn't there), `revision` (0: nothing entered), `updatedAt`, `updatedBy`, `byAgent` (an [agent](#agents) saved it for them), `problems` |
 | `useEditable(table, {find, show, limit, offset})` | which rows: with these words, `"all"`, `"missing"`, `"entered"` or `"unmatched"`, 100 to a page (500 at most). `total` and `counts` say how many there are |
 | `canEdit` | whether the person looking may change rows: hide what would |
 | `save(row, values)` | change values of a row; `row` is one of `rows`, or a key (`{theme_id: "ai"}`) |

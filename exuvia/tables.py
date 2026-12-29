@@ -86,6 +86,19 @@ class Conflict(TableError):
         self.rows = rows
 
 
+class NotForAgents(TableError):
+    """An agent asked to change rows only people may."""
+
+
+def open_to_agents(name: str, spec: dict[str, Any]) -> None:
+    """NotForAgents, unless the table's code lets agents change its rows."""
+    if not spec["agents"]:
+        raise NotForAgents(
+            f"only people can change the rows of {name}: agents may once its @exuvia.node(...) says agents=True, "
+            "which is for the people of the project to decide"
+        )
+
+
 def table(ws: Workspace, name: str) -> Any:
     """The node ``name``, an editable table. KeyError, or TableError when it is another kind of node."""
     ws.graph = ws.project.load()
@@ -152,7 +165,7 @@ def _shown(r: dict[str, Any] | None) -> dict[str, Any] | None:
     """A saved row as the API gives it."""
     if r is None:
         return None
-    return {"values": r["data"], "revision": r["revision"], "updated_at": r["updated_at"], "updated_by": r["updated_by"]}
+    return {"values": r["data"], "revision": r["revision"], "updated_at": r["updated_at"], "updated_by": r["updated_by"], "by_agent": r["by_agent"]}
 
 
 def _dump(v: Any) -> str:
@@ -237,20 +250,26 @@ def _clash(e: Exception) -> bool:
 
 def save(
     ws: Workspace, name: str, edits: list[dict[str, Any]], *, request_id: str, reverts: int | None = None,
+    agent: str | None = None,
 ) -> dict[str, Any]:
     """Store ``edits`` as the table's next revision, all or none of them. Each
     is ``{"key": {...}, "base": the row's revision as it was read (0: it wasn't
     there), "set": {column: value}, "unset": [column]}``, or with ``"delete":
     true``. InvalidRows or Conflict when any can't be; the same ``request_id``
-    sent again answers as the first time and stores nothing. Blocking."""
+    sent again answers as the first time and stores nothing. ``agent``: the
+    kind of agent saving, for the person signed in (None: they are, by hand);
+    NotForAgents unless the table is open to them. Blocking."""
     spec = table(ws, name).editable
+    if agent:
+        open_to_agents(name, spec)
     if not edits or len(edits) > MAX_EDITS:
         raise TableError(f"a save changes 1 to {MAX_EDITS:,} rows")
     plans = _planned(spec, edits)
-    asked = hashlib.sha256(_dump([edits, reverts]).encode()).hexdigest()
+    # An undo is asked for by its number: what it changes depends on the rows, which are others once it is done.
+    asked = hashlib.sha256(_dump([edits if reverts is None else None, reverts]).encode()).hexdigest()
     for attempt in range(8):
         try:
-            return _save_once(ws, name, spec, plans, request_id, asked, reverts)
+            return _save_once(ws, name, spec, plans, request_id, asked, reverts, agent)
         except Exception as e:
             if not _clash(e) or attempt == 7:
                 raise
@@ -264,7 +283,7 @@ class _Unchanged(Exception):
 
 def _save_once(
     ws: Workspace, name: str, spec: dict[str, Any], plans: list[dict[str, Any]], request_id: str, asked: str,
-    reverts: int | None,
+    reverts: int | None, agent: str | None,
 ) -> dict[str, Any]:
     scope, now = ws.store.scope, time.time()
     who, uid = auth.current_id(), auth.current_uid()
@@ -279,8 +298,8 @@ def _save_once(
             n = revision(ws, name) + 1
             # Taken before the rows are read: another server on the same
             # database waits here, then clashes and reads them again.
-            _q(ws, "insert into table_saves (project, node, revision, request_id, request_hash, saved_at, saved_by, saved_by_user, reverts) "
-                   "values (?,?,?,?,?,?,?,?,?)", scope, name, n, request_id, asked, now, who, uid, reverts)
+            _q(ws, "insert into table_saves (project, node, revision, request_id, request_hash, saved_at, saved_by, saved_by_user, reverts, by_agent) "
+                   "values (?,?,?,?,?,?,?,?,?,?)", scope, name, n, request_id, asked, now, who, uid, reverts, agent)
             have = _some_rows(ws, name, keys)
             stale = [p for p in plans if (have[p["row_key"]]["revision"] if p["row_key"] in have else 0) != p["base"]]
             if stale:
@@ -303,11 +322,11 @@ def _save_once(
                 if text is None:
                     _q(ws, "delete from table_rows where project=? and node=? and row_key=?", scope, name, p["row_key"])
                 elif before is None:
-                    _q(ws, "insert into table_rows (project, node, row_key, data, revision, updated_at, updated_by, updated_by_user) "
-                           "values (?,?,?,?,?,?,?,?)", scope, name, p["row_key"], text, n, now, who, uid)
+                    _q(ws, "insert into table_rows (project, node, row_key, data, revision, updated_at, updated_by, updated_by_user, by_agent) "
+                           "values (?,?,?,?,?,?,?,?,?)", scope, name, p["row_key"], text, n, now, who, uid, agent)
                 else:
-                    _q(ws, "update table_rows set data=?, revision=?, updated_at=?, updated_by=?, updated_by_user=? "
-                           "where project=? and node=? and row_key=?", text, n, now, who, uid, scope, name, p["row_key"])
+                    _q(ws, "update table_rows set data=?, revision=?, updated_at=?, updated_by=?, updated_by_user=?, by_agent=? "
+                           "where project=? and node=? and row_key=?", text, n, now, who, uid, agent, scope, name, p["row_key"])
             if errors:
                 raise InvalidRows(errors)
             if not changed:
@@ -410,7 +429,7 @@ def changes(
             return None
         return declared(spec, json.loads(text)) if declared_only else json.loads(text)
 
-    saves = _q(ws, f"select s.revision, s.saved_at, s.saved_by, s.reverts from table_saves s where {where} order by s.revision desc limit ?", *args, limit + 1)
+    saves = _q(ws, f"select s.revision, s.saved_at, s.saved_by, s.by_agent, s.reverts from table_saves s where {where} order by s.revision desc limit ?", *args, limit + 1)
     more, saves = len(saves) > limit, saves[:limit]
     undone = {int(r["reverts"]) for r in _q(ws, "select reverts from table_saves where project=? and node=? and reverts is not null", scope, name)}
     out = []
@@ -427,21 +446,28 @@ def changes(
     return {"saves": out, "more": more}
 
 
-def revert(ws: Workspace, name: str, n: int, *, request_id: str) -> dict[str, Any]:
+def revert(ws: Workspace, name: str, n: int, *, request_id: str, agent: str | None = None) -> dict[str, Any]:
     """Undo the save numbered ``n``: a new save that puts its rows back as they
-    were. Conflict when any has been changed again since. Blocking."""
+    were. Conflict when any is not as that save left it: one changed again
+    since, unless those changes were undone too. ``agent`` as in ``save``. Blocking."""
     spec = table(ws, name).editable
+    if agent:
+        open_to_agents(name, spec)
     did = _q(ws, "select row_key, before, after from table_changes where project=? and node=? and revision=?", ws.store.scope, name, n)
     if not did:
         raise KeyError(f"{name} has no revision {n}")
+    have = _some_rows(ws, name, [r["row_key"] for r in did])
     edits = []
     for r in did:
         key = json.loads(r["row_key"])
         if set(key) != set(spec["key"]):
             raise TableError(f"revision {n} was saved under another key ({', '.join(key)}): it can't be undone under this one")
         was = json.loads(r["before"]) if r["before"] else None
-        edits.append({"key": key, "base": n if r["after"] else 0, **({"put": was} if was is not None else {"delete": True})})
-    return save(ws, name, edits, request_id=request_id, reverts=n)
+        now = have.get(r["row_key"])
+        left = _dump(json.loads(r["after"])) if r["after"] else None
+        base = now["revision"] if now and _dump(now["data"]) == left else n if left else 0
+        edits.append({"key": key, "base": base, **({"put": was} if was is not None else {"delete": True})})
+    return save(ws, name, edits, request_id=request_id, reverts=n, agent=agent)
 
 
 # -- what is published ----------------------------------------------------------
@@ -743,6 +769,7 @@ def page(
         out.append({"key": key, "source": src, "row": row})
     return {
         "name": name, "description": node.description, "columns": spec["columns"], "key": spec["key"], "apply": spec["apply"],
+        "agents": spec["agents"],
         "source": source, "source_hidden": hidden, "state": state(ws, name, spec), "rows": out, "total": total, "offset": offset,
         "counts": counts, "problems": wrong[:SAID_PROBLEMS], "problem_count": len(wrong),
         "read_by": sorted(x.name for x in ws.graph.nodes.values() if name in x.deps),

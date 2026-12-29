@@ -10,7 +10,9 @@ at each request, and gone the moment it is revoked.
 What makes it narrower than a role:
 
 - It is a person's, used by that person signed in. Their agent's token, a
-  share link or a run that acts for them is not them (``BY_HAND``).
+  share link or a run that acts for them is not them (``BY_HAND``). Whether
+  agents may change a table's rows is said in its code (``agents=True``), and
+  is for those of the project's editors (``agent_refusal``).
 - A table shows the rows of the node it is about (``rows_from``) beside what is
   entered. The owner approves that node with the table; when the code later
   names another, its rows stay hidden until the owner approves that one too.
@@ -26,14 +28,17 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
+from . import auth
 from .app_policy import policy_private_nodes
 from .db import Database, HubRecordStore
 
 if TYPE_CHECKING:
     from .project import Graph
+    from .workspace import Workspace
 
 MAX_TABLES = 200
 BY_HAND = ("oidc", "headers")  # auth.Identity.method of a person signed in, in their browser
+AGENT_TOKEN = "token"  # and of an agent with a person's own agent token
 
 TABLES = {
     "project_table_editors": """create table if not exists project_table_editors (
@@ -192,9 +197,13 @@ class TableGrantStore(HubRecordStore):
                 (time.time(), self.scope, project, ident.uid))
 
 
-def refusal(app_access: Any, project: str, graph: Graph, table: str) -> str | None:
+EDITORS = "editors of the project"
+
+
+def refusal(app_access: Any, project: str, graph: Graph, table: str, *, who: str = EDITORS) -> str | None:
     """Why ``table`` can't be filled in by someone who is not an editor, or None.
-    Asked when it is given and at every request: a policy may come later."""
+    Asked when it is given and at every request: a policy may come later.
+    ``who`` can, in the words of the answer."""
     if app_access is None:
         return None
     node = graph.nodes.get(table)
@@ -202,11 +211,23 @@ def refusal(app_access: Any, project: str, graph: Graph, table: str) -> str | No
     protected = app_access.protected_nodes(project)
     if table in protected or (source and source in protected):
         return (
-            f"{table} can only be filled in by editors of the project: "
+            f"{table} can only be filled in by {who}: "
             "an app's data policy decides who sees its rows, or those shown beside them"
         )
     for rec in app_access.policies_for(project).values():
         for private in policy_private_nodes(rec["policy"]):
             if private in graph.nodes and table in graph.ancestors(private):
-                return f"{table} can only be filled in by editors of the project: it decides what an app's data policy lets people see"
+                return f"{table} can only be filled in by {who}: it decides what an app's data policy lets people see"
     return None
+
+
+def agent_refusal(ws: Workspace, table: str) -> str | None:
+    """Why the request can't change rows of ``table`` as an agent, or None. It
+    is asked beside the role every request needs, an editor's, and beside the
+    table's own ``agents=True`` (tables.open_to_agents), and lets in the agent
+    of a person: the workbench's, with them signed in, or one with their agent
+    token. A run that acts for somebody, a share link or a publisher is not one."""
+    ident = auth.current()
+    if ident is not None and ident.method not in (*BY_HAND, AGENT_TOKEN):
+        return "only a signed-in person, or an agent of theirs, can change an editable table's rows"
+    return ws.table_refusal(table) if ws.table_refusal is not None else None

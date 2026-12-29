@@ -25,7 +25,7 @@ import { IconHistory, IconPlus, IconRerun, IconSearch, IconTable } from "./icons
 import { onPageEvent } from "./pageEvents";
 import { newId } from "./presence";
 import { runAllowed } from "./runGate";
-import { changeLines, isThere, keyText, readEntry, rowId, shownEntry } from "./entries";
+import { byWhom, changeLines, isThere, keyText, readEntry, rowId, shownEntry } from "./entries";
 import { pasted, Saver, type Draft } from "./tables";
 import { failed, notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
@@ -251,7 +251,7 @@ export function EditPane(props: {
   const toApply = !saver.unsaved && (state.status === "failed" ? !state.refused : state.status === "waiting" && table.apply === "manual");
   const about = table.source;
   const entered = table.columns.filter((c) => !c.key);
-  const facts = [node.description ?? table.description, about ? `One row for each in ${about.node}` : null].filter(Boolean).join(" · ");
+  const facts = [node.description ?? table.description, about ? `One row for each in ${about.node}` : null, table.agents ? "Agents can change rows too" : null].filter(Boolean).join(" · ");
   const filtered = !!asked.find || asked.show !== "all";
 
   const columns: TableColumn<Line>[] = [
@@ -434,7 +434,7 @@ export function EditPane(props: {
 function Changed({ line: l }: { line: Line }) {
   const wrong = l.draft?.errors?.[""] ?? l.problems.find((p) => !p.column)?.message;
   if (wrong) return <Wrong text={wrong} />;
-  const text = l.draft ? (l.draft.errors ? "not saved" : l.draft.now !== undefined ? "to be settled" : "saving") : l.row ? [l.row.updated_by, ago(l.row.updated_at)].filter(Boolean).join(", ") : "";
+  const text = l.draft ? (l.draft.errors ? "not saved" : l.draft.now !== undefined ? "to be settled" : "saving") : l.row ? [byWhom(l.row.updated_by, l.row.by_agent), ago(l.row.updated_at)].filter(Boolean).join(", ") : "";
   return (
     <Text type="supporting" color="secondary" maxLines={2}>
       {text}
@@ -576,7 +576,7 @@ function Conflict({ draft: d, columns, onMine, onTheirs }: { draft: Draft; colum
   const now = d.now ?? null;
   const say = (row: EnteredRow, c: string) => (c in row ? shownEntry(row[c]) || "empty" : "nothing");
   const mine = columns.filter((c) => c.name in d.set || d.unset.includes(c.name)).map((c) => c.name);
-  const who = now?.updated_by ?? "Somebody";
+  const who = byWhom(now?.updated_by, now?.by_agent) ?? "Somebody";
   return (
     <Banner
       status="warning"
@@ -838,7 +838,7 @@ function HistoryDialog({ name, only, canEdit, onChanged, onClose }: { name: stri
             <HStack key={s.revision} gap={3} vAlign="start">
               <VStack gap={1} xstyle={styles.save}>
                 <Text type="supporting" color="secondary">
-                  {[s.saved_by, ago(s.saved_at), s.reverts ? "undid an earlier change" : null, s.reverted ? "undone since" : null].filter(Boolean).join(" · ")}
+                  {[byWhom(s.saved_by, s.by_agent), ago(s.saved_at), s.reverts ? "undid an earlier change" : null, s.reverted ? "undone since" : null].filter(Boolean).join(" · ")}
                 </Text>
                 {s.rows.map((r) => (
                   <Change key={rowId(r.key)} row={r} named={!only} />
