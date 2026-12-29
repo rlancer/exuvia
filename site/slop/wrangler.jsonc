@@ -5,11 +5,17 @@
 {
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "exuvia-slop",
+  "main": "../worker.js",
   "compatibility_date": "2026-11-01",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/e"],
     "html_handling": "auto-trailing-slash"
   },
+  "analytics_engine_datasets": [
+    { "binding": "ANALYTICS", "dataset": "exuvia_site" }
+  ],
   "routes": [{ "pattern": "slop.exuvia.run", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,

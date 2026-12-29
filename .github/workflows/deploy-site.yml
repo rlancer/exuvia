@@ -109,10 +109,10 @@ jobs:
 
       # SITE_URL makes the social-card and canonical URLs absolute. Previews
       # are built without it, so they never claim the production address.
-      - name: Typecheck + build
+      - name: Typecheck + test + build
         env:
           SITE_URL: ${{ github.ref == 'refs/heads/main' && env.PRODUCTION_URL || '' }}
-        run: bun install --frozen-lockfile && bun run build
+        run: bun install --frozen-lockfile && bun run test && bun run build
 
       # The workbench the demos are shown in: the built UI, from CI's cache when
       # ui/ did not change (ci.yml, the same key).
@@ -223,6 +223,12 @@ jobs:
           uv run --locked --no-dev --with pillow==13.0.0 python examples/slopdex/tools/pages.py \
             "$RUNNER_TEMP/slopdex" site/dist/demos/slopdex "${SITE_URL:+$SLOP_URL/}"
           nodes=()
+
+      # Add the first-party cookieless beacon to the site's live demos (and
+      # The Sloppies before it moves to slop/dist), keeping exuvia/view_publish.py
+      # untouched for self-hosted users.
+      - name: Inject site analytics into live demos
+        run: bun tools/inject-analytics.mjs dist/demos
 
       # Keep the currently-live production build's hashed demo and workbench
       # assets alongside the new build for one deploy so an in-flight HTML page
