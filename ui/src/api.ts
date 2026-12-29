@@ -581,6 +581,8 @@ export interface ProjectView {
   runtime: "react";
   entry: string;
   reads: string[];
+  /** The editable tables whose rows people change in it (`useEditable`, `<EditableTable>`): `edits` in its view.json. */
+  edits?: string[];
   /** The project documents it shows the text of (`useDoc`), by short name: `README`, `plan`. */
   docs?: string[];
   /** What it may ask the page to do (`copyLink`, `share`, `run`, `openExternal`, `connect`, or `action:<name>`): `actions` in its view.json. */
@@ -1352,7 +1354,7 @@ export interface TableSave {
   rows: { key: EnteredRow; before: EnteredRow | null; after: EnteredRow | null }[];
 }
 
-const tableUrl = (name: string, rest = "") => `/api/tables/${encodeURIComponent(name)}${rest}`;
+const tableUrl = (name: string, rest = "", view?: string) => `/api${view ? `/views/${encodeURIComponent(view)}` : ""}/tables/${encodeURIComponent(name)}${rest}`;
 const folderUrl = (name: string, rest = "") => `/api/folders/${encodeURIComponent(name)}${rest}`;
 
 /** Send one file's bytes, saying how many have gone. A request of its own kind: fetch can't tell. */
@@ -1380,17 +1382,18 @@ function stageFile(folder: string, file: File, onSent: (bytes: number) => void, 
 }
 
 export const api = {
-  editTable: (name: string, q: { offset: number; limit: number; find: string; show: RowsShown }) => {
-    const params = graphParamsBody();
-    return req<EditTable>("GET", tableUrl(name, `?${new URLSearchParams({ offset: String(q.offset), limit: String(q.limit), find: q.find, show: q.show, ...(params && { params: JSON.stringify(params) }) })}`));
+  /** With `view`, as that view's (its view.json names the table in `edits`), at the parameters it shows. */
+  editTable: (name: string, q: { offset: number; limit: number; find: string; show: RowsShown }, view?: string, viewParams?: Record<string, unknown>) => {
+    const params = view ? viewParams : graphParamsBody();
+    return req<EditTable>("GET", tableUrl(name, `?${new URLSearchParams({ offset: String(q.offset), limit: String(q.limit), find: q.find, show: q.show, ...(params && { params: JSON.stringify(params) }) })}`, view));
   },
   /** Save rows of an editable table, all or none: a 409's `detail.conflicts` says which were changed since, a 422's `detail.errors` what is wrong. */
-  saveRows: (name: string, request_id: string, edits: RowEdit[]) => req<RowsSaved>("POST", tableUrl(name, "/rows"), { request_id, edits }),
+  saveRows: (name: string, request_id: string, edits: RowEdit[], view?: string) => req<RowsSaved>("POST", tableUrl(name, "/rows", view), { request_id, edits }),
   checkRows: (name: string, rows: Record<string, string>[]) => req<{ rows: CheckedRow[] }>("POST", tableUrl(name, "/check"), { rows }),
-  tableChanges: (name: string, q: { before?: number; key?: EnteredRow }) =>
-    req<{ saves: TableSave[]; more: boolean }>("GET", tableUrl(name, `/changes?${new URLSearchParams({ ...(q.before != null && { before: String(q.before) }), ...(q.key && { key: JSON.stringify(q.key) }) })}`)),
-  revertRows: (name: string, request_id: string, revision: number) => runReq<RowsSaved>("POST", tableUrl(name, "/revert"), { request_id, revision }),
-  publishTable: (name: string) => runReq<TableState>("POST", tableUrl(name, "/publish")),
+  tableChanges: (name: string, q: { before?: number; key?: EnteredRow }, view?: string) =>
+    req<{ saves: TableSave[]; more: boolean }>("GET", tableUrl(name, `/changes?${new URLSearchParams({ ...(q.before != null && { before: String(q.before) }), ...(q.key && { key: JSON.stringify(q.key) }) })}`, view)),
+  revertRows: (name: string, request_id: string, revision: number, view?: string) => runReq<RowsSaved>("POST", tableUrl(name, "/revert", view), { request_id, revision }),
+  publishTable: (name: string, view?: string) => runReq<TableState>("POST", tableUrl(name, "/publish", view)),
   folder: (name: string) => req<Folder>("GET", folderUrl(name)),
   createFolder: (name: string, description = "") => req<Folder>("POST", "/api/folders", { name, description }),
   /** Take back a folder nothing was ever added to; refused for any other. */

@@ -141,6 +141,7 @@ function brief(method: Method, args: unknown): string {
   if (method === "table" || method === "json") return String(a.node);
   if (method === "download") return cut(`${a.node ?? String(a.sql).replace(/\s+/g, " ").trim()} as ${a.format}`);
   if (method === "doc") return String(a.name);
+  if (typeof a.table === "string") return method === "saveRows" ? cut(`${a.table}: ${JSON.stringify(a.edits)}`) : a.table;
   if (method === "open") return `${a.kind}:${a.target}`;
   if (method === "openExternal") return cut(String(a.url ?? ""));
   if (method === "connect") return String(a.id ?? "");
@@ -294,6 +295,9 @@ window.addEventListener("message", (e: MessageEvent) => {
     case "runUpdate":
       sdk.internal.runUpdate(msg.run);
       break;
+    case "tables":
+      sdk.internal.tablesChanged(msg.tables);
+      break;
     case "theme":
       setTheme(msg.dark);
       sdk.internal.theme(msg.dark);
@@ -308,11 +312,13 @@ window.addEventListener("message", (e: MessageEvent) => {
 // refreshing when nobody has used it for a while (awake.ts): say that the
 // view is in use, at most once every few seconds.
 const INPUT_EVERY_MS = 5000;
-let inputSaid = -INPUT_EVERY_MS;
+const inputSaid = { move: -INPUT_EVERY_MS, press: -INPUT_EVERY_MS };
 function sayInput(e: Event): void {
+  // A click or a key is said whatever moved just before: the page saves rows only for someone who has used the view.
+  const kind = e.type === "pointerdown" || e.type === "keydown" ? "press" : "move";
   // Only a person's: a script's steps (clicks the page itself dispatches) are not use.
-  if (!e.isTrusted || performance.now() - inputSaid < INPUT_EVERY_MS) return;
-  inputSaid = performance.now();
+  if (!e.isTrusted || performance.now() - inputSaid[kind] < INPUT_EVERY_MS) return;
+  inputSaid[kind] = performance.now();
   post({ type: "input" });
 }
 for (const name of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) {

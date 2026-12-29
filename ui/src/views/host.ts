@@ -37,6 +37,7 @@ import {
   type ViewSession,
   type ViewStep,
 } from "./protocol";
+import type { ViewTables } from "./tables";
 
 declare const __EXUVIA_BUILD__: string;
 
@@ -181,6 +182,8 @@ export interface PageActions {
   connect?: (id: string) => Promise<ResultOf["connect"]>;
   /** Ask the person to confirm and run a declared project action (`actions/<name>.py`) in trusted host UI. */
   action?: (req: PageActionRequest) => Promise<ResultOf["action"]>;
+  /** The editable tables of the view, read and saved as the person looking (tables.ts). */
+  tables?: Pick<ViewTables, "read" | "changes" | "save" | "undo" | "apply">;
 }
 
 /**
@@ -257,6 +260,11 @@ export function refusal(view: Pick<ProjectView, "name" | "reads">, name: string)
   return view.reads.includes(node) ? null : `View ${view.name} does not read ${node}: add it to "reads" in view.json.`;
 }
 
+/** Why the view may not show a table's editor, or null when its view.json names it in `edits`. */
+export function editRefusal(view: Pick<ProjectView, "name" | "edits">, table: string): string | null {
+  return (view.edits ?? []).includes(table) ? null : `View ${view.name} does not edit ${table}: add it to "edits" in view.json.`;
+}
+
 /** The path of a document the view may read (`docs` in view.json), or why it may not. */
 export function docOf(view: Pick<ProjectView, "name" | "docs">, name: string): string {
   const path = docPathOf(name);
@@ -300,6 +308,8 @@ export class ViewBridge {
   private session: ViewSession;
   private scripts = new Map<number, (o: ScriptOutcome) => void>();
   private scriptSeq = 0;
+  /** Whether a person has clicked or typed in this frame since it loaded. */
+  private used = false;
 
   constructor(
     private frame: HTMLIFrameElement,
@@ -357,6 +367,15 @@ export class ViewBridge {
     this.post({ type: "session", session });
   }
 
+  /** Editable tables somebody changed, or whose edits were applied (`useEditable`). */
+  tablesChanged(tables: string[]): void {
+    this.post({ type: "tables", tables });
+  }
+
+  private activated(): boolean {
+    return this.opts.activated ? this.opts.activated() : userActivated(this.frame);
+  }
+
   setTheme(dark: boolean): void {
     if (dark === this.dark) return;
     this.dark = dark;
@@ -410,7 +429,7 @@ export class ViewBridge {
             }));
         this.post({
           type: "load",
-          view: { ...got, docs: this.view.docs ?? [], actions: this.view.actions ?? [] },
+          view: { ...got, edits: this.view.edits ?? [], docs: this.view.docs ?? [], actions: this.view.actions ?? [] },
           params: this.params,
           dark: this.dark,
           refreshing: this.refreshing,
@@ -437,6 +456,9 @@ export class ViewBridge {
     }
     if (msg.type === "input") {
       noteInput();
+      // The frame's word is not enough: the browser says whether it was a person. It may hear of the click after we do.
+      this.used ||= this.activated();
+      if (!this.used) setTimeout(() => (this.used ||= this.activated()), 100);
       return;
     }
     if (msg.type === "scripted") {
@@ -491,7 +513,7 @@ export class ViewBridge {
         if (!actionName) throw new Error("action(name, args) requires a non-empty action name.");
         const refused = projectActionRefusal(this.view, actionName);
         if (refused) throw new Error(refused);
-        if (!(this.opts.activated ? this.opts.activated() : userActivated(this.frame)))
+        if (!this.activated())
           throw new Error(`action("${actionName}") needs a click in the view: call it from an event handler, such as a button's onClick.`);
         if (source) throw new Error(source.fixed);
         if (!this.opts.act.action) throw new Error("Project actions are not enabled on this page.");
@@ -507,7 +529,7 @@ export class ViewBridge {
         const refused = actionRefusal(this.view, kind);
         if (refused) throw new Error(refused);
         // A view can't pop a dialog or start runs on its own, as it loads or on a timer: a person asks, with a click.
-        if (!(this.opts.activated ? this.opts.activated() : userActivated(this.frame)))
+        if (!this.activated())
           throw new Error(`${kind}() needs a click in the view: call it from an event handler, such as a button's onClick.`);
         if (kind === "copyLink") return this.opts.act.copyLink();
         if (kind === "share") {
@@ -540,6 +562,34 @@ export class ViewBridge {
         // Even with nothing to run, the page says whether this person may: the answer doesn't depend on the data's state.
         const { nodes, emptyReason } = selectNodesToRun(this.view, asked, refresh);
         return this.opts.act.run({ nodes, params: this.params.params, refresh, emptyReason });
+      }
+      case "editable":
+      case "editableChanges":
+      case "saveRows":
+      case "undoRows":
+      case "applyRows": {
+        const { table } = args as RequestArgs["applyRows"];
+        const refused = editRefusal(this.view, table);
+        if (refused) throw new Error(refused);
+        if (source) throw new Error(source.fixed);
+        const tables = this.opts.act.tables;
+        if (!tables) throw new Error("Tables can't be filled in on this page.");
+        if (method === "editable") {
+          const { offset, limit, find, show } = args as RequestArgs["editable"];
+          return tables.read(table, { offset, limit, find, show });
+        }
+        if (method === "editableChanges") {
+          const { before, key } = args as RequestArgs["editableChanges"];
+          return tables.changes(table, { before, key });
+        }
+        // What is saved is saved under the person's name. An edit is often saved a while after the last key
+        // (leaving a field, a pause in typing), so it needs them to have used the view, not to have just clicked.
+        this.used ||= this.activated();
+        if (!this.used) throw new Error(`Rows of ${table} are saved for the person using the view: click or type in it first.`);
+        if (method === "saveRows") return tables.save(table, (args as RequestArgs["saveRows"]).edits);
+        if (method === "undoRows") return tables.undo(table, (args as RequestArgs["undoRows"]).revision);
+        await tables.apply(table);
+        return null;
       }
       case "doc": {
         // View-scoped doc route enforces view.docs AND #739 app-scoped reader approval.

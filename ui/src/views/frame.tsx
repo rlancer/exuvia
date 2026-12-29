@@ -8,8 +8,10 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useToast } from "@astryxdesign/core/Toast";
 import { useAccess, type AccessState } from "../Access";
+import { useAwake } from "../awake";
 import { api, HUB_PROJECT, integrationApi, type Project, type ProjectAction, type ProjectIntegration, type ProjectView } from "../api";
 import { appUrl, projectRoot } from "../appMode";
+import { appUpdateMode } from "../appRefresh";
 import type { DocLinkHandlers } from "../Doc";
 import { docNameOf, docPathOf } from "../docLinks";
 import { runIntegrationConnect } from "../integrationRunner";
@@ -35,6 +37,7 @@ import {
   type ViewSession,
 } from "./protocol";
 import { ViewRunTracker, cloneParams, runNotice } from "./runTracker";
+import { ViewTables } from "./tables";
 import { logSender, renderId } from "./viewLog";
 
 /*
@@ -200,6 +203,9 @@ export function actionUnavailable(kind: ActionKind, a: { access: AccessState; pa
   }
   return null;
 }
+
+/** Whether this person may change a table's rows: an editor, or somebody given the table (exuvia/table_grants.py). */
+const fills = (a: AccessState, table: string) => a.canRun || !!a.access?.tables?.includes(table);
 
 /** Bring nodes `view` reads up to date from the page around it: as the view offers it, for a viewer (`offersRun`). */
 export const runReads = (view: Pick<ProjectView, "name">, nodes: string[], overrides: Params, access: AccessState) =>
@@ -400,6 +406,17 @@ export function ViewFrame(props: {
   const askedActionRef = useRef(askedAction);
   askedActionRef.current = askedAction;
 
+  // More than one row a view asks to delete, awaiting a yes.
+  type AskedDelete = { table: string; rows: number; answer: Promise<boolean>; say: (yes: boolean) => void };
+  const [askedDelete, setAskedDelete] = useState<AskedDelete | null>(null);
+  const askedDeleteRef = useRef<AskedDelete | null>(null);
+  const answerDelete = (yes: boolean) => {
+    askedDeleteRef.current?.say(yes);
+    askedDeleteRef.current = null;
+    setAskedDelete(null);
+  };
+  const tables = useRef<ViewTables | null>(null);
+
   // The view's actions, done in the page's own UI once the bridge lets one through (declared, and a click asked).
   const act = useRef<PageActions>(null!);
   act.current = {
@@ -562,6 +579,7 @@ export function ViewFrame(props: {
       if (actCur) {
         actCur.answer({ outcome: "declined", action: actCur.name });
       }
+      askedDeleteRef.current?.say(false);
     },
     [],
   );
@@ -570,6 +588,33 @@ export function ViewFrame(props: {
     const p = latest.current;
     // The frame is remounted for each version of the view (its key is the hash).
     const tell = reporter(p.view.name, p.view.hash);
+    const edited = new ViewTables({
+      view: p.view.name,
+      params: () => {
+        const set = overridesOf(latest.current.params);
+        return Object.keys(set).length ? set : undefined;
+      },
+      canEdit: (table) => fills(now.current.access, table),
+      closed: (table) =>
+        now.current.access.isAppReader && !fills(now.current.access, table) ? `You can open this app, but not fill in ${table}: ask the project's owner to give it to you.` : null,
+      polls: () => appUpdateMode(now.current.access.access) === "poll",
+      confirmDeletes: (table, rows) => {
+        const have = askedDeleteRef.current;
+        if (have && have.table !== table) return Promise.resolve(false);
+        let say = have?.say;
+        const answer = have?.answer ?? new Promise<boolean>((resolve) => (say = resolve));
+        askedDeleteRef.current = { table, rows, answer, say: say! };
+        setAskedDelete(askedDeleteRef.current);
+        return answer;
+      },
+      changed: (names) => bridge.current?.tablesChanged(names),
+      lost: (table, row) => notifyError(`Not saved in ${table}: ${row}`),
+    });
+    tables.current = edited;
+    const stay = (e: BeforeUnloadEvent) => {
+      if (edited.unsaved) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", stay);
     const b = new ViewBridge(ref.current!, p.view, p.params, p.dark, {
       setParams: (x) => latest.current.onParams(x),
       onStatus: (s) => {
@@ -592,6 +637,7 @@ export function ViewFrame(props: {
         integrations: () => act.current.integrations!(),
         connect: (id) => act.current.connect!(id),
         action: (req) => act.current.action!(req),
+        tables: edited,
       },
     });
     const t = new ViewRunTracker({ onUpdate: (run) => b.postRunUpdate(run) });
@@ -605,6 +651,8 @@ export function ViewFrame(props: {
     ref.current!.srcdoc = frameDocument(p.dark);
     return () => {
       stop();
+      edited.stop();
+      window.removeEventListener("beforeunload", stay);
       t.stop();
       tell.stop();
       latest.current.onContext?.(null);
@@ -615,6 +663,8 @@ export function ViewFrame(props: {
 
   useEffect(() => bridge.current?.update(props.view, props.params), [props.view, props.params]);
   useEffect(() => bridge.current?.setTheme(props.dark), [props.dark]);
+  const awake = useAwake();
+  useEffect(() => void (tables.current && (tables.current.awake = awake)), [awake]);
   useEffect(() => bridge.current?.setSession(now.current.session), [sessionKey]);
   const refreshing = (props.refreshing ?? []).join();
   useEffect(() => bridge.current?.setRefreshing(refreshing ? refreshing.split(",") : []), [refreshing]);
@@ -703,6 +753,17 @@ export function ViewFrame(props: {
               },
             );
           }}
+        />
+      )}
+      {askedDelete && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => !open && answerDelete(false)}
+          title={`Delete ${askedDelete.rows} rows?`}
+          description={`${title} asks to delete ${askedDelete.rows} rows of ${askedDelete.table}. They can be put back from the table's history.`}
+          actionLabel={`Delete ${askedDelete.rows} rows`}
+          actionVariant="destructive"
+          onAction={() => answerDelete(true)}
         />
       )}
       {askedAction && (

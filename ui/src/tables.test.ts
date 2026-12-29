@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type RowEdit, type RowsSaved, type SavedRow } from "./api";
-import { cells, changeLines, isThere, pasted, readEntry, rowId, Saver, shownEntry } from "./tables";
+import { changeLines, isThere, readEntry, rowId, shownEntry } from "./entries";
+import { cells, pasted, Saver } from "./tables";
 
 describe("rows", () => {
   it("are gone once deleted, unless the source has them", () => {

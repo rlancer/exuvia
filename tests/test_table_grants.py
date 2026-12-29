@@ -123,6 +123,57 @@ def test_a_viewer_given_a_table_can_change_it_too(lab):
     assert lab.save("x", name="other").status_code == 403
 
 
+def board(lab, edits, name="board"):
+    write(lab.root / "lab", f"views/{name}/view.json", json.dumps({"reads": ["joined"], "edits": edits}))
+    write(lab.root / "lab", f"views/{name}/App.tsx", "export default () => null;")
+    until(lambda: next((v for v in ok(lab.api("GET", "/project", ADA))["views"] if v["name"] == name and v["edits"] == edits), None))
+
+
+def test_in_a_view(lab):
+    """The same table, asked for by a view: only one its view.json names, and only by who may open the table."""
+    board(lab, ["notes"])
+    at = "/views/board/tables/notes"
+    body = lambda rev=0, **v: {"request_id": uuid.uuid4().hex, "edits": [{"key": {"theme_id": "ai"}, "base": rev, "set": v}]}  # noqa: E731
+    assert lab.api("GET", at).status_code == 403 and lab.api("POST", f"{at}/rows", json=body(note="x")).status_code == 403
+    ok(lab.give("notes", "other"))
+    page = ok(lab.api("GET", at))
+    assert page["rows"][0]["source"]["name"] == "AI" and page["read_by"] == []
+    first = ok(lab.api("POST", f"{at}/rows", json=body(note="in the app")))
+    assert first["rows"][0]["row"]["updated_by"] == "bob"
+    assert lab.api("POST", f"{at}/rows", json=body(note="late")).status_code == 409
+    assert ok(lab.api("GET", f"{at}/changes"))["saves"][0]["saved_by"] == "bob"
+    ok(lab.api("POST", f"{at}/revert", json={"request_id": uuid.uuid4().hex, "revision": first["revision"]}))
+    assert ok(lab.api("POST", f"{at}/publish"))["status"] == "applied"
+    for who in (ADA, BOB):  # theirs to change, but not in this view
+        r = lab.api("GET", "/views/board/tables/other", who)
+        assert r.status_code == 403 and "does not edit other" in r.text
+    assert lab.api("GET", "/views/gone/tables/notes").status_code == 404
+    assert lab.api("GET", at, CAT).status_code == 403
+    token = {"Authorization": f"Bearer {ok(lab.c.post('/api/me/tokens', json={'name': 'agent'}, headers=ADA))['token']}"}
+    r = lab.api("POST", f"{at}/rows", token, json=body(note="agent"))
+    assert r.status_code == 403 and "signed-in person" in r.text
+
+
+def test_someone_given_the_app_and_its_table(lab):
+    """The app alone shows it; with the table they fill it in there, and still open nothing else."""
+    board(lab, ["notes"])
+    ok(lab.c.post("/api/projects/lab/apps/board/access/grants", json={"email": "bob@example.com", "reads": ["joined"]}, headers=ADA))
+    at = "/views/board/tables/notes"
+    assert lab.api("GET", at).status_code == 403
+    ok(lab.give("notes"))
+    seen = ok(lab.api("GET", "/access"))
+    assert seen["role"] == "app_reader" and seen["tables"] == ["notes"]
+    assert ok(lab.api("GET", "/project", params={"app": "board"}))["views"][0]["edits"] == ["notes"]
+    ok(lab.api("POST", f"{at}/rows", json={"request_id": uuid.uuid4().hex, "edits": [{"key": {"theme_id": "ai"}, "base": 0, "set": {"note": "hi"}}]}))
+    assert lab.api("GET", "/nodes/notes/data").status_code == 403
+
+
+def test_a_view_edits_only_editable_tables(lab):
+    board(lab, ["themes", "nope"], "wrong")
+    v = next(v for v in ok(lab.api("GET", "/project", ADA))["views"] if v["name"] == "wrong")
+    assert "not an editable table: themes, nope" in v["parse_error"]
+
+
 def test_giving_adds_and_changing_leaves_some(lab):
     gid = ok(lab.give("notes"))["id"]
     again = ok(lab.give("other"))
@@ -156,7 +207,10 @@ def test_nothing_else_of_the_project_opens(lab):
     ok(lab.give("notes"))
     routes = {(m, r.path) for r in lab.c.app.router.routes for m in (getattr(r, "methods", None) or ()) if r.path.startswith("/p/{project}/api/")}
     theirs = {("GET", "/p/{project}/api/tables/{name}"), ("GET", "/p/{project}/api/tables/{name}/changes"), ("GET", "/p/{project}/api/access"),
-              *(("POST", f"/p/{{project}}/api/tables/{{name}}/{x}") for x in ("rows", "check", "revert", "publish"))}
+              *(("POST", f"/p/{{project}}/api/tables/{{name}}/{x}") for x in ("rows", "check", "revert", "publish")),
+              # In a view that names the table in its `edits` (test_in_a_view).
+              ("GET", "/p/{project}/api/views/{view}/tables/{name}"), ("GET", "/p/{project}/api/views/{view}/tables/{name}/changes"),
+              *(("POST", f"/p/{{project}}/api/views/{{view}}/tables/{{name}}/{x}") for x in ("rows", "revert", "publish"))}
     assert theirs <= routes and len(routes) > 100
     opened = {}
     for m, path in sorted(routes - theirs):

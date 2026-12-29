@@ -450,6 +450,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "title": {"type": "string"},
                 "description": {"type": "string"},
                 "reads": {"type": "array", "items": {"type": "string"}, "description": "node names"},
+                "edits": {"type": "array", "items": {"type": "string"}, "description": "editable tables whose rows people change in the view (`useEditable`, `<EditableTable>`)"},
                 "docs": {"type": "array", "items": {"type": "string"}, "description": "doc names readable via useDoc"},
                 "actions": {
                     "type": "array",
@@ -2643,7 +2644,7 @@ class Agent:
             if name == "delete_view":
                 return True, json.dumps(ws.delete_view(view)), {}
             if name == "write_view":
-                keys = ("title", "description", "reads", "docs", "actions", "entry", "runtime", "canvas", "card")
+                keys = ("title", "description", "reads", "edits", "docs", "actions", "entry", "runtime", "canvas", "card")
                 manifest = {k: args[k] for k in keys if k in args}
                 # What only a published view uses stays when the call says nothing of it.
                 now = ws.graph.views.get(view)

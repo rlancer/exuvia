@@ -931,7 +931,9 @@ owner can grant **app-only reader access** from **Share → App-only readers**
 - **Minimal narrowed surface.** App-scoped readers open the app directly
   (`role: "app_reader"`), never mount the workbench, cannot view project
   code, node lists, secrets, or `<node>__runs` history tables, and cannot
-  trigger runs or project sharing.
+  trigger runs or project sharing. They can fill in an
+  [editable table](editable-tables.md#in-your-own-app) in the app when they are
+  [given it](editable-tables.md#people-who-arent-editors) as well.
 - **User and group grants.** Grants can target individual hub users or
   groups (subject to the same broadening checks as project shares), may carry
   an app role (such as `employee`, `manager`, `org_analyst`, or `app_admin`),
