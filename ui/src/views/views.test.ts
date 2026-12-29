@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ViewError, evaluateBundle } from "./loader";
 import { CHANNEL, NO_ACTIONS, isToFrame, isToHost, openTarget, type RunRequest, type ViewSession } from "./protocol";
 import { ViewBridge, actionRefusal, docOf, frameDocument, refusal, resolveOutput, selectNodesToRun, splitOutput, type BridgeOptions, type PageRunRequest } from "./host";
-import { ViewRunTracker, refreshScope, runConfirmCopy } from "./runTracker";
+import { ViewRunTracker, runNotice } from "./runTracker";
 import { actionUnavailable, displayName, formatActionConfirm, overridesOf, viewSession } from "./frame";
 import { accessState, FULL_ACCESS } from "../Access";
 import { api } from "../api";
@@ -369,7 +369,7 @@ describe("actions and the session", () => {
     ask(6, "run", { nodes: ["universe"] });
     await vi.waitFor(() => expect(sent).toHaveLength(6));
     declineNext = true;
-    ask(7, "run", {}); // missing/stale but user declines confirmation
+    ask(7, "run", {}); // missing/stale but the person declines where the project asks before each run
     ask(8, "run", { nodes: ["sectors"] }); // already running
     await vi.waitFor(() => expect(sent).toHaveLength(8));
     clicked = false;
@@ -385,7 +385,7 @@ describe("actions and the session", () => {
     expect(by[4]).toMatchObject({ ok: true, result: { outcome: "already_fresh", started: [], requestId: null, params: { as_of: "2026-11-06" } } });
     expect(by[5]).toMatchObject({ ok: true, result: { outcome: "started", started: ["prices"], requestId: "b2", refresh: true } });
     expect(by[6]).toMatchObject({ ok: false, error: expect.stringMatching(/does not read universe/) });
-    // Empty-list case 2: user declined confirmation (distinct from already_fresh).
+    // Empty-list case 2: the person declined (distinct from already_fresh).
     expect(by[7]).toMatchObject({ ok: true, result: { outcome: "declined", started: [], requestId: null, params: { as_of: "2026-11-06" } } });
     expect(by[8]).toMatchObject({ ok: true, result: { outcome: "already_running", started: [], requestId: null } });
     expect(by[9]).toMatchObject({ ok: false, error: expect.stringMatching(/copyLink\(\) needs a click in the view/) });
@@ -398,35 +398,10 @@ describe("actions and the session", () => {
     ]);
   });
 
-  it("computes refresh scope excluding push nodes and builds confirmation dialog copy", () => {
-    const graphNodes = [
-      { name: "pushed_feed", deps: [], push: true, state: "fresh" as const },
-      { name: "raw", deps: ["pushed_feed"], push: false, state: "fresh" as const },
-      { name: "prices", deps: ["raw"], push: false, state: "stale" as const },
-      { name: "rolling_vol", deps: ["prices"], push: false, state: "fresh" as const },
-    ];
-    // Refresh includes all runnable upstream sources (even fresh `raw`), excludes push node `pushed_feed`.
-    expect(refreshScope(["rolling_vol"], graphNodes, true)).toEqual({
-      targets: ["rolling_vol"],
-      upstream: ["raw", "prices"],
-    });
-    // Default mode includes only out-of-date upstream sources (`prices`, not fresh `raw`).
-    expect(refreshScope(["rolling_vol"], graphNodes, false)).toEqual({
-      targets: ["rolling_vol"],
-      upstream: ["prices"],
-    });
-    const refreshDialog = runConfirmCopy("Volatility", ["rolling_vol"], ["raw", "prices"], [["as_of", "2026-03-02"]], true);
-    expect(refreshDialog.title).toBe("Refresh rolling_vol?");
-    expect(refreshDialog.actionLabel).toBe("Refresh");
-    expect(refreshDialog.description).toContain("rolling_vol");
-    expect(refreshDialog.description).toContain("upstream sources (raw, prices)");
-    expect(refreshDialog.description).toContain("as_of = 2026-03-02");
-    expect(refreshDialog.description).toContain("even fresh cached outputs");
-
-    const defaultDialog = runConfirmCopy("Volatility", ["rolling_vol"], ["prices"], [], false);
-    expect(defaultDialog.title).toBe("Run rolling_vol?");
-    expect(defaultDialog.actionLabel).toBe("Run");
-    expect(defaultDialog.description).toContain("out-of-date upstream source (prices)");
+  it("says what a view's run() started", () => {
+    expect(runNotice(["rolling_vol"], true)).toBe("Refreshing rolling_vol");
+    expect(runNotice(["prices", "rolling_vol"], false)).toBe("Running prices, rolling_vol");
+    expect(runNotice(["a", "b", "c", "d"], true)).toBe("Refreshing 4 nodes");
   });
 
   it("tracks a run request through queueing, execution, progress, completion, failure, cancellation, and parameter changes", async () => {

@@ -1,5 +1,5 @@
-"""End-to-end browser test for view ``run()`` outcomes, request tracking,
-and explicit upstream refresh (#642).
+"""End-to-end browser tests for view ``run()``: it starts at once, its outcomes,
+request tracking and explicit upstream refresh (#642).
 
 Runs against a live Exuvia server and a real headless Chrome over CDP
 (``EXUVIA_TEST_CHROME``; skipped without Chrome or without the UI build)."""
@@ -122,22 +122,35 @@ def _wait_view_state(page: render._Page, b: render._Browser, pred: Any) -> dict[
     raise AssertionError(f"timed out waiting for view state; last={last!r}")
 
 
+def _dialog_text(page: render._Page) -> str | None:
+    """What the open dialog says, if one is open (closed ones stay in the page)."""
+    return page.eval(
+        "(() => { const d = document.querySelector('dialog[open]'); "
+        "return d ? d.textContent : null; })()"
+    )
+
+
 def _wait_dialog(page: render._Page, b: render._Browser) -> str:
     deadline = time.monotonic() + PATIENCE
     while time.monotonic() < deadline:
         b.pump(0.1)
-        text = page.eval(
-            "(() => { const d = document.querySelector('[role=\"alertdialog\"], [role=\"dialog\"]'); "
-            "return d ? d.textContent : null; })()"
-        )
+        text = _dialog_text(page)
         if isinstance(text, str) and text.strip():
             return text
     raise AssertionError("confirmation dialog did not appear")
 
 
+def _wait_text(page: render._Page, b: render._Browser, text: str) -> None:
+    """Wait until the page around the view says ``text`` (a notice)."""
+    deadline = time.monotonic() + PATIENCE
+    while text not in (shown := page.eval("document.body?.innerText ?? ''")):
+        assert time.monotonic() < deadline, f"the page shows {shown[:600]!r}"
+        b.pump(0.05)
+
+
 def _click_dialog_button(page: render._Page, label: str) -> None:
     rect = page.eval(
-        f"(() => {{ const d = document.querySelector('[role=\"alertdialog\"], [role=\"dialog\"]'); "
+        f"(() => {{ const d = document.querySelector('dialog[open]'); "
         f"if (!d) return null; const btn = [...d.querySelectorAll('button')].find(b => b.textContent.trim() === {json.dumps(label)}); "
         "if (!btn) return null; const r = btn.getBoundingClientRect(); "
         "return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()"
@@ -175,32 +188,19 @@ def test_view_run_outcomes_tracking_and_upstream_refresh_in_chrome(chrome, tmp_p
                 page.main = page.cmd("Page.navigate", {"url": url})["frameId"]
                 _wait_view_state(page, b, lambda s: s["results"] == [])
 
-                # 1. Missing output + decline confirmation -> outcome="declined", started=[], requestId=null.
+                # 1. A click runs the missing nodes at once, with no dialog, tracked through to succeeded.
                 _click_iframe_button(page, "btn-run")
-                dialog_text = _wait_dialog(page, b)
-                assert "prices, rolling_vol" in dialog_text
-                _click_dialog_button(page, "Cancel")
-                st = _wait_view_state(page, b, lambda s: len(s["results"]) == 1)
-                assert st["results"][0] == {
-                    "outcome": "declined",
-                    "started": [],
-                    "requestId": None,
-                    "params": {"as_of": "2026-03-01"},
-                }
-
-                # 2. Confirm run -> outcome="started" with requestId, tracked through to succeeded.
-                _click_iframe_button(page, "btn-run")
-                _wait_dialog(page, b)
-                _click_dialog_button(page, "Run")
+                _wait_text(page, b, "Running prices, rolling_vol")
+                assert _dialog_text(page) is None
                 st = _wait_view_state(
                     page,
                     b,
-                    lambda s: len(s["results"]) == 2
+                    lambda s: len(s["results"]) == 1
                     and s["tracked"] is not None
                     and s["tracked"]["status"] == "succeeded"
                     and s["vol"] == {"as_of": "2026-03-01", "vol": 10},
                 )
-                req1 = st["results"][1]
+                req1 = st["results"][0]
                 assert req1["outcome"] == "started"
                 assert req1["started"] == ["prices", "rolling_vol"]
                 assert req1["requestId"]
@@ -210,38 +210,96 @@ def test_view_run_outcomes_tracking_and_upstream_refresh_in_chrome(chrome, tmp_p
                 assert st["tracked"]["progress"]["total"] == 2
                 assert st["tracked"]["nodes"] == {"prices": "succeeded", "rolling_vol": "succeeded"}
 
-                # 3. With all outputs fresh, clicking the same Run button returns outcome="already_fresh" with no dialog.
+                # 2. With all outputs fresh, clicking the same Run button returns outcome="already_fresh".
                 _click_iframe_button(page, "btn-run")
-                st = _wait_view_state(page, b, lambda s: len(s["results"]) == 3)
-                assert st["results"][2] == {
+                st = _wait_view_state(page, b, lambda s: len(s["results"]) == 2)
+                assert st["results"][1] == {
                     "outcome": "already_fresh",
                     "started": [],
                     "requestId": None,
                     "params": {"as_of": "2026-03-01"},
                 }
 
-                # 4. Explicit refresh of rolling_vol shows upstream scope (prices) in dialog and re-runs both even when fresh.
+                # 3. Explicit refresh of rolling_vol re-runs it and its upstream (prices) even when fresh, with no dialog;
+                # a second click before it ends starts nothing more (vol would be 30).
                 _click_iframe_button(page, "btn-refresh")
-                refresh_dialog = _wait_dialog(page, b)
-                assert "Refresh rolling_vol?" in refresh_dialog
-                assert "prices" in refresh_dialog
-                assert "even fresh cached outputs" in refresh_dialog
-                _click_dialog_button(page, "Refresh")
+                _click_iframe_button(page, "btn-refresh")
+                _wait_text(page, b, "Refreshing rolling_vol")
+                assert _dialog_text(page) is None
                 st = _wait_view_state(
                     page,
                     b,
                     lambda s: len(s["results"]) == 4
                     and s["tracked"] is not None
-                    and s["tracked"]["id"] == s["results"][3]["requestId"]
                     and s["tracked"]["status"] == "succeeded"
                     and s["vol"] == {"as_of": "2026-03-01", "vol": 20},
                 )
-                req2 = st["results"][3]
+                req2, again = sorted(st["results"][2:], key=lambda r: r["outcome"] != "started")
+                assert again["outcome"] == "already_running"
+                assert again["requestId"] is None
+                assert st["tracked"]["id"] == req2["requestId"]
                 assert req2["outcome"] == "started"
                 assert req2["refresh"] is True
                 assert req2["requestId"] and req2["requestId"] != req1["requestId"]
                 assert st["tracked"]["progress"]["completed"] == 2
                 assert st["tracked"]["progress"]["total"] == 2
+            finally:
+                page.close()
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+@pytest.mark.skipif(not UI.exists(), reason="the UI is not built (python scripts/dev.py ui-build)")
+def test_a_project_that_asks_before_each_run_still_asks_for_a_views(chrome, tmp_path, monkeypatch):  # noqa: F811
+    import httpx
+    import uvicorn
+
+    from exuvia import locks
+    from exuvia.server import create_hub_app
+
+    for name in ("EXUVIA_AUTH", "EXUVIA_BROWSER_AUTH", "EXUVIA_DB", "EXUVIA_API_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(locks.ENV, json.dumps({"etl": {"source": "git: acme", "run_confirm": "Runs write the warehouse."}}))
+    _make_project(tmp_path / "templates" / "vol")
+    app = create_hub_app(tmp_path / "hub", tmp_path / "templates")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + PATIENCE
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        r = httpx.post(f"{base}/api/projects", json={"id": "etl", "template": "vol"}, timeout=PATIENCE)
+        assert r.status_code == 200, r.text
+        url = view_link(f"{base}/p/etl/", "board", {})
+        assert url is not None
+        with Browser(chrome) as b:
+            page = render._Page(b, 1024, 720, 1)
+            try:
+                page.main = page.cmd("Page.navigate", {"url": url})["frameId"]
+                _wait_view_state(page, b, lambda s: s["results"] == [])
+
+                # Saying no starts nothing, and the view hears "declined".
+                _click_iframe_button(page, "btn-refresh")
+                assert "Runs write the warehouse." in _wait_dialog(page, b)
+                _click_dialog_button(page, "Cancel")
+                st = _wait_view_state(page, b, lambda s: len(s["results"]) == 1)
+                assert st["results"][0]["outcome"] == "declined"
+                assert httpx.get(f"{base}/p/etl/api/nodes/rolling_vol/runs").json() == []
+
+                # Asking again is a new request; one yes is enough to start it.
+                _click_iframe_button(page, "btn-refresh")
+                _wait_dialog(page, b)
+                _click_dialog_button(page, "Start run")
+                st = _wait_view_state(
+                    page, b, lambda s: s["tracked"] is not None and s["tracked"]["status"] == "succeeded"
+                )
+                assert [r["outcome"] for r in st["results"]] == ["declined", "started"]
             finally:
                 page.close()
     finally:
@@ -350,8 +408,6 @@ def test_view_and_workbench_node_progress_in_chrome(chrome, tmp_path, monkeypatc
                 _wait_view_state(page, b, lambda s: s["requestId"] is None)
 
                 _click_iframe_button(page, "btn-run")
-                _wait_dialog(page, b)
-                _click_dialog_button(page, "Run")
 
                 # Wait for intermediate progress before the node finishes.
                 mid = _wait_view_state(

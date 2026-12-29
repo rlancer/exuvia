@@ -128,9 +128,9 @@ export interface SearchResult<T = Record<string, unknown>> {
 
 /**
  * What a view may ask the page to do, when its view.json lists it in
- * `actions`. The page does each in its own UI (a dialog the person
- * confirms, the clipboard), only after a click in the view, and only for
- * someone allowed to: the view itself changes nothing.
+ * `actions`. The page does each itself (starts the run, writes the
+ * clipboard, opens its own dialog), only after a click in the view, and
+ * only for someone allowed to: the view itself changes nothing.
  */
 export type ActionKind = "copyLink" | "share" | "run" | "openExternal" | "connect";
 export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run", "openExternal", "connect"];
@@ -242,7 +242,7 @@ export interface DocText {
 export type DownloadFormat = "csv" | "xlsx" | "parquet" | "json";
 export const DOWNLOAD_FORMATS: readonly DownloadFormat[] = ["csv", "xlsx", "parquet", "json"];
 
-/** Why `run()` returned: work started, the person declined, everything was already fresh, or a target is already running. */
+/** Why `run()` returned: work started, the person declined (only where the project asks before each run), everything was already fresh, or a target is already running. */
 export type RunOutcome = "started" | "declined" | "already_fresh" | "already_running";
 
 /** Options for a view's `run()` action. */
@@ -414,7 +414,7 @@ export interface RequestArgs {
   copyLink: Record<string, never>;
   /** Open the project's Share dialog. */
   share: Record<string, never>;
-  /** Run read nodes, after the person confirms: these, or (none given) those missing or stale for the parameters shown; with `refresh`, re-run fresh targets and required upstream sources too. */
+  /** Run read nodes: these, or (none given) those missing or stale for the parameters shown; with `refresh`, re-run fresh targets and required upstream sources too. */
   run: { nodes?: string[]; refresh?: boolean };
   /** Ask the host to open an approved external HTTPS citation in a new tab after trusted confirmation (#738). */
   openExternal: ExternalLinkRef;

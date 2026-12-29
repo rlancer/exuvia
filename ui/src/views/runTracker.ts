@@ -7,7 +7,7 @@
  * switching parameters mid-run (or another run finishing elsewhere) can never
  * misattribute completion.
  */
-import { api, type GraphNode, type RunProgressSnapshot, type RunRow } from "../api";
+import { api, type RunProgressSnapshot, type RunRow } from "../api";
 import { onPageEvent, type PageEvent } from "../pageEvents";
 import type { Params, RunNodeProgress, RunNodeStatus, RunProgress, RunRequest, RunRequestStatus } from "./protocol";
 
@@ -444,6 +444,12 @@ export class ViewRunTracker {
     }
   }
 
+  /** Whether the request `id` is still queued or running. */
+  isActive(id: string): boolean {
+    const entry = this.entries.get(id);
+    return !!entry && !isTerminalRequest(entry.snapshot.status);
+  }
+
   private hasActive(): boolean {
     for (const entry of this.entries.values()) {
       if (!isTerminalRequest(entry.snapshot.status)) return true;
@@ -478,69 +484,7 @@ export class ViewRunTracker {
   }
 }
 
-export type ScopeNode = Pick<GraphNode, "name" | "deps" | "push" | "state">;
-
-/**
- * Upstream sources that will run alongside `targets` in dependency order
- * (upstream first), excluding nodes already listed in `targets` and excluding
- * push nodes (which Exuvia never executes). When `refresh` is true, includes
- * every runnable upstream ancestor even if fresh; otherwise only out-of-date ones.
- */
-export function refreshScope(targets: string[], graphNodes: ScopeNode[], refresh: boolean): { targets: string[]; upstream: string[] } {
-  const byName = new Map(graphNodes.map((n) => [n.name, n]));
-  const targetSet = new Set(targets);
-  const visited = new Set<string>();
-  const upstream: string[] = [];
-
-  const visit = (name: string) => {
-    if (visited.has(name)) return;
-    visited.add(name);
-    const node = byName.get(name);
-    if (!node) return;
-    for (const dep of node.deps) {
-      visit(dep);
-    }
-    if (!targetSet.has(name) && !node.push && (refresh || node.state !== "fresh")) {
-      upstream.push(name);
-    }
-  };
-
-  for (const t of targets) visit(t);
-  return { targets: [...targets], upstream };
-}
-
-/** Confirmation dialog copy for a view's `run()` action, naming the refresh scope and parameters. */
-export function runConfirmCopy(
-  viewTitle: string,
-  targets: string[],
-  upstream: string[],
-  shownParams: [string, unknown][],
-  refresh: boolean,
-): { title: string; description: string; actionLabel: string } {
-  const paramsClause = shownParams.length ? ` for ${shownParams.map(([k, v]) => `${k} = ${String(v)}`).join(", ")}` : "";
-  if (refresh) {
-    const title = targets.length === 1 ? `Refresh ${targets[0]}?` : `Refresh ${targets.length} nodes?`;
-    const pronoun = targets.length === 1 ? "its" : "their";
-    const upstreamClause = upstream.length
-      ? ` and ${pronoun} upstream ${upstream.length === 1 ? "source" : "sources"} (${upstream.join(", ")})`
-      : "";
-    return {
-      title,
-      actionLabel: "Refresh",
-      description:
-        `The view ${viewTitle} asks to refresh ${targets.join(", ")}${upstreamClause}${paramsClause}, ` +
-        "re-running even fresh cached outputs. The runs show in the project's history like any other.",
-    };
-  }
-  const title = targets.length === 1 ? `Run ${targets[0]}?` : `Run ${targets.length} nodes?`;
-  const upstreamClause = upstream.length
-    ? ` and out-of-date upstream ${upstream.length === 1 ? "source" : "sources"} (${upstream.join(", ")})`
-    : ", and what they depend on that is out of date";
-  return {
-    title,
-    actionLabel: "Run",
-    description:
-      `The view ${viewTitle} asks to run ${targets.join(", ")}${upstreamClause}${paramsClause}. ` +
-      "The runs show in the project's history like any other.",
-  };
+/** What the page says once a view's `run()` has started work: the nodes asked for, not what they depend on. */
+export function runNotice(nodes: string[], refresh: boolean): string {
+  return `${refresh ? "Refreshing" : "Running"} ${nodes.length > 3 ? `${nodes.length} nodes` : nodes.join(", ")}`;
 }
