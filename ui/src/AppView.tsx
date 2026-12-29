@@ -488,7 +488,6 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
             <ViewFrame
               key={view.name + view.hash}
               view={view}
-              nodes={project.nodes}
               actions={project.actions}
               params={state}
               dark={dark}

@@ -171,7 +171,7 @@ export interface PageActions {
   /** Copy the view's address; resolves with it. */
   copyLink: () => Promise<string>;
   share: () => Promise<void>;
-  /** Ask the person to confirm running `nodes` at `params`; resolves with a distinct outcome and optional requestId. Rejects when this person may not run. */
+  /** Run `nodes` at `params`, at once (a project locked with `run_confirm` asks first); resolves with a distinct outcome and optional requestId. Rejects when this person may not run. */
   run: (req: PageRunRequest) => Promise<RunResult>;
   /** Verify and confirm an external HTTPS citation in trusted UI before opening in a new tab (#738). */
   openExternal?: (req: PageExternalLinkRequest) => Promise<ResultOf["openExternal"]>;

@@ -26,8 +26,8 @@ How a view works, in short ("Rendering a view" below has the detail):
 The agent writes views with the same kind of tools it has for nodes. Whoever
 wrote it, a view runs in the sandbox and can only read. What it may ask the
 page to do for the person looking (copy its link, open the Share dialog, run
-the nodes it reads) is listed in its `view.json`, and the page does it in its
-own dialogs, after a click (see [Who is looking, and what a view can ask for](#who-is-looking-and-what-a-view-can-ask-for)).
+the nodes it reads) is listed in its `view.json`, and the page does it, after
+a click (see [Who is looking, and what a view can ask for](#who-is-looking-and-what-a-view-can-ask-for)).
 
 Views are React, rendered inside the workbench. An app written in anything
 else reads the same outputs over HTTP, as Arrow streams or Parquet files (see
@@ -62,8 +62,8 @@ views/vol_board/
   exception is a node its author marked live: opening the view re-runs it
   while the view shows the output it has (see
   [Live nodes](live-nodes.md)). A view that
-  lists `run` in `actions` can also offer a button that asks an editor to
-  run what it reads, which they confirm in the page's dialog.
+  lists `run` in `actions` can also offer a button with which an editor
+  runs what it reads.
 - `runtime` is `react` (the default and, for now, the only one) and `entry`
   is the component file (`App.tsx` by default; `.tsx`, `.ts`, `.jsx` or
   `.js`). `title` defaults to the folder name.
@@ -297,7 +297,7 @@ export default function App() {
 | `useDoc(name)`, `doc(name)` | a project document's Markdown, `{name, title, text}`, for a document listed in `docs` in the view.json; read when the view opens |
 | `useAgentContext({region, selected})` | tells [the agent](agent.md) what is chosen in the view, so a question about it is answered for that. JSON, up to 4,000 characters |
 | `useSession()`, `session()` | who is looking and where: `user`, `role`, `link`, `project`, `hub`, `surface`, `address` and `actions` (below) |
-| `copyLink()`, `share()`, `run(nodes?, opts?)` | ask the page to copy the view's link, open the Share dialog, or run read nodes once the person confirms; each needs its name in `actions` in the view.json and a click (below) |
+| `copyLink()`, `share()`, `run(nodes?, opts?)` | ask the page to copy the view's link, open the Share dialog, or run read nodes; each needs its name in `actions` in the view.json and a click (below) |
 
 The hooks reload by themselves when an output they read is replaced (a run
 finished, or the parameters changed) and keep the previous data while
@@ -372,7 +372,7 @@ export default function Toolbar() {
 |---|---|
 | `copyLink()` | copies `address` to the clipboard; resolves with it |
 | `share()` | opens the project's Share dialog, where the person picks who can open it (the dialog offers this view's app address). On a hub that shares projects, for someone signed in |
-| `run(nodes?, opts?)` | asks the person, in a dialog, to run `nodes` (each one the view reads) or, with none, the read nodes that are missing or stale, for the parameters the view shows; what they depend on that is out of date runs first. Pass `{refresh: true}` (or `run({nodes?, refresh: true})`) to re-run declared targets and their required upstream sources even when cached outputs are fresh; the confirmation dialog shows the refresh scope. Resolves with `{outcome, started, requestId, params}`: `outcome` is `"started"`, `"declined"`, `"already_fresh"`, or `"already_running"`; `started` lists the read nodes started (kept for compatibility, empty unless `"started"`); `requestId` identifies the batch when `"started"` (else `null`) and can be followed with `useRun(requestId)`, `runStatus(requestId)`, `onRun(fn)` or `waitForRun(requestId)` through `queued`, `running`, `succeeded`, `failed` and `cancelled` with `progress` and bound `params` (switching parameters mid-run never misattributes completion). For editors, and not in a timeline post or the agent's chat, which show one moment |
+| `run(nodes?, opts?)` | runs `nodes` (each one the view reads) or, with none, the read nodes that are missing or stale, for the parameters the view shows; what they depend on that is out of date runs first. It starts at once, without asking the person, and the page says what is running in a short notice (a project locked with `run_confirm` asks before each run, a view's included). Pass `{refresh: true}` (or `run({nodes?, refresh: true})`) to re-run declared targets and their required upstream sources even when cached outputs are fresh: say so on the button when that is slow or costs money. Resolves with `{outcome, started, requestId, params}`: `outcome` is `"started"`, `"declined"`, `"already_fresh"`, or `"already_running"` (also for the same request made again before it ends); `"declined"` comes only from a project that asks before each run; `started` lists the read nodes started (kept for compatibility, empty unless `"started"`); `requestId` identifies the batch when `"started"` (else `null`) and can be followed with `useRun(requestId)`, `runStatus(requestId)`, `onRun(fn)` or `waitForRun(requestId)` through `queued`, `running`, `succeeded`, `failed` and `cancelled` with `progress` and bound `params` (switching parameters mid-run never misattributes completion). For editors, and not in a timeline post or the agent's chat, which show one moment |
 | `openExternal(ref)` | opens an approved HTTPS citation (`{url, node?, column?}`) in a new tab (`noopener,noreferrer`) after server-side allowlist and output verification and a trusted confirmation dialog showing the destination origin, full URL, and source output. Also available as `<ExternalLink url={...} node={...} column={...} />` |
 | `connect(id)` | opens the hub OAuth 2.0 sign-in popup for an installed integration (`id`) after a trusted confirmation dialog on the host page. Resolves with `{outcome, id, integration}` (`"connected"` or `"declined"`). Pair with `useIntegrations()` / `integrations()` to read safe connection status (`connected`, `expired`, `needsReconnect` — never tokens or emails). For editors on a hub (including locked projects), and not in a timeline post |
 | `action(name, args?)` | runs a declared `@exuvia.action` Python handler under `actions/<name>.py` after showing its `confirm` prompt and arguments in a trusted host confirmation dialog. Declare `"action:<name>"` in `view.json`'s `actions`. Resolves with `{outcome, action, result, refreshed}` (`"ran"` or `"declined"`). Every invocation is recorded in the hub audit log; actions default to `human_only=True` (requiring an interactive browser session and refusing agent tokens, API keys, and share links) and work on locked projects |
@@ -383,8 +383,9 @@ not its code. A person must have just clicked or typed in the view (the
 browser's user activation, with the focus in the view's frame), so a view
 cannot open a dialog or start runs as it loads or on a timer: call actions
 from an event handler. And the page does
-it only for someone allowed to, in the page's own dialog; anything else
-rejects with the reason. `useSession().actions` gives the result of the
+it only for someone allowed to; anything else rejects with the reason. A
+run starts at once; `share`, `openExternal`, `connect` and `action` open
+the page's own dialog first. `useSession().actions` gives the result of the
 first and last checks ahead of time, so a view shows a button only to
 someone who can use it.
 
