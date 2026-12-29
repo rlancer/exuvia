@@ -35,6 +35,7 @@ import urllib.request
 from typing import Any
 
 from exuvia.attach import Connector
+from exuvia.catalogs import ensure_extension
 
 DEFAULT_API = "https://api.lobster.mp"
 TIMEOUT_S = 120
@@ -173,11 +174,7 @@ def _lake_settings() -> tuple[str, str, str]:
 def _attach(con: Any, alias: str, threads: int = 16, settings: tuple[str, str, str] | None = None) -> None:
     endpoint, warehouse, token = settings or _lake_settings()
     for ext in ("httpfs", "iceberg"):
-        try:
-            con.execute(f"LOAD {ext}")
-        except Exception:  # noqa: BLE001 - not installed here yet (whatever error the connection raises for it)
-            con.execute(f"INSTALL {ext}")  # local use; the workflows image ships them
-            con.execute(f"LOAD {ext}")
+        ensure_extension(con, ext)  # local use; the workflows image ships them
     # Iceberg scans wait on object-store latency, not CPU.
     con.execute(f"SET threads = {int(threads)}")
     con.execute("CREATE OR REPLACE SECRET lobster_lake (TYPE ICEBERG, TOKEN $token)", {"token": token})

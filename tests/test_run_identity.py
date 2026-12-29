@@ -225,7 +225,14 @@ def flaky():
 '''
         assert client.put("/p/p/api/nodes/flaky", json={"source": retry_code}, headers=alice_h).status_code == 200
         res = client.post("/p/p/api/nodes/flaky/run", json={"wait": 60}, headers=alice_h).json()
-        assert res["ok"] and not res.get("running"), f"{res.get('error')}\n{res.get('tail')}\n{res}"
+        if not (res["ok"] and not res.get("running")):
+            run_id = res.get("run_id")
+            full_log = client.get(f"/p/p/api/runs/{run_id}", headers=alice_h).json().get("log") if run_id else None
+            proofs_n = len(proofs_file.read_text().splitlines()) if proofs_file.exists() else 0
+            pytest.fail(
+                f"flaky failed: error={res.get('error')!r}, proofs_lines={proofs_n}\n"
+                f"tail:\n{res.get('tail')}\nfull_log:\n{full_log}\nres={res}"
+            )
 
         recorded = [json.loads(line) for line in proofs_file.read_text().splitlines()]
         assert len(recorded) == 2

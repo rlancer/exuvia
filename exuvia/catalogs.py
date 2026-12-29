@@ -33,12 +33,15 @@ its id is used: it never gives way to an earlier catalog of the same ``id``.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import importlib.metadata
 import importlib.resources
 import json
 import os
 import re
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Mapping
@@ -632,19 +635,126 @@ def _template_uri_sql(uri_template: str) -> str:
     return " || ".join(parts)
 
 
+_EXT_LOCKS_GUARD = threading.Lock()
+_EXT_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+
+
+def _extension_lock_path(name: str, repo: str) -> Path:
+    """Path to the cross-process lock file for installing a DuckDB extension."""
+    key = f"{name}-{repo or 'core'}.lock"
+    override = os.environ.get("EXUVIA_DUCKDB_EXT_LOCK_DIR")
+    if override:
+        base = Path(override)
+        base.mkdir(parents=True, exist_ok=True)
+        return base / key
+    try:
+        base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "exuvia" / "duckdb-ext-locks"
+        base.mkdir(parents=True, exist_ok=True)
+        return base / key
+    except OSError:
+        fallback = Path(tempfile.gettempdir()) / "exuvia-duckdb-ext-locks"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback / key
+
+
+@contextlib.contextmanager
+def _extension_lock(name: str, repo: str):
+    """Serialize installing ``(name, repo)`` across threads and processes.
+
+    Yields ``True`` when the caller had to wait for another thread or process
+    (so the extension may now already be installed and loadable).
+    """
+    key = (name, repo or "core")
+    with _EXT_LOCKS_GUARD:
+        tlock = _EXT_LOCKS.setdefault(key, threading.Lock())
+    waited = False
+    if not tlock.acquire(blocking=False):
+        waited = True
+        tlock.acquire()
+    try:
+        fh = None
+        try:
+            lock_path = _extension_lock_path(name, repo)
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(lock_path, "a+b")
+        except OSError:
+            fh = None
+        if fh is None:
+            yield waited
+            return
+        with fh:
+            if os.name == "nt":
+                import errno
+                import msvcrt
+
+                # msvcrt.LK_LOCK gives up after ~10s with EDEADLK under multi-process
+                # contention (#946). Poll LK_NBLCK at byte 0 like POSIX blocking flock.
+                while True:
+                    fh.seek(0)
+                    try:
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError as exc:
+                        if exc.errno not in (errno.EACCES, errno.EDEADLK):
+                            raise
+                        waited = True
+                        time.sleep(0.05)
+                try:
+                    yield waited
+                finally:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    waited = True
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield waited
+                finally:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    finally:
+        tlock.release()
+
+
 def ensure_extension(con: Any, name: str, repo: str = "") -> None:
-    """Load a DuckDB extension, installing it on demand if not yet cached."""
+    """Load a DuckDB extension, installing it on demand if not yet cached.
+
+    Concurrent installers are serialized per extension across threads and
+    processes, and if ``INSTALL`` still fails (for instance on Windows when
+    another process already installed and loaded the extension file, making
+    DuckDB's rename fail with ``Access is denied``), a final ``LOAD`` is tried
+    before surfacing the ``INSTALL`` error (#956).
+    """
     if not _EXT_RE.fullmatch(name):
         raise attach.AttachError(f"Invalid DuckDB extension name {name!r}.")
     if repo and repo not in _ALLOWED_EXT_REPOS:
         raise attach.AttachError(f"Unsupported DuckDB extension repository {repo!r}.")
     try:
         con.execute(f"LOAD {name}")
+        return
     except Exception:  # noqa: BLE001 - extension not installed locally yet
-        if repo and repo != "core":
-            con.execute(f"INSTALL {name} FROM {repo}")
-        else:
-            con.execute(f"INSTALL {name}")
+        pass
+    install_sql = f"INSTALL {name} FROM {repo}" if (repo and repo != "core") else f"INSTALL {name}"
+    with _extension_lock(name, repo) as waited:
+        if waited:
+            try:
+                con.execute(f"LOAD {name}")
+                return
+            except Exception:  # noqa: BLE001 - winner did not finish installing it
+                pass
+        try:
+            con.execute(install_sql)
+        except Exception:  # another process may have installed it concurrently
+            try:
+                con.execute(f"LOAD {name}")
+                return
+            except Exception:  # noqa: BLE001 - still not loadable; surface original INSTALL error
+                pass
+            raise
         con.execute(f"LOAD {name}")
 
 

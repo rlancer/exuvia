@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import stat
+import threading
 import time
 import unicodedata
 from collections import deque
@@ -1730,35 +1731,645 @@ def _parse_sql(node: Node, text: str) -> None:
 
 
 _SQL_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.S)
-_SQL_STRING = re.compile(r"'(?:[^']|'')*'")
-_IDENT = re.compile(r'"([^"]+)"|\b([A-Za-z_][A-Za-z0-9_]*)\b')
+
+_SQL_PARSE_LOCK = threading.Lock()
+_SQL_PARSE_CON: tuple[int, Any] | None = None
+
+_SUBQUERY_STARTERS = frozenset(
+    {
+        "select",
+        "with",
+        "from",
+        "values",
+        "pivot",
+        "pivot_wider",
+        "unpivot",
+        "pivot_longer",
+        "table",
+        "describe",
+        "summarize",
+        "show",
+    }
+)
+# Built-in SQL expressions whose syntax uses ``FROM`` for an expression argument,
+# not a table clause (e.g. ``EXTRACT(year FROM col)``, ``TRIM(' ' FROM col)``).
+_EXPR_FROM_FUNCS = frozenset({"extract", "trim", "substring", "substr", "overlay", "position"})
+_CLAUSE_KEYWORDS = frozenset(
+    {
+        "select",
+        "from",
+        "where",
+        "join",
+        "inner",
+        "left",
+        "right",
+        "full",
+        "outer",
+        "cross",
+        "natural",
+        "semi",
+        "anti",
+        "asof",
+        "positional",
+        "on",
+        "using",
+        "group",
+        "having",
+        "qualify",
+        "window",
+        "order",
+        "limit",
+        "offset",
+        "fetch",
+        "union",
+        "intersect",
+        "except",
+        "set",
+        "values",
+        "into",
+        "pivot",
+        "pivot_wider",
+        "unpivot",
+        "pivot_longer",
+        "tablesample",
+        "with",
+        "returning",
+        "for",
+        "in",
+    }
+)
 
 
-_NAME_PART = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)'
+def _sql_parse_con() -> Any:
+    """Single-threaded in-memory DuckDB connection for SQL parsing (never touches disk)."""
+    global _SQL_PARSE_CON
+    pid = os.getpid()
+    if _SQL_PARSE_CON is None or _SQL_PARSE_CON[0] != pid:
+        import duckdb
+
+        _SQL_PARSE_CON = (pid, duckdb.connect(":memory:", config={"threads": 1}))
+    return _SQL_PARSE_CON[1]
+
+
+def _query_table_strings(expr: Any) -> list[str]:
+    """Literal table name string(s) in ``query_table('a')`` / ``query_table(['a', 'b'])``."""
+    if not isinstance(expr, dict):
+        return []
+    if expr.get("type") == "VALUE_CONSTANT":
+        lit = expr.get("literal")
+        if isinstance(lit, dict) and lit.get("kind") == "STRING" and isinstance(lit.get("text"), str):
+            return [lit["text"]]
+    if expr.get("type") == "FUNCTION" and (expr.get("function_name") or "").lower() == "list_value":
+        out: list[str] = []
+        for arg in expr.get("arguments") or ():
+            if isinstance(arg, dict):
+                out.extend(_query_table_strings(arg.get("expression")))
+        return out
+    return []
+
+
+def _record_query_table_name(
+    raw: str,
+    ctes: frozenset[str],
+    record: Callable[[str, str, str, frozenset[str]], None],
+) -> None:
+    s = raw.strip()
+    if not s:
+        return
+    if len(s) >= 2 and s[0] == s[-1] == '"':
+        record("", "", s[1:-1].replace('""', '"'), ctes)
+        return
+    parts = [p.strip().strip('"').replace('""', '"') for p in s.split(".")]
+    if len(parts) == 1:
+        record("", "", parts[0], ctes)
+    elif len(parts) == 2:
+        record("", parts[0], parts[1], ctes)
+    elif len(parts) >= 3:
+        record(parts[0], parts[1], parts[2], ctes)
+
+
+def _walk_cte_map(
+    cte_map: Any,
+    ctes: frozenset[str],
+    record: Callable[[str, str, str, frozenset[str]], None],
+) -> frozenset[str]:
+    if not isinstance(cte_map, dict):
+        return ctes
+    entries = cte_map.get("map")
+    if not isinstance(entries, list):
+        return ctes
+    cur = ctes
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        key = (entry.get("key") or "").lower()
+        val = entry.get("value")
+        if isinstance(val, dict):
+            _walk_sql_ast(val.get("query_node"), cur, record)
+        if key:
+            cur = cur | {key}
+    return cur
+
+
+def _walk_sql_ast(
+    node: Any,
+    ctes: frozenset[str],
+    record: Callable[[str, str, str, frozenset[str]], None],
+) -> None:
+    if isinstance(node, list):
+        for item in node:
+            _walk_sql_ast(item, ctes, record)
+        return
+    if not isinstance(node, dict):
+        return
+    node_type = node.get("type")
+    if node_type == "BASE_TABLE":
+        record(
+            node.get("catalog_name") or "",
+            node.get("schema_name") or "",
+            node.get("table_name") or "",
+            ctes,
+        )
+        return
+    if node_type == "SHOW_REF":
+        if node.get("show_type") != "SHOW_SPECIAL" and node.get("table_name"):
+            record(
+                node.get("catalog_name") or "",
+                node.get("schema_name") or "",
+                node.get("table_name") or "",
+                ctes,
+            )
+        if node.get("query") is not None:
+            _walk_sql_ast(node["query"], ctes, record)
+        return
+    if node_type == "TABLE_FUNCTION":
+        fn = node.get("function")
+        if isinstance(fn, dict) and (fn.get("function_name") or "").lower() == "query_table":
+            args = fn.get("arguments") or ()
+            if args and isinstance(args[0], dict):
+                for raw in _query_table_strings(args[0].get("expression")):
+                    _record_query_table_name(raw, ctes, record)
+        for v in node.values():
+            _walk_sql_ast(v, ctes, record)
+        return
+    if node_type == "RECURSIVE_CTE_NODE":
+        inner_ctes = _walk_cte_map(node.get("cte_map"), ctes, record)
+        _walk_sql_ast(node.get("left"), inner_ctes, record)
+        rec_name = (node.get("cte_name") or "").lower()
+        rec_ctes = inner_ctes | ({rec_name} if rec_name else frozenset())
+        _walk_sql_ast(node.get("right"), rec_ctes, record)
+        for k, v in node.items():
+            if k not in ("cte_map", "left", "right"):
+                _walk_sql_ast(v, rec_ctes, record)
+        return
+    cte_map = node.get("cte_map")
+    if isinstance(cte_map, dict) and cte_map.get("map"):
+        inner_ctes = _walk_cte_map(cte_map, ctes, record)
+        for k, v in node.items():
+            if k != "cte_map":
+                _walk_sql_ast(v, inner_ctes, record)
+        return
+    for v in node.values():
+        _walk_sql_ast(v, ctes, record)
+
+
+def _extract_select_ast(
+    con: Any,
+    query: str,
+    outer_ctes: frozenset[str],
+    record: Callable[[str, str, str, frozenset[str]], None],
+) -> bool:
+    """Parse ``query`` with DuckDB's JSON AST serializer; return False if non-SELECT or invalid."""
+    try:
+        raw_json = con.execute("SELECT json_serialize_sql(?)", [query]).fetchone()[0]
+    except Exception:  # noqa: BLE001 - DuckDB parser/binder fallback
+        return False
+    parsed = json.loads(raw_json)
+    if parsed.get("error"):
+        return False
+    _walk_sql_ast(parsed.get("statements"), outer_ctes, record)
+    return True
+
+
+def _code_tokens(sql: str) -> list[Any]:
+    import duckdb
+
+    from .sqltokens import tokenize
+
+    try:
+        return [t for t in tokenize(sql) if t.kind != duckdb.token_type.comment]
+    except duckdb.Error:
+        return []
+
+
+def _matching_paren(tokens: list[Any], open_idx: int) -> int:
+    depth = 0
+    for i in range(open_idx, len(tokens)):
+        if tokens[i].text == "(":
+            depth += 1
+        elif tokens[i].text == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return len(tokens)
+
+
+def _slice_inside_parens(sql: str, tokens: list[Any], open_idx: int, close_idx: int) -> str:
+    start = tokens[open_idx].start + len(tokens[open_idx].text)
+    end = tokens[close_idx].start if close_idx < len(tokens) else len(sql)
+    return sql[start:end]
+
+
+def _read_dotted_name(tokens: list[Any], i: int) -> tuple[list[str], int]:
+    if i >= len(tokens) or tokens[i].name is None:
+        return [], i
+    parts = [tokens[i].name]
+    i += 1
+    while i + 1 < len(tokens) and tokens[i].text == "." and tokens[i + 1].name is not None:
+        parts.append(tokens[i + 1].name)
+        i += 2
+    return parts, i
+
+
+def _record_parts(
+    parts: list[str],
+    ctes: frozenset[str],
+    record: Callable[[str, str, str, frozenset[str]], None],
+) -> None:
+    if len(parts) == 1:
+        record("", "", parts[0], ctes)
+    elif len(parts) == 2:
+        record("", parts[0], parts[1], ctes)
+    elif len(parts) >= 3:
+        record(parts[0], parts[1], parts[2], ctes)
+
+
+def _scan_subqueries_only(
+    sql: str,
+    tokens: list[Any],
+    start: int,
+    end: int,
+    con: Any,
+    ctes: frozenset[str],
+    local_tables: set[str],
+    record: Callable[[str, str, str, frozenset[str]], None],
+) -> None:
+    i = start
+    while i < end:
+        if tokens[i].text == "(":
+            close = min(_matching_paren(tokens, i), end)
+            first_kw = (tokens[i + 1].name or "").lower() if i + 1 < close else ""
+            if first_kw in _SUBQUERY_STARTERS:
+                sub = _slice_inside_parens(sql, tokens, i, close)
+                if con is None or not _extract_select_ast(con, sub, ctes, record):
+                    _scan_tokens_for_deps(sub, con, ctes, local_tables, record)
+                i = close + 1
+                continue
+        i += 1
+
+
+def _scan_tokens_for_deps(
+    sql: str,
+    con: Any,
+    outer_ctes: frozenset[str],
+    local_tables: set[str],
+    record: Callable[[str, str, str, frozenset[str]], None],
+) -> None:
+    """Token-level relation extractor for non-SELECT statements (``PIVOT``,
+    ``INSERT``, ``COPY``, etc.) and syntax-error fallback. Only reads table
+    positions, never column aliases or column names."""
+    tokens = _code_tokens(sql)
+    if not tokens:
+        return
+
+    def eval_subquery(sub: str, cur_ctes: frozenset[str]) -> None:
+        if con is not None and _extract_select_ast(con, sub, cur_ctes, record):
+            return
+        _scan_tokens_for_deps(sub, con, cur_ctes, local_tables, record)
+
+    ctes = set(outer_ctes)
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if tok.text == "(":
+            prev_kw = (tokens[i - 1].name or "").lower() if i > 0 else ""
+            close = _matching_paren(tokens, i)
+            first_kw = (tokens[i + 1].name or "").lower() if i + 1 < close else ""
+            if first_kw in _SUBQUERY_STARTERS:
+                eval_subquery(_slice_inside_parens(sql, tokens, i, close), frozenset(ctes))
+                i = close + 1
+                continue
+            if prev_kw in _EXPR_FROM_FUNCS:
+                _scan_subqueries_only(sql, tokens, i + 1, close, con, frozenset(ctes), local_tables, record)
+                i = close + 1
+                continue
+            i += 1
+            continue
+
+        kw = (tok.name or "").lower()
+        if not kw:
+            i += 1
+            continue
+
+        if kw in ("install", "load", "attach", "detach") and (i == 0 or tokens[i - 1].text == ";"):
+            while i < n and tokens[i].text != ";":
+                i += 1
+            continue
+
+        if kw == "with":
+            j = i + 1
+            recursive = False
+            if j < n and (tokens[j].name or "").lower() == "recursive":
+                recursive = True
+                j += 1
+            parsed_any = False
+            while j < n and tokens[j].name is not None:
+                cte_name = tokens[j].name.lower()
+                k = j + 1
+                if k < n and tokens[k].text == "(":
+                    k = _matching_paren(tokens, k) + 1
+                if k >= n or (tokens[k].name or "").lower() != "as":
+                    break
+                k += 1
+                if k < n and (tokens[k].name or "").lower() == "not":
+                    k += 1
+                if k < n and (tokens[k].name or "").lower() == "materialized":
+                    k += 1
+                if k >= n or tokens[k].text != "(":
+                    break
+                close = _matching_paren(tokens, k)
+                body_ctes = frozenset(ctes | ({cte_name} if recursive else set()))
+                eval_subquery(_slice_inside_parens(sql, tokens, k, close), body_ctes)
+                ctes.add(cte_name)
+                parsed_any = True
+                j = close + 1
+                if j < n and tokens[j].text == ",":
+                    j += 1
+                    continue
+                break
+            i = j if parsed_any else i + 1
+            continue
+
+        if kw in ("from", "join"):
+            is_from = kw == "from"
+            i += 1
+            while i < n:
+                if (tokens[i].name or "").lower() == "lateral":
+                    i += 1
+                    if i >= n:
+                        break
+                if tokens[i].text == "(":
+                    close = _matching_paren(tokens, i)
+                    eval_subquery(_slice_inside_parens(sql, tokens, i, close), frozenset(ctes))
+                    i = close + 1
+                else:
+                    parts, next_i = _read_dotted_name(tokens, i)
+                    if not parts:
+                        break
+                    if next_i < n and tokens[next_i].text == "(":
+                        close = _matching_paren(tokens, next_i)
+                        if len(parts) == 1 and parts[0].lower() == "query_table":
+                            import duckdb
+
+                            for tk in tokens[next_i + 1 : close]:
+                                if tk.kind == duckdb.token_type.string_const and len(tk.text) >= 2:
+                                    _record_query_table_name(
+                                        tk.text[1:-1].replace("''", "'"), frozenset(ctes), record
+                                    )
+                        _scan_subqueries_only(
+                            sql, tokens, next_i + 1, close, con, frozenset(ctes), local_tables, record
+                        )
+                        i = close + 1
+                    else:
+                        _record_parts(parts, frozenset(ctes), record)
+                        i = next_i
+                # Optional table alias ([AS] alias [(col_aliases)])
+                if i < n and (tokens[i].name or "").lower() == "as":
+                    i += 1
+                    if i < n and tokens[i].name is not None:
+                        i += 1
+                elif i < n and tokens[i].name is not None and tokens[i].name.lower() not in _CLAUSE_KEYWORDS:
+                    i += 1
+                if i < n and tokens[i].text == "(":
+                    # Only skip column alias list, not a subquery
+                    first_inner = (tokens[i + 1].name or "").lower() if i + 1 < n else ""
+                    if first_inner not in _SUBQUERY_STARTERS:
+                        i = _matching_paren(tokens, i) + 1
+                if is_from and i < n and tokens[i].text == ",":
+                    i += 1
+                    continue
+                break
+            continue
+
+        if kw in ("pivot", "pivot_wider", "unpivot", "pivot_longer"):
+            i += 1
+            if i < n and tokens[i].text == "(":
+                close = _matching_paren(tokens, i)
+                first_kw = (tokens[i + 1].name or "").lower() if i + 1 < close else ""
+                if first_kw in _SUBQUERY_STARTERS:
+                    eval_subquery(_slice_inside_parens(sql, tokens, i, close), frozenset(ctes))
+                i = close + 1
+            else:
+                parts, next_i = _read_dotted_name(tokens, i)
+                if parts and not (next_i < n and tokens[next_i].text == "("):
+                    _record_parts(parts, frozenset(ctes), record)
+                    i = next_i
+            continue
+
+        if kw in ("describe", "summarize", "show", "table", "copy"):
+            i += 1
+            if i < n and tokens[i].text == "(":
+                close = _matching_paren(tokens, i)
+                eval_subquery(_slice_inside_parens(sql, tokens, i, close), frozenset(ctes))
+                i = close + 1
+            else:
+                next_kw = (tokens[i].name or "").lower() if i < n else ""
+                if next_kw not in _SUBQUERY_STARTERS and not (kw == "show" and next_kw in ("tables", "all", "databases")):
+                    parts, next_i = _read_dotted_name(tokens, i)
+                    if parts and not (next_i < n and tokens[next_i].text == "("):
+                        _record_parts(parts, frozenset(ctes), record)
+                        i = next_i
+            continue
+
+        i += 1
+
+
+def _extract_create_deps(
+    sql: str,
+    con: Any,
+    local_tables: set[str],
+    record: Callable[[str, str, str, frozenset[str]], None],
+) -> None:
+    tokens = _code_tokens(sql)
+    if not tokens or (tokens[0].name or "").lower() != "create":
+        _scan_tokens_for_deps(sql, con, frozenset(), local_tables, record)
+        return
+    i = 1
+    n = len(tokens)
+    if i + 1 < n and (tokens[i].name or "").lower() == "or" and (tokens[i + 1].name or "").lower() == "replace":
+        i += 2
+    while i < n and (tokens[i].name or "").lower() in ("temp", "temporary", "persistent"):
+        i += 1
+    if i >= n:
+        return
+    kind = (tokens[i].name or "").lower()
+    if kind == "secret":
+        return
+    if kind in ("table", "view"):
+        i += 1
+        if (
+            i + 2 < n
+            and (tokens[i].name or "").lower() == "if"
+            and (tokens[i + 1].name or "").lower() == "not"
+            and (tokens[i + 2].name or "").lower() == "exists"
+        ):
+            i += 3
+        parts, i = _read_dotted_name(tokens, i)
+        local_name = parts[-1].lower() if parts else ""
+        # Find top-level AS <query>
+        depth = 0
+        as_idx = -1
+        for j in range(i, n):
+            if tokens[j].text == "(":
+                depth += 1
+            elif tokens[j].text == ")":
+                depth = max(0, depth - 1)
+            elif depth == 0 and (tokens[j].name or "").lower() == "as":
+                as_idx = j
+                break
+        if as_idx >= 0 and as_idx + 1 < n:
+            sub = sql[tokens[as_idx + 1].start :]
+            if not _extract_select_ast(con, sub, frozenset(), record):
+                _scan_tokens_for_deps(sub, con, frozenset(), local_tables, record)
+        if local_name:
+            local_tables.add(local_name)
+        return
+    if kind in ("macro", "function"):
+        depth = 0
+        as_idx = -1
+        for j in range(i + 1, n):
+            if tokens[j].text == "(":
+                depth += 1
+            elif tokens[j].text == ")":
+                depth = max(0, depth - 1)
+            elif depth == 0 and (tokens[j].name or "").lower() == "as":
+                as_idx = j
+                break
+        if as_idx >= 0 and as_idx + 1 < n:
+            if (tokens[as_idx + 1].name or "").lower() == "table" and as_idx + 2 < n:
+                sub = sql[tokens[as_idx + 2].start :]
+                if not _extract_select_ast(con, sub, frozenset(), record):
+                    _scan_tokens_for_deps(sub, con, frozenset(), local_tables, record)
+            else:
+                expr_sql = sql[tokens[as_idx + 1].start :].rstrip().rstrip(";")
+                if not _extract_select_ast(con, f"SELECT {expr_sql}", frozenset(), record):
+                    _scan_tokens_for_deps(expr_sql, con, frozenset(), local_tables, record)
+        return
+    _scan_tokens_for_deps(sql, con, frozenset(), local_tables, record)
+
+
+def _extract_set_deps(
+    sql: str,
+    con: Any,
+    local_tables: set[str],
+    record: Callable[[str, str, str, frozenset[str]], None],
+) -> None:
+    tokens = _code_tokens(sql)
+    if len(tokens) < 4 or (tokens[0].name or "").lower() != "set" or (tokens[1].name or "").lower() != "variable":
+        return
+    depth = 0
+    for j in range(2, len(tokens)):
+        if tokens[j].text == "(":
+            depth += 1
+        elif tokens[j].text == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0 and (tokens[j].text == "=" or (tokens[j].name or "").lower() == "to"):
+            if j + 1 < len(tokens):
+                expr_sql = sql[tokens[j + 1].start :].rstrip().rstrip(";")
+                if not _extract_select_ast(con, f"SELECT {expr_sql}", frozenset(), record):
+                    _scan_tokens_for_deps(expr_sql, con, frozenset(), local_tables, record)
+            return
 
 
 def sql_deps(text: str, names: set[str], attached: set[str] | None = None) -> list[str]:
-    """The nodes a SQL node reads: the names in its SQL that are nodes'.
-    A table of an attached database (``crm.public.orders``, by the header's
-    ``attach`` or an ``ATTACH ... AS crm`` statement) is never a node, even
-    one named ``orders``."""
-    uncommented = _SQL_COMMENT.sub(" ", text)
-    aliases = {a.lower() for a in attached or ()} | attach.aliases_in_sql(uncommented)
-    body = _SQL_STRING.sub("''", uncommented)
-    if aliases:
-        body = attach.ATTACH_STATEMENT.sub(" ", body)
-        alias = "|".join(re.escape(a) for a in sorted(aliases))
-        dotted = re.compile(
-            rf'(?:\b(?:{alias})\b|"(?:{alias})")\s*\.\s*{_NAME_PART}(?:\s*\.\s*{_NAME_PART})?', re.I
-        )
-        body = dotted.sub(" ", body)
+    """The nodes a SQL node reads: only tables/relations the query reads, never
+    column aliases, column names, CTEs, or tables of an attached database
+    (``crm.public.orders``, by the header's ``attach`` or an ``ATTACH ... AS crm``
+    statement)."""
+    if not names:
+        return []
+    low = text.lower()
+    if not any(n.lower() in low for n in names):
+        return []
+
+    import duckdb
+
+    aliases = {a.lower() for a in attached or ()}
+    local_tables: set[str] = set()
     found: list[str] = []
-    for m in _IDENT.finditer(body):
-        ident = (m.group(1) or m.group(2) or "").lower()
-        if m.group(1) and ident not in names and "." in ident:  # "<node>.<part>", one quoted name
-            ident = ident.split(".", 1)[0]
-        if ident in names and ident not in found:
-            found.append(ident)
+
+    def add_table(tbl: str, *, skip: frozenset[str] | set[str]) -> None:
+        if tbl in skip:
+            return
+        cand = tbl
+        if cand not in names and "." in cand:  # "<node>.<part>", one quoted name
+            cand = cand.split(".", 1)[0]
+        if cand in names and cand not in found:
+            found.append(cand)
+
+    def record(catalog: str, schema: str, table: str, ctes: frozenset[str]) -> None:
+        cat = catalog.lower()
+        sch = schema.lower()
+        tbl = table.lower()
+        if not tbl:
+            return
+        if cat:
+            if cat in aliases:
+                return
+            if cat in ("memory", "temp"):
+                if sch in ("", "main"):
+                    add_table(tbl, skip=local_tables)
+                elif sch in names and sch not in found:
+                    found.append(sch)
+            return
+        if sch:
+            if sch in aliases:
+                return
+            if sch in ("main", "temp"):
+                add_table(tbl, skip=local_tables)
+            elif sch in names and sch not in found:
+                found.append(sch)
+            return
+        add_table(tbl, skip=ctes | local_tables)
+
+    st = duckdb.StatementType
+    skip_types = (st.LOAD, st.PRAGMA, st.DETACH, st.DROP)
+    with _SQL_PARSE_LOCK:
+        con = _sql_parse_con()
+        try:
+            stmts = con.extract_statements(text)
+        except duckdb.Error:
+            aliases |= attach.aliases_in_sql(_SQL_COMMENT.sub(" ", text))
+            _scan_tokens_for_deps(text, con, frozenset(), local_tables, record)
+            return found
+
+        for stmt in stmts:
+            q = stmt.query
+            if stmt.type == st.ATTACH:
+                aliases |= attach.aliases_in_sql(_SQL_COMMENT.sub(" ", q))
+            elif stmt.type in skip_types:
+                continue
+            elif stmt.type == st.SELECT:
+                if not _extract_select_ast(con, q, frozenset(), record):
+                    _scan_tokens_for_deps(q, con, frozenset(), local_tables, record)
+            elif stmt.type == st.CREATE:
+                _extract_create_deps(q, con, local_tables, record)
+            elif stmt.type == st.SET:
+                _extract_set_deps(q, con, local_tables, record)
+            else:
+                _scan_tokens_for_deps(q, con, frozenset(), local_tables, record)
+
     return found
 
 

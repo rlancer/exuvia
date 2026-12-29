@@ -180,9 +180,10 @@ def test_python_nodes_attach_with_duckdb_themselves(tmp_path):
 
 def test_attach_statements_in_the_sql_are_not_nodes_either():
     names = {"orders", "customers", "shop"}
-    sql = "attach 'data/shop.duckdb' as shop (read_only);\nselect * from shop.main.orders join customers using (id)"
+    sql = "attach 'data/shop.duckdb' as shop (read_only);\nselect count(*) as orders from shop.main.orders join customers using (id)"
     assert sql_deps(sql, names) == ["customers"]
     assert sql_deps('select * from "crm".public.orders, orders', names, {"crm"}) == ["orders"]
+    assert sql_deps("select count(*) as orders from crm.orders", names, {"crm"}) == []
 
 
 @pytest.mark.parametrize(

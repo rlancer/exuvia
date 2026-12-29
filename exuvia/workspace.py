@@ -53,6 +53,7 @@ import sys
 import threading
 import time
 import uuid
+import weakref
 from contextlib import contextmanager, suppress
 from contextvars import Context, copy_context
 from datetime import date, datetime, timedelta, timezone
@@ -88,7 +89,7 @@ from .project import (
 )
 from .sharing import at_least
 from . import timeline
-from .outputs import lock_outputs, outputs_connection  # noqa: F401 - lock_outputs, outputs_connection: re-exported
+from .outputs import invalidate_workspace, lock_outputs, outputs_connection  # noqa: F401 - lock_outputs, outputs_connection: re-exported
 from .revisions import _ORIGIN, RevisionsMixin, acting_as
 from .runners import Broker
 from .store import open_store
@@ -143,6 +144,13 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         ``pool`` is the warm runners a hub shares between its projects
         (Hub.pool); without it the project warms its own as it loads.
         ``executor``: where nodes run, when the hub decides (Hub._executor)."""
+        # Pooled DuckDB connections are keyed by id(self). Evict any stale entry
+        # from a dead Workspace whose memory address was just reused, and retire
+        # this instance's entries when it is garbage collected (#960).
+        ws_id = id(self)
+        invalidate_workspace(ws_id)
+        fin = weakref.finalize(self, invalidate_workspace, ws_id, blocking=False)
+        fin.atexit = False
         self.project = Project(root)
         # Held while project files are written and reloaded (see editing()).
         self._edit_lock = threading.RLock()
@@ -327,6 +335,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         from . import outputs as _outputs
 
         _outputs.invalidate_project(self.project.root.name)
+        invalidate_workspace(id(self))
 
     @contextmanager
     def editing(self) -> Iterator[None]:
