@@ -15,6 +15,7 @@ the built UI; skipped without them."""
 import contextlib
 import json
 import socket
+import sys
 import threading
 import time
 
@@ -89,8 +90,9 @@ def at(page, address: str) -> None:
 
 
 def pick(page, name: str) -> None:
-    """Pick a node in Ctrl+K."""
-    page.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))")
+    """Pick a node in Ctrl+K (⌘K on macOS)."""
+    mod = "metaKey" if sys.platform == "darwin" else "ctrlKey"
+    page.eval(f"window.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'k', {mod}: true, bubbles: true }}))")
     wait_for(page, "document.activeElement?.matches('input')")
     page.cmd("Input.insertText", {"text": name})
     option = f"[...document.querySelectorAll('[role=option]')].find((o) => o.innerText.includes({json.dumps(name)}))"
