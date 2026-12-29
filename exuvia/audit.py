@@ -99,14 +99,14 @@ RULES: tuple[Rule, ...] = (
     Rule("PATCH", "/api/data-keys/{id}", "data_key.update", ("name", "projects")),
     Rule("DELETE", "/api/data-keys/{id}", "data_key.revoke"),
     # Who can open a project
-    Rule("PATCH", _P + "/sharing", "share.update", ("general", "owner")),
+    Rule("PATCH", _P + "/sharing", "share.update", ("general", "owner", "viewers")),
     Rule("PUT", _P + "/sharing/people", "share.add", _PERSON),
     Rule("DELETE", _P + "/sharing/people/{principal}", "share.remove", kind="principal"),
     Rule("POST", _P + "/sharing/links", "share_link.create", ("name", "expires_in_days"), ("id",)),
     Rule("DELETE", _P + "/sharing/links/{id}", "share_link.revoke"),
-    Rule("POST", _P + "/sharing/requests", "access.request", ("role",)),
+    Rule("POST", _P + "/sharing/requests", "access.request", ("role", "option")),
     Rule("POST", _P + "/sharing/requests/{uid}/approve", "access.approve", ("role",), kind="user"),
-    Rule("DELETE", _P + "/sharing/requests/{uid}", "access.dismiss", kind="user"),
+    Rule("DELETE", _P + "/sharing/requests/{uid}", "access.dismiss", ("option",), kind="user"),
     Rule("PUT", _P + "/apps/{view}/access/outputs", "app_access.outputs", ("reads", "docs")),
     Rule("PUT", _P + "/apps/{view}/access/policy", "app_access.set_policy"),
     Rule("DELETE", _P + "/apps/{view}/access/policy", "app_access.remove_policy"),
@@ -235,13 +235,15 @@ def audit_stdout() -> bool:
 
 
 def _clean(value: Any) -> Any:
-    """A request's field as kept: a short string, a number, a boolean, or a list of short strings."""
+    """A request's field as kept: a short string, a number, a boolean, a list of short strings, or the yes-or-no's of an object."""
     if isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
         return value[:MAX_TEXT]
     if isinstance(value, list):
         return [str(v)[:MAX_TEXT] for v in value[:MAX_ITEMS]]
+    if isinstance(value, dict):
+        return {str(k)[:MAX_TEXT]: v for k, v in list(value.items())[:MAX_ITEMS] if isinstance(v, bool)}
     return None
 
 

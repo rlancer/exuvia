@@ -198,7 +198,7 @@ export function SidePanel({
   /** Opened by a button that is gone now: the focus goes to the panel, not to the top of the page. */
   takeFocus?: boolean;
 }) {
-  const { canEdit, locked } = useAccess();
+  const { canEdit, canRun, locked } = useAccess();
   const [items, setItems] = useState<Item[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [mcpOpen, setMcpOpen] = useState(false);
@@ -329,7 +329,7 @@ export function SidePanel({
     };
   }, [enabled, agent, tab, empty]);
 
-  const suggestions = agentSuggestions({ hasNodes, canEdit, view: view?.title ?? null, node: selected?.name ?? null });
+  const suggestions = agentSuggestions({ hasNodes, canEdit, canRun, view: view?.title ?? null, node: selected?.name ?? null });
 
   /** A step that touched a node opens that node, from the step's detail. */
   const call = (it: ToolStep, i: number): ChatToolCallItem => ({
@@ -376,7 +376,8 @@ export function SidePanel({
           </HStack>
         )}
         <span {...stylex.props(styles.grow)} />
-        {tab === "agent" && agent && enabled && (
+        {/* A viewer's agent has the tools that read the project, and none from outside. */}
+        {tab === "agent" && agent && enabled && canRun && (
           <IconButton
             size="sm"
             variant="ghost"
@@ -419,7 +420,7 @@ export function SidePanel({
                 onSubmit={(text) => send(text)}
                 onStop={stop}
                 isStopShown={busy}
-                placeholder={agentPlaceholder({ hasNodes, canEdit, view: !!(view && useCtx) })}
+                placeholder={agentPlaceholder({ hasNodes, canEdit, canRun, view: !!(view && useCtx) })}
                 drawer={
                   context ? (
                     <ChatComposerDrawer>

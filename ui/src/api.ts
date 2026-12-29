@@ -1580,6 +1580,9 @@ export const api = {
       ...(opts?.forceUpstream ? { force_upstream: true } : {}),
       params: Object.keys(params).length ? params : null,
     }),
+  /** Bring nodes a view reads up to date, as the view offers it (`run` in its `actions`): the run a viewer may start where the owner lets them. */
+  runView: (view: string, nodes: string[], params: Record<string, unknown>) =>
+    runReq<RunBatchResponse>("POST", `/api/views/${encodeURIComponent(view)}/run`, { nodes, params: Object.keys(params).length ? params : null }),
   /** Run a declared project action (`POST /api/actions/{name}`). */
   runAction: (name: string, args: Record<string, unknown> = {}) =>
     req<{ ok: boolean; action: string; result: unknown; refreshed: string[] }>(
@@ -2097,6 +2100,8 @@ export const usersApi = {
 
 /** A project role on a hub with sharing (exuvia/sharing.py): viewers read, editors change, owners share. */
 export type Role = "viewer" | "editor" | "owner";
+/** What a project's owner can let its viewers do besides look: run what a view offers, chat with the agent (which then only reads). */
+export type ViewerOption = "run" | "chat";
 /** What everyone else signed in on the hub gets on a project. */
 export type GeneralAccess = "private" | "view" | "edit";
 
@@ -2218,6 +2223,10 @@ export interface Access {
   admin?: "on" | "off";
   can_request?: boolean;
   requested?: { role: Role; message: string; created_at: number } | null;
+  /** What they may do of what viewers can be let do: both, for an editor. */
+  may?: Record<ViewerOption, boolean>;
+  /** Which of those they asked the owner for. */
+  requested_options?: ViewerOption[];
   /** The group the project is in, and the caller's role on it (null: none). */
   group?: (GroupRef & { access: Role | null }) | null;
   /** Its code is managed outside the hub (exuvia/locks.py): it can be run here, not changed. */
@@ -2263,7 +2272,16 @@ export interface AccessRequest {
   created_at: number;
 }
 
-/** `GET /api/projects/<id>/sharing`. `links` and `requests` come to whoever can manage it. */
+/** A viewer asking to run what views offer, or to chat with the agent. */
+export interface OptionRequest {
+  user_id: string;
+  user: Person;
+  option: ViewerOption;
+  message: string;
+  created_at: number;
+}
+
+/** `GET /api/projects/<id>/sharing`. `links`, `requests` and `option_requests` come to whoever can manage it. */
 export interface Sharing {
   project: string;
   you: Role;
@@ -2274,9 +2292,12 @@ export interface Sharing {
   general: GeneralAccess;
   /** The project has no settings of its own: it follows the hub's default. */
   default: boolean;
+  /** What its viewers can do besides look. */
+  viewers: Record<ViewerOption, boolean>;
   people: Member[];
   links?: ShareLink[];
   requests?: AccessRequest[];
+  option_requests?: OptionRequest[];
 }
 
 export interface PublisherGrant {
@@ -2394,7 +2415,7 @@ const json = async <T,>(r: Promise<Response>) => (await r).json() as Promise<T>;
 /** A hub project's sharing (exuvia/routes_sharing.py `_sharing_routes`). */
 export const sharingApi = {
   get: (p: string) => json<Sharing>(sendTo("GET", sharingUrl(p))),
-  patch: (p: string, change: { general?: GeneralAccess; owner?: string }) => json<Sharing>(sendTo("PATCH", sharingUrl(p), change)),
+  patch: (p: string, change: { general?: GeneralAccess; owner?: string; viewers?: Partial<Record<ViewerOption, boolean>> }) => json<Sharing>(sendTo("PATCH", sharingUrl(p), change)),
   share: (p: string, who: { user?: string; email?: string; role: Role }) => json<Sharing>(sendTo("PUT", sharingUrl(p, "/people"), who)),
   /** Take someone off; the answer is `{left: true}` when you took yourself off and can't open it any more. */
   unshare: (p: string, principal: string) =>
@@ -2403,6 +2424,10 @@ export const sharingApi = {
     json<ShareLink & { token: string; url: string }>(sendTo("POST", sharingUrl(p, "/links"), b)),
   revokeLink: (p: string, id: string) => json<Sharing>(sendTo("DELETE", sharingUrl(p, `/links/${encodeURIComponent(id)}`))),
   request: (p: string, b: { role: Role; message?: string }) => json<{ ok: true }>(sendTo("POST", sharingUrl(p, "/requests"), b)),
+  /** As a viewer, ask the owner to let viewers do `option`. */
+  requestOption: (p: string, option: ViewerOption) => json<{ ok: true }>(sendTo("POST", sharingUrl(p, "/requests"), { option })),
+  dismissOption: (p: string, uid: string, option: ViewerOption) =>
+    json<Sharing>(sendTo("DELETE", sharingUrl(p, `/requests/${encodeURIComponent(uid)}?option=${option}`))),
   approve: (p: string, uid: string, role?: Role) =>
     json<Sharing>(sendTo("POST", sharingUrl(p, `/requests/${encodeURIComponent(uid)}/approve`), { role })),
   dismiss: (p: string, uid: string) => json<Sharing>(sendTo("DELETE", sharingUrl(p, `/requests/${encodeURIComponent(uid)}`))),
@@ -2842,7 +2867,7 @@ export type AuditEntry = {
   target: string | null;
   target_name: string | null;
   outcome: "ok" | "denied";
-  detail: Record<string, string | number | boolean | string[]>;
+  detail: Record<string, string | number | boolean | string[] | Record<string, boolean>>;
 };
 
 /** Which entries of the audit log: every word of `q` is in them, and only those refused with `denied`. */

@@ -135,6 +135,10 @@ export function detailLine(detail: AuditEntry["detail"]): string {
     .filter(([k]) => !k.endsWith("_name"))
     .map(([k, v]) => {
       const named = detail[`${k}_name`] ?? v;
+      if (named && typeof named === "object" && !Array.isArray(named))
+        return Object.entries(named)
+          .map(([what, on]) => `${LABELS[k] ?? k.replaceAll("_", " ")} can ${what}: ${on ? "yes" : "no"}`)
+          .join(", ");
       const said = Array.isArray(named) ? named.join(", ") || "none" : typeof named === "boolean" ? (named ? "yes" : "no") : String(named);
       return `${LABELS[k] ?? k.replaceAll("_", " ")}: ${said}`;
     })

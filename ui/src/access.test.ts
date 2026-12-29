@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { accessState, agentAccess, sideTabFor } from "./Access";
+import { accessState, agentAccess, askable, sideTabFor } from "./Access";
 import { declined, RunDeclined, runAllowed, setRunGate } from "./runGate";
+import type { Access } from "./api";
+import { offersRun } from "./views/frame";
 
 describe("a project whose code is managed elsewhere", () => {
   const locked = { source: "git: acme/etl", run_confirm: "Runs write the warehouse." };
@@ -20,13 +22,13 @@ describe("a project whose code is managed elsewhere", () => {
     const viewer = accessState({ role: "viewer", sharing: true, people: true, user: null, locked });
     const unlockedViewer = accessState({ role: "viewer", sharing: true, people: true, user: null });
 
-    expect(agentAccess(lockedOwner, true)).toEqual({ tab: true, ask: true, edit: false });
-    expect(agentAccess(lockedEditor, true)).toEqual({ tab: true, ask: true, edit: false });
-    expect(agentAccess(lockedEditor, false)).toEqual({ tab: true, ask: false, edit: false });
-    expect(agentAccess(unlockedEditor, true)).toEqual({ tab: true, ask: true, edit: true });
-    expect(agentAccess(unlockedEditor, false)).toEqual({ tab: true, ask: false, edit: false });
-    expect(agentAccess(viewer, true)).toEqual({ tab: false, ask: false, edit: false });
-    expect(agentAccess(unlockedViewer, true)).toEqual({ tab: false, ask: false, edit: false });
+    expect(agentAccess(lockedOwner, true)).toEqual({ tab: true, ask: true, filter: true, edit: false });
+    expect(agentAccess(lockedEditor, true)).toEqual({ tab: true, ask: true, filter: true, edit: false });
+    expect(agentAccess(lockedEditor, false)).toEqual({ tab: true, ask: false, filter: false, edit: false });
+    expect(agentAccess(unlockedEditor, true)).toEqual({ tab: true, ask: true, filter: true, edit: true });
+    expect(agentAccess(unlockedEditor, false)).toEqual({ tab: true, ask: false, filter: false, edit: false });
+    expect(agentAccess(viewer, true)).toEqual({ tab: false, ask: false, filter: false, edit: false });
+    expect(agentAccess(unlockedViewer, true)).toEqual({ tab: false, ask: false, filter: false, edit: false });
 
     expect(sideTabFor("agent", agentAccess(lockedOwner, true).tab)).toBe("agent");
     expect(sideTabFor("agent", agentAccess(viewer, true).tab)).toBe("files");
@@ -60,6 +62,32 @@ describe("a project whose code is managed elsewhere", () => {
       canRun: false,
       canManage: false,
     });
-    expect(agentAccess(reader, true)).toEqual({ tab: false, ask: false, edit: false });
+    expect(agentAccess(reader, true)).toEqual({ tab: false, ask: false, filter: false, edit: false });
+  });
+});
+
+describe("what a project's owner lets its viewers do", () => {
+  const viewer = (more: Partial<Access> = {}) => accessState({ role: "viewer", sharing: true, people: true, user: null, can_request: true, ...more });
+
+  it("opens the chat and the views' runs to a viewer, and nothing else of an editor's", () => {
+    expect(viewer()).toMatchObject({ canRunViews: false, canChat: false });
+    const both = viewer({ may: { run: true, chat: true } });
+    expect(both).toMatchObject({ canRunViews: true, canChat: true, canRun: false, canEdit: false });
+    expect(agentAccess(both, true)).toEqual({ tab: true, ask: true, filter: false, edit: false });
+    expect(agentAccess(both, false).tab).toBe(false);
+    const board = { actions: ["run" as const] };
+    expect(offersRun(board, both)).toBe(true);
+    expect(offersRun({ actions: [] }, both)).toBe(false);
+    expect(offersRun(board, viewer())).toBe(false);
+    expect(offersRun({ actions: [] }, accessState({ role: "editor", sharing: true, people: true, user: null }))).toBe(true);
+  });
+
+  it("lets a viewer ask for what they have not got, each once", () => {
+    expect(askable(viewer(), true)).toEqual({ open: ["run", "chat", "editor"], asked: [] });
+    expect(askable(viewer(), false).open).toEqual(["run", "editor"]); // no agent to chat with
+    expect(askable(viewer({ may: { run: true, chat: false } }), true).open).toEqual(["chat", "editor"]);
+    expect(askable(viewer({ requested_options: ["chat"], requested: { role: "editor", message: "", created_at: 0 } }), true)).toEqual({ open: ["run"], asked: ["chat", "editor"] });
+    expect(askable(viewer({ can_request: false }), true).open).toEqual([]); // a share link's
+    expect(askable(accessState({ role: "editor", sharing: true, people: true, user: null, can_request: true }), true).open).toEqual([]);
   });
 });
