@@ -708,7 +708,7 @@ def cmd_executor(args: argparse.Namespace) -> None:
 def main() -> None:
     from . import __version__
 
-    ap = argparse.ArgumentParser(prog="exuvia", description="AI-first DAG workbench")
+    ap = argparse.ArgumentParser(prog="exuvia", description="Build, schedule and share internal data apps with your coding agent")
     # Before any subcommand is required, and without reading settings or
     # secrets, so a container's smoke check works whatever its setup.
     ap.add_argument("--version", action="version", version=f"exuvia {__version__}")

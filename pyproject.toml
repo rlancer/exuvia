@@ -3,10 +3,20 @@ name = "exuvia"
 # The version is the latest `v*` git tag (hatch-vcs); release.yml picks the
 # next one when a change reaches main. Nobody edits it by hand.
 dynamic = ["version"]
-description = "An AI-first, file-backed DAG workbench for analysts: Python/SQL nodes, per-node schedules, a live graph UI, and a Claude agent that builds pipelines with you."
+description = "Build, schedule and share internal data apps with your coding agent: Python and SQL pipelines, React views, Parquet outputs, on your own infrastructure."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
+keywords = ["data-apps", "internal-tools", "data-pipeline", "orchestration", "dashboard", "duckdb", "parquet", "mcp", "ai-agents", "self-hosted"]
+classifiers = [
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: SQL",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
 dependencies = [
     "fastapi>=0.115",
     "starlette>=0.39",  # FileResponse answers Range requests (GET /api/artifacts/...)
@@ -57,6 +67,13 @@ iceberg = ["pyiceberg[pyarrow,sql-sqlite,pyiceberg-core]>=0.10"]
 # The MCP SDK is a core dependency now; the extra stays so that
 # `exuvia[mcp]` in existing install commands and MCP configs still resolves.
 mcp = []
+
+[project.urls]
+Homepage = "https://exuvia.run"
+Documentation = "https://exuvia.run/docs/"
+Source = "https://github.com/rlancer/exuvia"
+Issues = "https://github.com/rlancer/exuvia/issues"
+Changelog = "https://exuvia.run/changelog/"
 
 [project.scripts]
 exuvia = "exuvia.cli:main"

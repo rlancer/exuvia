@@ -627,7 +627,7 @@ export default function App() {
                 </a>
               )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/world_soccer">Read the source</a>
-              <a href="https://exuvia.run/docs/deploy-free/">Publish one like it for $0</a>
+              <a href="https://exuvia.run/docs/deploy-free/">Publish one like it</a>
             </p>
             <p className="quiet">
               Results: the <a href="https://github.com/martj42/international_results">international results</a> kept by Mart Jürisoo and contributors (CC0), through {dateOf(r.day[r.count - 1])}. Men’s full internationals only, including teams outside FIFA. Teams go by their present names, so Germany includes West Germany and Russia the Soviet Union. The ratings are Elo ratings worked out for this page, with every team starting equal, so they differ from published ones, and they compare teams of one time better than teams of different ones. A match decided on penalties counts as a draw.

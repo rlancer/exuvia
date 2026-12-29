@@ -6,7 +6,7 @@ import { url } from "../lib/paths";
 import { videoPlayer } from "../lib/videos";
 import { copyButton } from "../lib/highlight";
 import ConnectorStrip from "../components/ConnectorStrip.astro";
-import FreeDeploy from "../components/FreeDeploy.astro";
+import TeamHub from "../components/TeamHub.astro";
 const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52rem");
 ---
 
@@ -32,7 +32,7 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
       <Fragment set:html={film} />
     </div>
   </section>
-  <FreeDeploy />
+  <TeamHub />
   <section class="wrap build" id="get-started">
     <h2>Start your first project</h2>
     <div class="actions">
