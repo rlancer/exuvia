@@ -79,6 +79,13 @@ export const VIDEOS = {
     summary: "Six thousand rides in one table, and what's in them: sort and filter the columns, pick rows on the chart, write a query, or just say what you want.",
     docs: "canvas",
   },
+  "editable-tables": {
+    id: "pqUgi9yNQcw",
+    title: "Editable tables",
+    length: "1:43",
+    summary: "What people know, next to what the data says: fill in a table by hand, correct a model's number, paste from a spreadsheet, and the chart built on it follows.",
+    docs: "editable-tables",
+  },
   views: {
     id: "5Uz-pxUz0Y8",
     title: "Building a view",
@@ -206,11 +213,13 @@ export function videoList(): [VideoName, Video][] {
 /** What a walkthrough's poster says, and the part of a screenshot in src/assets/shots/ it shows.
  * tutorial-app.png is the app the agent made in the take of getting-started that is on YouTube, and
  * deploy-free-app.png that app online (examples/quakes), with its address as deploy-free shows it.
- * view-app.png is likewise the view in the take of views that is on YouTube, and ask-why.png a frame of ask-why. */
+ * view-app.png is likewise the view in the take of views that is on YouTube, and ask-why.png and
+ * editable-tables.png a frame of their videos. */
 export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
   "getting-started": { title: "Getting started", shot: "tutorial-app.png", crop: [40, 10, 700, 525] },
   "own-agent": { title: "Build with your own agent", shot: "own-agent-graph.png", crop: [84, 200, 600, 450] },
   "exploring-data": { title: "Exploring your data", shot: "rides-data.png", crop: [12, 96, 560, 420] },
+  "editable-tables": { title: "Editable tables", shot: "editable-tables.png", crop: [308, 88, 620, 465] },
   views: { title: "Building a view", shot: "view-app.png", crop: [96, 14, 560, 420] },
   "ask-why": { title: "Ask your dashboard why", shot: "ask-why.png", crop: [848, 44, 432, 324] },
   "project-docs": { title: "Project documents", shot: "project-docs-readme.png", crop: [0, 0, 960, 720] },
