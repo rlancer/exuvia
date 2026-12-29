@@ -18,6 +18,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
+import { useAwake } from "./awake";
 import { api, ApiError, type CheckedRow, type EditColumn, type EditTable, type Entered, type EnteredRow, type GraphNode, type RowsShown, type SavedRow, type TableSave, type TableState } from "./api";
 import { DownloadMenu, outputGroups } from "./Export";
 import { IconHistory, IconPlus, IconRerun, IconSearch, IconTable } from "./icons";
@@ -35,6 +36,9 @@ const PAGE = 50;
 const FIND_FROM = 12;
 /** A change to the rows is shown when they have been still this long. */
 const SETTLE_MS = 300;
+/** On a page of its own: how often it asks what changed, and while an edit is on its way to being applied. */
+const POLL_MS = 5_000;
+const POLL_SOON_MS = 1_500;
 /** Rows of a paste shown before it is saved. */
 const PASTE_SHOWN = 100;
 
@@ -63,8 +67,9 @@ interface Line extends Record<string, unknown> {
  * The table's page as it is now. The rows are read again when somebody else
  * changed them or the node they are about has run, not when one's own edits
  * are published: a row that is no longer "missing" stays until one moves on.
+ * With `polls` it asks every few seconds, on a page with no event stream.
  */
-function useTable(node: GraphNode, source: GraphNode | undefined, asked: Asked, saver: Saver) {
+function useTable(node: TableNode, source: GraphNode | undefined, asked: Asked, saver: Saver, polls: boolean) {
   const [table, setTable] = useState<EditTable | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [again, setAgain] = useState(0);
@@ -117,6 +122,37 @@ function useTable(node: GraphNode, source: GraphNode | undefined, asked: Asked, 
       off();
     };
   }, [node.name, saver, status]);
+  const awake = useAwake();
+  const slept = useRef(false);
+  const settled = table?.state.status === "applied" || table?.state.status === "failed" || (table?.apply === "manual" && table.state.status === "waiting");
+  const [read, made] = [table?.state.revision ?? 0, table?.source?.made_at];
+  useEffect(() => {
+    if (!polls) return;
+    if (!awake) return void (slept.current = true);
+    if (slept.current) {
+      slept.current = false;
+      setAgain((n) => n + 1);
+    }
+    let live = true;
+    const timer = setInterval(() => {
+      if (saver.state !== "idle") return;
+      const mine = saver.revision;
+      api.editTable(node.name, { offset: 0, limit: 1, find: "", show: "all" }).then(
+        (t) => {
+          if (!live || saver.state !== "idle" || saver.revision !== mine) return; // an edit went out meanwhile: ask again
+          const theirs = t.state.revision > Math.max(read, mine);
+          if (theirs || t.source?.made_at !== made) setAgain((n) => n + 1);
+          else setTable((have) => have && { ...have, state: t.state, counts: t.counts });
+          setError(null);
+        },
+        (e: Error) => live && setError(e.message),
+      );
+    }, settled ? POLL_MS : POLL_SOON_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [polls, awake, settled, read, made, node.name, saver]);
   return { table, error, reload: useCallback(() => setAgain((n) => n + 1), []), setState: (state: TableState) => setTable((have) => have && { ...have, state }) };
 }
 
@@ -133,31 +169,35 @@ function where(state: TableState, apply: EditTable["apply"], saver: Saver): { do
   return { dot: "fresh", text: state.revision ? `Applied${state.published_at ? ` ${ago(state.published_at)}` : ""}` : "Nothing entered yet" };
 }
 
+/** What the editor needs to know of a table's node: on a page of its own, its name. */
+type TableNode = Pick<GraphNode, "name"> & Partial<GraphNode>;
+
 /** A table people fill in: its rows, each value changed where it stands and saved at once. */
 export function EditPane(props: {
-  node: GraphNode;
-  nodes: GraphNode[];
+  node: TableNode;
+  nodes?: GraphNode[];
   canEdit: boolean;
-  onOpen: (key: string) => void;
-  onOpenNode: (name: string) => void;
-  onQuery: () => void;
+  /** Where the rest of the project is a click away; without it the table is all there is (TableApp.tsx). */
+  workbench?: { onOpen: (key: string) => void; onOpenNode: (name: string) => void; onQuery: () => void };
 }) {
-  const { node, nodes, canEdit } = props;
+  const { node, nodes = [], canEdit, workbench } = props;
   const [asked, setAsked] = useState<Asked>({ page: 0, find: "", show: "all" });
   const [typed, setTyped] = useState("");
   const [adding, setAdding] = useState(false);
   const [pasting, setPasting] = useState(false);
   const [history, setHistory] = useState<{ key: EnteredRow | null } | null>(null);
   const [applying, setApplying] = useState(false);
+  const applies = useRef<EditTable["apply"]>("auto");
   const saver = useMemo(() => {
     // A project that asks before it runs is asked once here, not at each edit: what is entered runs what reads it.
     let asked: Promise<void> | null = null;
-    const ask = () => (asked ??= node.editable?.apply === "manual" ? Promise.resolve() : runAllowed().catch((e: Error) => ((asked = null), Promise.reject(new ApiError(e.message, 400)))));
+    const ask = () => (asked ??= applies.current === "manual" ? Promise.resolve() : runAllowed().catch((e: Error) => ((asked = null), Promise.reject(new ApiError(e.message, 400)))));
     return new Saver((id, edits) => ask().then(() => api.saveRows(node.name, id, edits)));
-  }, [node.name, node.editable?.apply]);
+  }, [node.name]);
   useSyncExternalStore(saver.subscribe, () => saver.version);
   const source = nodes.find((n) => n.name === node.editable?.rows_from);
-  const { table, error, reload, setState } = useTable(node, source, asked, saver);
+  const { table, error, reload, setState } = useTable(node, source, asked, saver, !workbench);
+  if (table) applies.current = table.apply;
   // Which row it is stays in sight as the columns scroll.
   const pinned = useTableStickyColumns<Line>({ startKeys: table?.key.map((k) => `key:${k}`) });
 
@@ -210,7 +250,7 @@ export function EditPane(props: {
   const toApply = !saver.unsaved && (state.status === "failed" ? !state.refused : state.status === "waiting" && table.apply === "manual");
   const about = table.source;
   const entered = table.columns.filter((c) => !c.key);
-  const facts = [node.description, about ? `One row for each in ${about.node}` : null].filter(Boolean).join(" · ");
+  const facts = [node.description ?? table.description, about ? `One row for each in ${about.node}` : null].filter(Boolean).join(" · ");
   const filtered = !!asked.find || asked.show !== "all";
 
   const columns: TableColumn<Line>[] = [
@@ -299,17 +339,21 @@ export function EditPane(props: {
           {canEdit && <Button size="sm" label="Add a row" icon={<IconPlus />} onClick={() => setAdding(true)} />}
           {canEdit && <Button size="sm" label="Paste rows" onClick={() => setPasting(true)} />}
           <IconButton size="sm" variant="ghost" label="History" tooltip="Every save, and who made it" icon={<IconHistory />} onClick={() => setHistory({ key: null })} />
-          <DownloadMenu small title={`Download ${node.name} as it was last applied`} groups={outputGroups(node)} />
-          <MoreMenu
-            size="sm"
-            label="More for this table"
-            alignment="end"
-            items={[
-              { id: "query", label: "Query this table", onClick: props.onQuery },
-              { id: "graph", label: "Show in graph", onClick: () => props.onOpenNode(node.name) },
-              ...(about && source ? [{ id: "source", label: `Open ${about.node}`, onClick: () => props.onOpen(about.node) }] : []),
-            ]}
-          />
+          {workbench && (
+            <>
+              <DownloadMenu small title={`Download ${node.name} as it was last applied`} groups={outputGroups(node as GraphNode)} />
+              <MoreMenu
+                size="sm"
+                label="More for this table"
+                alignment="end"
+                items={[
+                  { id: "query", label: "Query this table", onClick: workbench.onQuery },
+                  { id: "graph", label: "Show in graph", onClick: () => workbench.onOpenNode(node.name) },
+                  ...(about && source ? [{ id: "source", label: `Open ${about.node}`, onClick: () => workbench.onOpen(about.node) }] : []),
+                ]}
+              />
+            </>
+          )}
         </div>
         {facts && (
           <Text type="supporting" color="secondary" maxLines={2}>
@@ -346,6 +390,7 @@ export function EditPane(props: {
             description={state.error}
           />
         )}
+        {table.notice && <Banner status="warning" title="Some of what was here is not shown" description={table.notice} />}
         {about?.error && <Banner status="warning" title={`The rows of ${about.node} can't be shown`} description={about.error} />}
         {conflicts.map(([id, d]) => (
           <Conflict key={id} draft={d} columns={table.columns} onMine={() => saver.keepMine(id)} onTheirs={() => (saver.discard(id), reload())} />

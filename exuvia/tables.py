@@ -142,6 +142,12 @@ def _some_rows(ws: Workspace, name: str, keys: Iterable[str]) -> dict[str, dict[
     return out
 
 
+def declared(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    """A row without what is kept of columns the code no longer has."""
+    names = {c["name"] for c in spec["columns"]}
+    return {k: v for k, v in data.items() if k in names}
+
+
 def _shown(r: dict[str, Any] | None) -> dict[str, Any] | None:
     """A saved row as the API gives it."""
     if r is None:
@@ -377,9 +383,12 @@ def check(ws: Workspace, name: str, given: list[dict[str, Any]]) -> dict[str, An
 
 # -- the history ----------------------------------------------------------------
 
-def changes(ws: Workspace, name: str, *, before: int | None = None, key: dict[str, Any] | None = None, limit: int = 30) -> dict[str, Any]:
+def changes(
+    ws: Workspace, name: str, *, before: int | None = None, key: dict[str, Any] | None = None, limit: int = 30, declared_only: bool = False,
+) -> dict[str, Any]:
     """The table's saves, newest first, each with the rows it changed; with
-    ``key`` only what became of that row. ``before`` a revision: earlier ones. Blocking."""
+    ``key`` only what became of that row. ``before`` a revision: earlier ones.
+    ``declared_only``: without the values of columns the code no longer has. Blocking."""
     spec = table(ws, name).editable
     scope = ws.store.scope
     limit = min(max(limit, 1), 100)
@@ -395,6 +404,12 @@ def changes(ws: Workspace, name: str, *, before: int | None = None, key: dict[st
             raise TableError(f"key: {e}") from e
         where += " and exists (select 1 from table_changes c where c.project=s.project and c.node=s.node and c.revision=s.revision and c.row_key=?)"
         args.append(rk)
+
+    def data(text: str | None) -> dict[str, Any] | None:
+        if not text:
+            return None
+        return declared(spec, json.loads(text)) if declared_only else json.loads(text)
+
     saves = _q(ws, f"select s.revision, s.saved_at, s.saved_by, s.reverts from table_saves s where {where} order by s.revision desc limit ?", *args, limit + 1)
     more, saves = len(saves) > limit, saves[:limit]
     undone = {int(r["reverts"]) for r in _q(ws, "select reverts from table_saves where project=? and node=? and reverts is not null", scope, name)}
@@ -407,8 +422,7 @@ def changes(ws: Workspace, name: str, *, before: int | None = None, key: dict[st
         total = _q(ws, "select count(*) as n from table_changes where project=? and node=? and revision=?", scope, name, n)[0]["n"]
         out.append({
             **s, "reverted": n in undone, "total": int(total),
-            "rows": [{"key": json.loads(r["row_key"]), "before": json.loads(r["before"]) if r["before"] else None,
-                      "after": json.loads(r["after"]) if r["after"] else None} for r in got],
+            "rows": [{"key": json.loads(r["row_key"]), "before": data(r["before"]), "after": data(r["after"])} for r in got],
         })
     return {"saves": out, "more": more}
 
@@ -677,13 +691,16 @@ def _plain(v: Any) -> Any:
 
 def page(
     ws: Workspace, name: str, *, params: dict[str, Any] | None = None, offset: int = 0, limit: int = 100,
-    find: str = "", show: str = "all",
+    find: str = "", show: str = "all", approved: set[str | None] | None = None, declared_only: bool = False,
 ) -> dict[str, Any]:
     """The table for its editor: how it is declared, where its last save is,
     and a page of rows. Each row has its ``key``, what the node it is about
     says of it (``source``, None when that has no such row) and what was
     entered (``row``, None when nothing was). ``show``: ``all``, ``missing``
-    (nothing entered), ``entered``, or ``unmatched`` (not in the source). Blocking."""
+    (nothing entered), ``entered``, or ``unmatched`` (not in the source).
+    ``approved``: the only nodes whose rows may be shown beside what was
+    entered (None: any); ``source_hidden`` says it is about another.
+    ``declared_only``: as in ``changes``. Blocking."""
     if show not in SHOWS:
         raise TableError(f"show is one of {', '.join(SHOWS)}")
     node = table(ws, name)
@@ -696,13 +713,17 @@ def page(
         bad.setdefault(_dump(w["key"]), []).append({"column": w["column"], "message": w["message"]})
     # Rows entered under another key can't be shown as rows of this one: `problems` names them.
     mine = [r for r in saved if set(json.loads(r["row_key"])) == set(spec["key"])]
+    if declared_only:  # before they are searched, or a search would tell
+        mine = [{**r, "data": declared(spec, r["data"])} for r in mine]
+    hidden = bool(spec["rows_from"]) and approved is not None and spec["rows_from"] not in approved
     source: dict[str, Any] | None = None
     got: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]]
     counts: dict[str, int]
-    if spec["rows_from"]:
+    if spec["rows_from"] and not hidden:
         try:
             columns, got, counts, total = _joined(ws, spec, mine, params, offset, limit, find, show)
-            source = {"node": spec["rows_from"], "columns": columns, "error": None}
+            made = ws.store.last_success(spec["rows_from"], "", include_log=False)
+            source = {"node": spec["rows_from"], "columns": columns, "error": None, "made_at": made.get("finished_at") if made else None}
         except TableError as e:
             source = {"node": spec["rows_from"], "columns": [], "error": str(e)}
         except Exception:  # noqa: BLE001 - what was entered is shown whatever became of the source
@@ -722,11 +743,37 @@ def page(
         out.append({"key": key, "source": src, "row": row})
     return {
         "name": name, "description": node.description, "columns": spec["columns"], "key": spec["key"], "apply": spec["apply"],
-        "source": source, "state": state(ws, name, spec), "rows": out, "total": total, "offset": offset,
+        "source": source, "source_hidden": hidden, "state": state(ws, name, spec), "rows": out, "total": total, "offset": offset,
         "counts": counts, "problems": wrong[:SAID_PROBLEMS], "problem_count": len(wrong),
         "read_by": sorted(x.name for x in ws.graph.nodes.values() if name in x.deps),
         "limits": {"rows": MAX_ROWS, "edits": MAX_EDITS},
     }
+
+
+def _beside(spec: dict[str, Any], has: list[str]) -> list[str]:
+    """Which of its source's columns a table shows beside what is entered."""
+    cols = {c["name"]: c for c in spec["columns"]}
+    wanted = spec["show"] or [c for c in has if c in cols and cols[c]["override"]] + [c for c in has if c not in cols]
+    beside = [c for c in dict.fromkeys(wanted) if c not in spec["key"]]
+    return beside if spec["show"] else beside[:SHOW_COLUMNS]
+
+
+def shown_columns(ws: Workspace, spec: dict[str, Any]) -> list[str]:
+    """The source's columns a table shows, as far as is known now. Blocking."""
+    from .outputs import outputs_db
+
+    src = spec["rows_from"]
+    if not src or src not in ws.graph.nodes:
+        return []
+    if spec["show"]:
+        return _beside(spec, spec["show"])
+    con = outputs_db(ws, None, only=[src], include_history=False)
+    try:
+        return _beside(spec, [r[0] for r in con.execute(f"describe select * from {_lit(src)}").fetchall()])
+    except Exception:  # noqa: BLE001 - no such view: it has not run
+        return []
+    finally:
+        con.close()
 
 
 def _words(data: dict[str, Any]) -> str:
@@ -753,12 +800,9 @@ def _joined(
             raise TableError(f"{src} has no table yet") from None
         if missing := [k["name"] for k in keys if k["name"] not in has]:
             raise TableError(f"{src} has no column {', '.join(missing)}")
-        wanted = spec["show"] or [c for c in has if c in cols and cols[c]["override"]] + [c for c in has if c not in cols]
         if gone := [c for c in spec["show"] or [] if c not in has]:
             raise TableError(f"{src} has no column {', '.join(gone)}")
-        beside = [c for c in dict.fromkeys(wanted) if c not in spec["key"]]
-        if not spec["show"]:
-            beside = beside[:SHOW_COLUMNS]
+        beside = _beside(spec, list(has))
 
         def value(c: str) -> str:
             kind = has[c].split("(")[0]

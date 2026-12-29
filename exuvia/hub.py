@@ -134,6 +134,8 @@ class Hub:
         self.apps: Any = None
         # Scoped push publisher grants (publishers.py; set by create_hub_app).
         self.publishers: Any = None
+        # Who may fill in an editable table without editing its project (table_grants.py; set by create_hub_app).
+        self.table_grants: Any = None
         # App-scoped reader access grants and output approvals (app_access.py; set by create_hub_app).
         self.app_access: Any = None
         # Short-lived principal- and view-scoped render passes (app_access.RenderPassStore; set by create_hub_app).
@@ -1219,6 +1221,8 @@ class Hub:
                 self.apps.forget_project(project_id)
             if self.publishers is not None:
                 self.publishers.forget_project(project_id)
+            if self.table_grants is not None:
+                self.table_grants.forget_project(project_id)
             if self.app_access is not None:
                 self.app_access.forget_project(project_id)
             if self.render_passes is not None:

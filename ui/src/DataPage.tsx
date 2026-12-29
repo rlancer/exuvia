@@ -19,6 +19,7 @@ import { api, type GraphNode, type Project } from "./api";
 import { NO_FIND, type Dataset } from "./dataCatalog";
 import { InstallCatalogDialog, SourceExplorerPane, SourcesOverviewPane, useDataSources } from "./DataSources";
 import { FilePane, FolderPane } from "./FolderPage";
+import { useAccess } from "./Access";
 import { EditPane } from "./TablePage";
 import { SNAPSHOT } from "./snapshot";
 import { folderNodes, pickFiles, splitKey } from "./folders";
@@ -79,6 +80,8 @@ export default function DataPage(props: {
   const { project, dark, table, source } = props;
   const showToast = useToast();
   const tables = useMemo(() => dataTables(project.nodes), [project.nodes]);
+  // A viewer fills in the tables they were given, and no others.
+  const given = useAccess().access?.tables ?? [];
   const folders = useMemo(() => folderNodes(project.nodes), [project.nodes]);
   const ds = useDataSources(props.envRefreshKey, props.onEnvChanged);
   const [installing, setInstalling] = useState(false);
@@ -322,10 +325,8 @@ export default function DataPage(props: {
               key={shown.key}
               node={shown.node}
               nodes={project.nodes}
-              canEdit={props.canFill}
-              onOpen={props.onTable}
-              onOpenNode={props.onOpenNode}
-              onQuery={() => addQuery(firstRows(shown.key), shown.key)}
+              canEdit={props.canFill || given.includes(shown.node.name)}
+              workbench={{ onOpen: props.onTable, onOpenNode: props.onOpenNode, onQuery: () => addQuery(firstRows(shown.key), shown.key) }}
             />
           ) : shown ? (
             <TablePane

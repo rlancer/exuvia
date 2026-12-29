@@ -274,6 +274,14 @@ def hub_visibility(hub: Any, project_id: str, actor_uid: str | None = None) -> d
             if not (actor_email and email.strip().lower() == actor_email):
                 other_members.append(email)
 
+    # They see the rows of the node a table is about (table_grants.py), a saved output like any.
+    table_editors: list[str] = []
+    grants = getattr(hub, "table_grants", None)
+    for g in grants.list_for_project(project_id) if grants is not None else ():
+        if g["user_id"] != actor_uid:
+            u = users.get(g["user_id"]) if users is not None else None
+            table_editors.append(u.name if u is not None else g["user_id"])
+
     group_info: dict[str, Any] | None = None
     group_shared = False
     groups = getattr(hub, "groups", None)
@@ -297,6 +305,7 @@ def hub_visibility(hub: Any, project_id: str, actor_uid: str | None = None) -> d
     shared = (
         rules.general != "private"
         or bool(other_members)
+        or bool(table_editors)
         or bool(links)
         or group_shared
         or owner_is_other
@@ -313,6 +322,8 @@ def hub_visibility(hub: Any, project_id: str, actor_uid: str | None = None) -> d
         shown = ", ".join(other_members[:5])
         more = f" and {len(other_members) - 5} more" if len(other_members) > 5 else ""
         parts.append(f"{len(other_members)} member{'s' if len(other_members) != 1 else ''} ({shown}{more})")
+    if table_editors:
+        parts.append(f"{len(table_editors)} {'person' if len(table_editors) == 1 else 'people'} given tables to fill in ({', '.join(table_editors[:5])})")
     if links:
         parts.append(f"{len(links)} active share link{'s' if len(links) != 1 else ''}")
     if group_info and group_shared:
@@ -325,6 +336,8 @@ def hub_visibility(hub: Any, project_id: str, actor_uid: str | None = None) -> d
             fixes.append("set general access to private")
         if other_members:
             fixes.append("remove other project members")
+        if table_editors:
+            fixes.append("take back the tables given to others to fill in")
         if links:
             fixes.append("revoke active share links")
         if group_info and group_shared:
