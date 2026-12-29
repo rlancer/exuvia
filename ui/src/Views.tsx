@@ -22,7 +22,7 @@ import { api, HUB_PROJECT, type GraphNode, type Project, type ProjectAction, typ
 import { appUrl } from "./appMode";
 import { fileOrder, missingNpmPackage } from "./views/files";
 import type { FrameError, FrameStatus } from "./views/host";
-import { busy, Refreshing, useLiveRefresh, ViewFrame } from "./views/frame";
+import { busy, offersRun, Refreshing, runReads, useLiveRefresh, ViewFrame } from "./views/frame";
 import { ParamBar, paramsState, useParamChange } from "./views/params";
 import type { AgentContext, Params, ParamsState } from "./views/protocol";
 import type { Screen } from "./onScreen";
@@ -283,7 +283,8 @@ function ViewPane(props: {
   onContext?: (context: AgentContext | null) => void;
 }) {
   const { view, params, dark, pane } = props;
-  const { canEdit, canRun } = useAccess();
+  const access = useAccess();
+  const { canEdit } = access;
   const [status, setStatus] = useState<FrameStatus>({ phase: "loading" });
   const [errors, setErrors] = useState<FrameError[]>([]);
   const [runErr, setRunErr] = useState<string | null>(null);
@@ -313,10 +314,10 @@ function ViewPane(props: {
     props.onPane("code");
   };
 
-  const runReads = async () => {
+  const run = async () => {
     setRunErr(null);
     try {
-      await api.runWith(toRun, props.overrides);
+      await runReads(view, toRun, props.overrides, access);
     } catch (e) {
       if (!declined(e)) setRunErr((e as Error).message);
     }
@@ -400,14 +401,14 @@ function ViewPane(props: {
                       </Tooltip>
                     );
                   })}
-                  {canRun && toRun.length > 0 && (
+                  {offersRun(view, access) && toRun.length > 0 && (
                     <Button
                       size="sm"
                       variant="primary"
                       icon={<IconPlay />}
                       label={`Run ${toRun.length === 1 ? toRun[0] : `${toRun.length} nodes`}`}
                       tooltip="Run the read nodes that are missing or stale, for these parameters"
-                      clickAction={runReads}
+                      clickAction={run}
                     />
                   )}
                 </HStack>

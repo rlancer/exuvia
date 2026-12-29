@@ -41,6 +41,7 @@ from .project import (
 from .report import log_tail, node_report
 from .shown import SHOW_NOTE, SHOW_TOOL
 from .locks import LOCKED_TOOLS
+from .sharing import at_least
 from .workspace import VIEW_STEP_ACTIONS, Workspace, acting_as, check_view_steps
 
 MAX_TURNS = 30
@@ -1073,6 +1074,15 @@ TOOLS: list[dict[str, Any]] = [{k: t[k] for k in ("name", "description", "input_
 READ_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"])
 # Read-only tools a project viewer may call (excludes editor-only reads like list_resources).
 VIEWER_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"] and not t.get("editor_only"))
+# In the built-in chat, with what only the chat has: reading the guide, drawing in an answer, asking back.
+VIEWER_CHAT_TOOLS = VIEWER_TOOLS | {"guide", "show", "ask"}
+VIEWER_NOTE = (
+    "\n\n## The user can only view this project\n"
+    "They are not an editor of it, so in this conversation you have only the tools that read: you cannot run a node, "
+    "or change code, views, documents, parameters, packages or settings, whatever these instructions say elsewhere. "
+    "Answer from what is there: query outputs, read code and runs, explain. When they ask for a change or a run, "
+    "say that it takes an editor and describe what to change or run; they can ask the project's owner for edit access."
+)
 GUIDE_TOOL: dict[str, Any] = {
     "name": "guide",
     "description": "The parts of your instructions kept out of them until needed: a `topic`, with its conventions and tools, "
@@ -1567,6 +1577,25 @@ class Agent:
         read and the ones that run."""
         return self.ws.lock is None or name in READ_TOOLS or name in LOCKED_TOOLS
 
+    def _views_only(self) -> bool:
+        """Whether whoever this turn is for only views the project: the owner
+        lets viewers chat (sharing.VIEWER_OPTIONS), and the agent then reads
+        and changes nothing."""
+        return self.ws.caller_role is not None and not at_least(self.ws.caller_role(), "editor")
+
+    def refused(self, name: str) -> str | None:
+        """Why tool ``name`` may not run for whoever this turn is for, or
+        None. Asked before every call of a turn, not once: their access may
+        change while it goes on."""
+        if self.ws.caller_role is None:
+            return None
+        role = self.ws.caller_role()
+        if role is None:
+            return "PERMISSION: the user has no access to this project any more"
+        if at_least(role, "editor") or name in VIEWER_CHAT_TOOLS:
+            return None
+        return "PERMISSION: the user can view this project but not change it or run its nodes from this chat; they can ask its owner for edit access"
+
     def tools(self) -> list[dict[str, Any]]:
         """The tools a model and an MCP client are offered here: those it
         may call (may_call) that no setting turns off (switched_off)."""
@@ -1583,18 +1612,20 @@ class Agent:
             skip.add("describe_integration")
         return [t for t in self.tools() if t["name"] not in skip]
 
-    def _offered_tools(self) -> list[dict[str, Any]]:
+    def _offered_tools(self, views_only: bool = False) -> list[dict[str, Any]]:
         """The tool list the model is given: _model_tools, and `show` and
         `ask` (whose blocks only this chat draws), compact
-        (guide.compact_tools) when this agent is."""
+        (guide.compact_tools) when this agent is. ``views_only``: for someone
+        who only views the project, those that read."""
+        offered = [t for t in self._model_tools() if not views_only or t["name"] in VIEWER_TOOLS]
         if not self.compact:
-            return [SHOW_TOOL, asked.ASK_TOOL, *self._model_tools()]
+            return [SHOW_TOOL, asked.ASK_TOOL, *offered]
         from . import render
 
         # The tool that answers with pictures stays by name: llm.py clears old results, all but that tool's, by it.
         pictures = (AnthropicProvider.PICTURE_TOOL,) if render.available() else ()
         return compact_tools(
-            [GUIDE_TOOL, SHOW_TOOL, asked.ASK_TOOL, *self._model_tools()], READ_TOOLS.__contains__, ("show", "ask", *pictures)
+            [GUIDE_TOOL, SHOW_TOOL, asked.ASK_TOOL, *offered], READ_TOOLS.__contains__, ("show", "ask", *pictures)
         )
 
     async def _dispatch(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
@@ -2719,9 +2750,11 @@ class Agent:
         toolbox: Toolbox | None = None
         news, failed = asked.untold(transcript), False
         try:
-            toolbox = await self._toolbox()
+            # A viewer's chat has the tools that read this project and no others, their own MCP servers' included.
+            views_only = await asyncio.to_thread(self._views_only)
+            toolbox = None if views_only else await self._toolbox()
             async for ev in self._loop(
-                provider, history, message, self._on_screen(selected, view, news), toolbox, f"chat:{session_id}"
+                provider, history, message, self._on_screen(selected, view, news), toolbox, f"chat:{session_id}", views_only
             ):
                 request = ev.get("asked")
                 if request and request["kind"] != "choice":
@@ -3085,16 +3118,19 @@ class Agent:
 
     async def _loop(
         self, provider: Provider, history: list[Any], message: str, context: str,
-        toolbox: Toolbox | None = None, reader: str | None = None,
+        toolbox: Toolbox | None = None, reader: str | None = None, views_only: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
-        """One turn. ``context``: what is on the person's screen (``_on_screen``), for the model alone."""
+        """One turn. ``context``: what is on the person's screen (``_on_screen``), for the model alone.
+        ``views_only``: the person views the project and does not edit it."""
         # The model history as it was before this turn: a turn that fails
         # (#443) is taken back out of it, so the next message does not follow
         # an unanswered one. What the chat shows keeps the message and the error.
         before = list(history)
         provider.add_user(history, message + context)
         system = self._system_for_model()
-        tools = self._offered_tools()
+        if views_only:
+            system += VIEWER_NOTE
+        tools = self._offered_tools(views_only)
         if toolbox is not None:
             system += toolbox.instructions()
             tools = [*tools, *toolbox.tools]
@@ -3135,6 +3171,7 @@ class Agent:
                     if call.parse_error:
                         problem = f"INVALID_INPUT: {call.parse_error}"
                     yield {"type": "tool", "id": call.id, "name": name, "input": _ui_input(name, args or {})}
+                    problem = problem or await asyncio.to_thread(self.refused, name)
                     if problem:
                         ok, text, extra = False, problem, {}
                     elif toolbox is not None and call.name in toolbox:

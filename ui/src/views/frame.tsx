@@ -191,7 +191,10 @@ export function actionUnavailable(kind: ActionKind, a: { access: AccessState; pa
   }
   if (kind === "run") {
     if (a.pinned) return "This view shows one moment: run its nodes from the view's current version.";
-    if (!a.access.canRun) return "Only an editor of the project can run its nodes: ask its owner for edit access.";
+    if (!a.access.canRunViews)
+      return a.access.access?.can_request
+        ? "The project's owner has not let viewers run what its views offer: ask them to, under Request access."
+        : "Only an editor of the project can run its nodes: ask its owner for edit access.";
   }
   if (kind === "connect") {
     if (a.pinned) return "This view shows one moment: connect integrations from the view's current version.";
@@ -203,6 +206,14 @@ export function actionUnavailable(kind: ActionKind, a: { access: AccessState; pa
 
 /** Whether this person may change a table's rows: an editor, or somebody given the table (exuvia/table_grants.py). */
 const fills = (a: AccessState, table: string) => a.canRun || !!a.access?.tables?.includes(table);
+
+/** Bring nodes `view` reads up to date from the page around it: as the view offers it, for a viewer (`offersRun`). */
+export const runReads = (view: Pick<ProjectView, "name">, nodes: string[], overrides: Params, access: AccessState) =>
+  access.canRun ? api.runWith(nodes, overrides) : api.runView(view.name, nodes, overrides);
+
+/** Whether the page around `view` has a run button for this person: an editor's always, a viewer's where the view offers runs and the owner lets them. */
+export const offersRun = (view: Pick<ProjectView, "actions">, access: AccessState): boolean =>
+  access.canRun || (access.canRunViews && !!view.actions?.includes("run"));
 
 /** What the view is told about who is looking and where (`useSession`). */
 export function viewSession(a: {
@@ -476,6 +487,11 @@ export function ViewFrame(props: {
     run: ({ nodes, params, refresh, emptyReason }) => {
       const why = actionUnavailable("run", { access: now.current.access, page: now.current.page, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
       if (why) return Promise.reject(new Error(why));
+      if (refresh && !now.current.access.canRun) {
+        const e = new Error("Running nodes again that are up to date is for editors of the project: ask its owner for edit access.");
+        notifyError("Couldn't start the run", e);
+        return Promise.reject(e);
+      }
       const bound = cloneParams(params);
       const result = (outcome: RunResult["outcome"], p: Params = bound): RunResult => ({
         outcome,
@@ -493,7 +509,9 @@ export function ViewFrame(props: {
       runs.current.set(key, "starting");
       const start = async (): Promise<RunResult> => {
         try {
-          const res = await api.runWith(nodes, overrides, refresh ? { force: true, forceUpstream: true } : undefined);
+          const res = !now.current.access.canRun
+            ? await api.runView(latest.current.view.name, nodes, overrides)
+            : await api.runWith(nodes, overrides, refresh ? { force: true, forceUpstream: true } : undefined);
           const submitted = cloneParams(Object.keys(res.params ?? {}).length ? res.params : bound);
           const batchId = res.batch_id;
           const plan = res.started ?? Object.keys(res.run_ids ?? {});

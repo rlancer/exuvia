@@ -17,7 +17,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { api, apiUrl, hubApi, HUB_PROJECT, type HubListing, type Project } from "./api";
-import { useAccess } from "./Access";
+import { RequestAccess, useAccess } from "./Access";
 import { APP_HOST } from "./appHost";
 import { appSearch, appUrl, paramsOf, projectRoot, type AppFrame } from "./appMode";
 import { Brand, Mark } from "./Brand";
@@ -39,7 +39,7 @@ import { CopyButton } from "./ui/CopyButton";
 import { useMe } from "./useMe";
 import type { FrameError, FrameStatus } from "./views/host";
 import type { Params } from "./views/protocol";
-import { busy, projectOpener, Refreshing, useLiveRefresh, ViewFrame, ViewOpenContext, ViewPageContext, workbenchLinks, type ViewPage } from "./views/frame";
+import { busy, offersRun, projectOpener, Refreshing, runReads, useLiveRefresh, ViewFrame, ViewOpenContext, ViewPageContext, workbenchLinks, type ViewPage } from "./views/frame";
 import { ParamBar, paramsState, useParamChange } from "./views/params";
 import { useScreen } from "./onScreen";
 import { onPageEvent, publishPageEvent } from "./pageEvents";
@@ -57,7 +57,8 @@ const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m
  * navigation stay around the view so pinned apps live seamlessly inside the hub.
  */
 export default function AppView(props: { view: string; frame?: AppFrame }) {
-  const { canRun, isAppReader, access: acc } = useAccess();
+  const access = useAccess();
+  const { canChat, isAppReader, access: acc } = access;
   const framed = props.frame === "hub" && !isAppReader && Boolean(HUB_PROJECT) && !APP_HOST;
   const who = useMe();
   const [hubListing, setHubListing] = useState<HubListing | null>(null);
@@ -92,24 +93,22 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
   const [errors, setErrors] = useState<FrameError[]>([]);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
-  // The agent, for those it answers (an editor, locked project or not, where a model is set up): its chat opens beside the view.
+  // The agent, where a model is set up: its chat opens beside the view for those it answers (an editor, and a viewer the owner lets chat).
   const [model, setModel] = useState<string | null>(null);
+  const asksModel = canChat || (!isAppReader && !!acc?.can_request);
   const [asking, setAsking] = useState(false);
   const asked = useRef(false);
   const corner = useRef<HTMLDivElement>(null);
   const sheet = useMediaQuery("(max-width: 1100px)");
   const onScreen = useScreen();
   useEffect(() => {
-    if (!canRun) {
-      setModel(null);
-      return;
-    }
+    if (!asksModel) return;
     let live = true;
     api.config().then((c) => live && setModel(c.ai_enabled ? c.model : null), () => {});
     return () => {
       live = false;
     };
-  }, [canRun]);
+  }, [asksModel]);
   const firstLoad = useRef(true);
   const etagRef = useRef<{ paramsKey: string; tag: string | null }>({ paramsKey: "", tag: null });
   const appScopeParam = isAppReader || (acc?.link && !acc.user) ? name : null;
@@ -424,13 +423,13 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
         />
       )}
 
-      {canRun && toRun.length > 0 && (
+      {offersRun(view, access) && toRun.length > 0 && (
         <Button
           variant="primary"
           icon={<IconPlay />}
           label={`Run ${toRun.length === 1 ? toRun[0] : `${toRun.length} nodes`}`}
           tooltip="Run the read nodes that are missing or stale, for these parameters"
-          clickAction={() => api.runWith(toRun, overrides ?? {}).then(() => undefined, failed("Couldn't start the run"))}
+          clickAction={() => runReads(view, toRun, overrides ?? {}, access).then(() => undefined, failed("Couldn't start the run"))}
         />
       )}
 
@@ -472,6 +471,7 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
             ...(isAppReader ? [] : [codeGroup({ view: view.name, title: "View code" })]),
           ]}
         />
+        <RequestAccess aiOn={!!model} />
       </HStack>
       <HStack gap={1} vAlign="center">
         {!isAppReader && (
@@ -523,7 +523,7 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
             </div>
           )}
           <div ref={corner} {...stylex.props(styles.tools, toolsOpen && styles.toolsOpen)} data-view-tools>
-            {model && !asking && <Button label="Ask" tooltip={`Ask the agent about ${title}`} icon={<IconSpark />} onClick={() => setAsking(true)} xstyle={styles.toolsButton} />}
+            {model && canChat && !asking && <Button label="Ask" tooltip={`Ask the agent about ${title}`} icon={<IconSpark />} onClick={() => setAsking(true)} xstyle={styles.toolsButton} />}
             <span {...stylex.props(styles.toolsAt)}>
               <Popover label={`Tools for ${title}`} placement="above" alignment="end" width={360} isOpen={toolsOpen} onOpenChange={setToolsOpen} content={tools}>
                 <IconButton

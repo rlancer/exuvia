@@ -335,6 +335,8 @@ def wait(timeout: float | None = TIMEOUT + 1) -> None:
 # -- what the hub sends ----------------------------------------------------------
 
 ROLE_WORDS = {"viewer": "view", "editor": "edit"}
+# What the owner can let viewers do (sharing.VIEWER_OPTIONS), after "can" or "asks to".
+OPTION_WORDS = {"run": "run what the views offer", "chat": "chat with the agent"}
 FOOTER = "\n\n--\nSent by exuvia{where}.\n"
 
 
@@ -415,14 +417,25 @@ def made_owner(to: str, *, actor: str, kind: str, name: str, link: str | None) -
 def access_requested(
     to: list[str], *, requester: str, name: str, link: str | None, role: str, message_text: str = "",
 ) -> bool:
-    can = ROLE_WORDS.get(role, role)
-    body = f"{requester} asks to {can} the project \"{name}\" ({role})."
+    if role in OPTION_WORDS:
+        body = f"{requester} asks to {OPTION_WORDS[role]} in the project \"{name}\", which they can view."
+    else:
+        body = f"{requester} asks to {ROLE_WORDS.get(role, role)} the project \"{name}\" ({role})."
     if message_text.strip():
         quoted = "\n".join(f"> {line}" for line in message_text.strip().splitlines())
         body += f"\n\nTheir message:\n{quoted}"
-    body += "\n\nApprove or dismiss it in the project's Share dialog."
+    if role in OPTION_WORDS:
+        body += "\n\nTurn it on for the project's viewers, or dismiss it, in the project's Share dialog."
+    else:
+        body += "\n\nApprove or dismiss it in the project's Share dialog."
     return send(to, f"{requester} requests access to \"{name}\"", body + _open(link, "the project") + _footer(),
                 "an access request")
+
+
+def option_allowed(to: str, *, actor: str, name: str, link: str | None, option: str) -> bool:
+    """Tell ``to`` that what they asked for as a viewer is on."""
+    lead = f"{actor} approved your request: viewers of the project \"{name}\" can now {OPTION_WORDS[option]}."
+    return send(to, f"{actor} approved your request for {name}", lead + _open(link, "the project") + _footer(), "project sharing")
 
 
 class HubNotices:
@@ -504,12 +517,25 @@ class HubNotices:
 
         self._guard(f"the owner of {name}", go)
 
+    def option_on(self, uids: list[str], option: str, *, name: str, link: str | None) -> None:
+        """Viewers can do ``option`` now: tell those who had asked (``uids``)."""
+
+        def go() -> None:
+            me, actor = self._actor()
+            for uid in uids:
+                to = self._address(f"user:{uid}", me)
+                if to:
+                    option_allowed(to, actor=actor, name=name, link=link, option=option)
+
+        self._guard(f"what viewers can do in {name}", go)
+
     def requested(
         self, owner_id: str | None, requester: str, role: str, message_text: str, *, name: str, link: str | None,
         admin_link: str | None = None,
     ) -> None:
         """Tell the project's owner (or, with none, the hub's admins, with
-        ``admin_link``) that ``requester`` asks for ``role``."""
+        ``admin_link``) that ``requester`` asks for ``role``, or for one of
+        the viewers' options (OPTION_WORDS)."""
 
         def go() -> None:
             if self.users is None:

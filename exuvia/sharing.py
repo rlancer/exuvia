@@ -20,12 +20,20 @@ A hub project is one workflow, and it is shared the way a document is:
   sharing existed): with ``view``, nobody but an admin could change it.
   ``EXUVIA_DEFAULT_ACCESS``, when set, replaces all three. A project without
   an owner keeps none until an admin gives it one.
+* **What viewers may do.** Two options the owner turns on for the project,
+  both off until then (``VIEWER_OPTIONS``): ``run`` lets its viewers run what
+  a view offers (a view whose ``actions`` list ``run``, and only the nodes it
+  reads), ``chat`` lets them talk to the agent, which then has the read-only
+  tools alone. They are for people signed in who can view the project by
+  themselves: never for a share link, nor an app's reader (app_access.py).
 * **Links.** A share link (``/s/<token>``) opens one project read-only for
   whoever holds it, signed in or not. Links are only ever ``viewer``: an
   editing link would let anyone run code on the hub. Each can expire and be
   revoked; only a hash of the token is kept.
 * **Access requests.** Someone signed in without (enough) access asks for a
-  role; the owner approves or dismisses the request.
+  role; the owner approves or dismisses the request. A viewer can also ask
+  for one of the two options; turning it on, for every viewer, answers
+  everyone who asked for it.
 * **Groups.** A project in a group (groups.py) also gives the group's people
   their group role on it: ``viewer`` stays ``viewer``, ``editor`` and the
   group's owner get ``editor``.
@@ -66,6 +74,7 @@ GRANT_ROLES = ("viewer", "editor")  # what a person or a request can be given; o
 RANK = {None: 0, "viewer": 1, "editor": 2, "owner": 3}
 GENERAL = ("private", "view", "edit")
 GENERAL_ROLE: dict[str, str | None] = {"private": None, "view": "viewer", "edit": "editor"}
+VIEWER_OPTIONS = ("run", "chat")  # what the owner can let viewers do besides look
 LINK_PREFIX = "exs_"
 LINK_COOKIE = "exuvia_link"
 MAX_NAME = 80
@@ -112,6 +121,24 @@ TABLES = {
     message text not null default '',
     created_at double precision not null,
     primary key (scope, project, user_id)
+)""",
+    # Tables of their own, not columns: a hub made before them gets them on its next start.
+    "project_viewer_options": """create table if not exists project_viewer_options (
+    scope text not null default '',
+    project text not null,
+    option text not null,        -- run | chat: a row is there while it is on
+    created_at double precision not null,
+    created_by text,
+    primary key (scope, project, option)
+)""",
+    "project_option_requests": """create table if not exists project_option_requests (
+    scope text not null default '',
+    project text not null,
+    user_id text not null,
+    option text not null,        -- run | chat
+    message text not null default '',
+    created_at double precision not null,
+    primary key (scope, project, user_id, option)
 )""",
 }
 INDEXES = (
@@ -182,6 +209,7 @@ class Rules:
     general: str
     members: dict[str, str]  # principal -> role
     explicit: bool  # the project has settings of its own (else: the hub's default)
+    viewers: frozenset[str] = frozenset()  # the VIEWER_OPTIONS that are on
 
     def role_of(self, ident: Identity) -> str | None:
         """What this person gets from the project's own rules (admins and
@@ -251,10 +279,14 @@ class SharingStore(HubRecordStore):
             r["principal"]: r["role"]
             for r in self._q("select principal, role from project_members where scope=? and project=?", (self.scope, project))
         }
+        viewers = frozenset(
+            r["option"]
+            for r in self._q("select option from project_viewer_options where scope=? and project=?", (self.scope, project))
+        )
         if rows:
-            rules = Rules(rows[0]["owner_id"], rows[0]["general"], members, True)
+            rules = Rules(rows[0]["owner_id"], rows[0]["general"], members, True, viewers)
         else:
-            rules = Rules(None, default_general(), members, False)
+            rules = Rules(None, default_general(), members, False, viewers)
         with self._lock:
             if self._generation == generation:
                 self._rules[project] = (rules, now)
@@ -278,6 +310,19 @@ class SharingStore(HubRecordStore):
     def own_role(self, project: str, ident: Identity | None) -> str | None:
         """The role without any admin access."""
         return self.role(project, replace(ident, acting=()) if ident is not None else None)
+
+    def viewer_may(self, project: str, ident: Identity | None, option: str) -> bool:
+        """Whether this person, a viewer or more, may ``run`` what a view
+        offers or ``chat`` with the agent: an editor always, a viewer when the
+        owner turned it on. Someone a share link let in may not, signed in or
+        not, unless they can view the project without it."""
+        if option not in VIEWER_OPTIONS:
+            raise ValueError(f"option must be one of {', '.join(VIEWER_OPTIONS)}")
+        if at_least(self.role(project, ident), "editor"):
+            return True
+        if ident is None or not ident.uid:
+            return False
+        return at_least(self.role(project, replace(ident, link=None)), "viewer") and option in self.rules(project).viewers
 
     def _by_name(self, project: str, ident: Identity | None) -> bool:
         """Whether the project is this person's own or shared with them (by
@@ -343,6 +388,27 @@ class SharingStore(HubRecordStore):
             )
         self._changed(project)
 
+    def set_viewer_option(self, project: str, option: str, on: bool, by: str | None = None, now: float | None = None) -> list[str]:
+        """Let the project's viewers ``run`` or ``chat``, or no longer. Turning
+        one on answers everyone who asked for it: returns their user ids."""
+        if option not in VIEWER_OPTIONS:
+            raise ValueError(f"option must be one of {', '.join(VIEWER_OPTIONS)}")
+        now = time.time() if now is None else now
+        waiting: list[str] = []
+        with self.db.transaction():
+            if on:
+                self._q(
+                    "insert into project_viewer_options (scope, project, option, created_at, created_by) values (?,?,?,?,?) "
+                    "on conflict (scope, project, option) do nothing",
+                    (self.scope, project, option, now, by),
+                )
+                waiting = [r["user_id"] for r in self.option_requests(project) if r["option"] == option]
+                self._q("delete from project_option_requests where scope=? and project=? and option=?", (self.scope, project, option))
+            else:
+                self._q("delete from project_viewer_options where scope=? and project=? and option=?", (self.scope, project, option))
+        self._changed(project)
+        return waiting
+
     def set_owner(self, project: str, uid: str, by: str | None = None, now: float | None = None) -> None:
         """Make ``uid`` the owner. The previous owner stays on as an editor."""
         now = time.time() if now is None else now
@@ -360,7 +426,8 @@ class SharingStore(HubRecordStore):
                 "delete from project_members where scope=? and project=? and principal=?",
                 (self.scope, project, user_principal(uid)),
             )
-            self._q("delete from project_requests where scope=? and project=? and user_id=?", (self.scope, project, uid))
+            for table in ("project_requests", "project_option_requests"):
+                self._q(f"delete from {table} where scope=? and project=? and user_id=?", (self.scope, project, uid))
             if old:
                 self._upsert_member(project, user_principal(old), "editor", by, now)
         self._changed(project)
@@ -408,6 +475,11 @@ class SharingStore(HubRecordStore):
                     "delete from project_requests where scope=? and project=? and user_id=?",
                     (self.scope, project, user_id),
                 )
+                if role == "editor":  # who can do both without the options
+                    self._q(
+                        "delete from project_option_requests where scope=? and project=? and user_id=?",
+                        (self.scope, project, user_id),
+                    )
         self._changed(project)
         return principal
 
@@ -458,6 +530,7 @@ class SharingStore(HubRecordStore):
             "owner": self._person(rules.owner_id),
             "general": rules.general,
             "default": not rules.explicit,
+            "viewers": {o: o in rules.viewers for o in VIEWER_OPTIONS},
         }
 
     def overview(self, projects: list[str], ident: Identity | None) -> dict[str, dict[str, Any]]:
@@ -481,8 +554,9 @@ class SharingStore(HubRecordStore):
             "select distinct project from project_links where scope=? and (expires_at is null or expires_at > ?)",
             (self.scope, now))}
         asked: dict[str, int] = {}
-        for r in self._q("select project, count(*) as n from project_requests where scope=? group by project", (self.scope,)):
-            asked[r["project"]] = int(r["n"])
+        for table in ("project_requests", "project_option_requests"):
+            for r in self._q(f"select project, count(*) as n from {table} where scope=? group by project", (self.scope,)):
+                asked[r["project"]] = asked.get(r["project"], 0) + int(r["n"])
         out: dict[str, dict[str, Any]] = {}
         for pid in projects:
             role = self.role(pid, ident)
@@ -596,6 +670,45 @@ class SharingStore(HubRecordStore):
             found = self.request_of(project, uid) is not None
             if found:
                 self._q("delete from project_requests where scope=? and project=? and user_id=?", (self.scope, project, uid))
+        return found
+
+    def request_option(self, project: str, uid: str, option: str, message: str = "", now: float | None = None) -> bool:
+        """Ask the owner to let viewers ``run`` or ``chat``. Returns whether
+        this person had not asked for it yet."""
+        if option not in VIEWER_OPTIONS:
+            raise ValueError(f"option must be one of {', '.join(VIEWER_OPTIONS)}")
+        now = time.time() if now is None else now
+        with self.db.transaction():
+            new = option not in self.options_asked(project, uid)
+            self._q(
+                "insert into project_option_requests (scope, project, user_id, option, message, created_at) values (?,?,?,?,?,?) "
+                "on conflict (scope, project, user_id, option) do update set message=excluded.message, created_at=excluded.created_at",
+                (self.scope, project, uid, option, message.strip()[:MAX_MESSAGE], now),
+            )
+        return new
+
+    def option_requests(self, project: str) -> list[dict[str, Any]]:
+        rows = self._q(
+            "select user_id, option, message, created_at from project_option_requests where scope=? and project=? "
+            "order by created_at, user_id, option",
+            (self.scope, project),
+        )
+        return [{**r, "user": self._person(r["user_id"])} for r in rows]
+
+    def options_asked(self, project: str, uid: str) -> list[str]:
+        rows = self._q(
+            "select option from project_option_requests where scope=? and project=? and user_id=?", (self.scope, project, uid)
+        )
+        return [o for o in VIEWER_OPTIONS if any(r["option"] == o for r in rows)]
+
+    def drop_option_request(self, project: str, uid: str, option: str) -> bool:
+        with self.db.transaction():
+            found = option in self.options_asked(project, uid)
+            if found:
+                self._q(
+                    "delete from project_option_requests where scope=? and project=? and user_id=? and option=?",
+                    (self.scope, project, uid, option),
+                )
         return found
 
     def approve(self, project: str, uid: str, role: str | None = None, by: str | None = None) -> str:

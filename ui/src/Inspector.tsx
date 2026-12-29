@@ -83,8 +83,8 @@ export function Inspector(props: {
   const { node, logs, posted, dark, onDeleted, onAskAI, onInstall, installing } = props;
   const runProgress = props.runProgress ?? {};
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
-  const { canEdit, canRun } = useAccess();
-  const agent = agentAccess({ canEdit, canRun }, props.aiEnabled);
+  const { canEdit, canRun, canChat } = useAccess();
+  const agent = agentAccess({ canEdit, canRun, canChat }, props.aiEnabled);
   const aiEnabled = agent.edit;
   const [tab, setTab] = useState<Tab>(props.node.files || props.node.editable ? "data" : "code");
   // Edits left unsaved when this node's editor was last closed (nodeDrafts.ts). It is mounted anew for each node.
@@ -527,7 +527,7 @@ export function Inspector(props: {
             </div>
           </div>
         )}
-        {tab === "data" && <DataTab node={node} dark={dark} canPrompt={agent.ask} />}
+        {tab === "data" && <DataTab node={node} dark={dark} canPrompt={agent.filter} />}
         {tab === "runs" && <RunsTab node={node} logs={logs} runProgress={runProgress} posted={posted} />}
         {tab === "history" && (
           <HistoryBrowser

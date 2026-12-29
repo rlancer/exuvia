@@ -72,8 +72,16 @@ carries the view, its run parameters and what the view says is chosen in it
 high?" is answered for what is filtered. The box above the message names the
 view; take it away to ask about something else. What is on screen is read when
 you send, and nothing is sent until you do. A view shown as an app has an
-**Ask** button that opens the same chat beside it, for people who can edit the
-project, on a server with a model set up.
+**Ask** button that opens the same chat beside it, for people who can use the
+agent, on a server with a model set up.
+
+**Who can use it.** On a hub that shares projects, a project's editors, and
+its viewers where the owner lets them
+([What viewers can do](hub.md#sharing-projects)). For a viewer the agent has
+only the tools that read: it answers from the project's outputs, code and
+runs, and cannot change anything, run a node or call an MCP server. What a
+person may do is checked again at each call the agent makes, so access that
+is taken away ends there.
 
 **Answering it in the chat.** Where a request can be read in ways that lead
 to different work, the agent asks with `ask`: a question with up to six

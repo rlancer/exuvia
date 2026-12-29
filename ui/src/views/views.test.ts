@@ -752,6 +752,10 @@ describe("actions and the session", () => {
     expect(undeclared.actions).toEqual(NO_ACTIONS);
     expect(actionUnavailable("run", { access: FULL_ACCESS, page: null, pinned: true, hub: false })).toMatch(/one moment/);
     expect(actionUnavailable("run", { access: viewer, page: null, pinned: false, hub: true })).toMatch(/Only an editor/);
+    // Signed in, a viewer can ask for it; let run by the owner, they can.
+    const signedIn = { ...viewer, access: { ...viewer.access!, can_request: true } };
+    expect(actionUnavailable("run", { access: signedIn, page: null, pinned: false, hub: true })).toMatch(/Request access/);
+    expect(actionUnavailable("run", { access: { ...signedIn, canRunViews: true }, page: null, pinned: false, hub: true })).toBeNull();
     expect(actionUnavailable("share", { access: FULL_ACCESS, page: null, pinned: false, hub: false })).toMatch(/on a hub/);
     expect(actionUnavailable("connect", { access: FULL_ACCESS, page: null, pinned: true, hub: true })).toMatch(/one moment/);
     expect(actionUnavailable("connect", { access: FULL_ACCESS, page: null, pinned: false, hub: false })).toMatch(/on a hub/);

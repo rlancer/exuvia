@@ -23,6 +23,7 @@ describe("the audit log in words", () => {
   it("gives the rest by name rather than id", () => {
     expect(detailLine({ user: "u1", user_name: "Grace", role: "editor" })).toBe("user: Grace, role: editor");
     expect(detailLine({ secret: true, projects: ["a", "b"], reads: [] })).toBe("secret: yes, projects: a, b, reads: none");
+    expect(detailLine({ viewers: { run: true, chat: false } })).toBe("viewers can run: yes, viewers can chat: no");
     expect(detailLine({})).toBe("");
   });
 });

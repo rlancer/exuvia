@@ -36,6 +36,7 @@ from .npm import NpmError
 from .outputs import json_limit, output_parts, say_truncated
 from .routes_base import Ctx, FileWrite
 from .routes_data import QueryExport, QueryReq, SearchReq, _export_format, _export_output, _table_export
+from .routes_runs import RunAllReq, start_run
 
 
 class ViewRestore(BaseModel):
@@ -76,6 +77,12 @@ class ViewTaskResult(BaseModel):
 
 class ViewRefresh(BaseModel):
     params: dict[str, Any] | None = None
+
+
+class ViewRun(BaseModel):
+    nodes: list[str] | None = None  # each one the view reads; None: those missing or stale
+    params: dict[str, Any] | None = None
+    wait: float | None = None
 
 
 class ViewExternalLinkReq(BaseModel):
@@ -805,6 +812,24 @@ def view_routes(
         # project read after this answer already shows them queued.
         await asyncio.sleep(0)
         return res
+
+    @r.post("/views/{name}/run")
+    async def view_run(name: str, body: ViewRun, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Bring ``nodes``, each one the view reads (default: all of them),
+        up to date for one parameter set, with what they depend on that is
+        out of date; what is fresh does not run again. Answers as ``POST
+        /api/run`` does. Only for a view that offers it (``run`` in its
+        ``actions``). This is the run a project's viewers may start, where
+        its owner lets them (sharing.py)."""
+        view = ctx.ws.graph.views.get(name)
+        if view is None:
+            raise HTTPException(404, f"no view {name}")
+        if "run" not in view.actions:
+            raise HTTPException(403, f"view {name} offers no runs: its view.json does not list run in actions")
+        nodes = list(dict.fromkeys(view.reads if body.nodes is None else body.nodes))
+        if other := [n for n in nodes if n not in view.reads]:
+            raise HTTPException(403, f"view {name} does not read {', '.join(other)}")
+        return await start_run(ctx.ws, RunAllReq(targets=nodes, params=body.params, wait=body.wait))
 
     @r.get("/views/{name}/data/{node}/export", response_model=None)
     def view_data_export(
