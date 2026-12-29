@@ -313,14 +313,15 @@ export async function share(): Promise<void> {
 }
 
 /**
- * Run read nodes for the parameters the view shows, once the person says
- * yes in the page's dialog: `nodes` (each one the view reads), or with
- * none, those that are missing or stale. Pass `{ refresh: true }` to re-run
+ * Run read nodes for the parameters the view shows, at once: `nodes` (each
+ * one the view reads), or with none, those that are missing or stale. Pass `{ refresh: true }` to re-run
  * the declared target(s) and their required upstream sources even when
  * cached outputs are fresh.
  *
  * Resolves with `{ outcome, started, requestId, params }`: `outcome` is
- * `"started"`, `"declined"`, `"already_fresh"`, or `"already_running"`;
+ * `"started"`, `"already_fresh"`, `"already_running"` (also for the same
+ * request made again before it ends), or `"declined"` (only on a project
+ * that asks before each run);
  * `started` is kept for compatibility; `requestId` is non-null when work
  * started and can be followed with `useRun(requestId)`, `runStatus(requestId)`,
  * `onRun(fn)`, or `waitForRun(requestId)`. Needs `"run"` in `actions` in
