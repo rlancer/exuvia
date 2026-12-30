@@ -255,6 +255,50 @@ It is an alpha whose commands may change, and exuvia's image does not include
 it, so use the Python helper in nodes. Its bars are unadjusted unless you pass
 `--adjustment all`, which the helper does by default.
 
+## Kalshi
+
+Nodes read your Kalshi account with an API key. There is no app to register
+and nothing for a hub's admin to install.
+
+1. In [Kalshi's account settings](https://kalshi.com/account/profile), under
+   **API Keys**, create a key. Either type works. Kalshi shows the private key
+   once, and downloads it as a file.
+2. In the project, open **Settings → Manage variables** and add
+   `KALSHI_API_KEY_ID` (the Key ID) and `KALSHI_PRIVATE_KEY` (all of the
+   private key, with its `BEGIN` and `END` lines), both as secrets.
+
+A key has full access, trading and transfers included, unless it was made with
+fewer [scopes](https://docs.kalshi.com/getting_started/api_keys), and every
+node in the project can read it. The helper needs only `read`, so use a key
+with that scope alone where you can. The helper itself only reads: it sends
+nothing but `GET`, to a Kalshi address that takes no orders.
+
+```python
+import exuvia
+
+@exuvia.node
+def my_positions():
+    from exuvia.connectors import kalshi
+
+    return kalshi.positions()
+```
+
+| Function | Rows |
+| --- | --- |
+| `kalshi.balance()` | one: cash and the value of the positions, in dollars |
+| `kalshi.positions()` | the markets you hold that have not settled |
+| `kalshi.fills(start="2026-01-01", end=None, ticker=None)` | your trades, old ones included |
+| `kalshi.settlements(start=None, end=None, ticker=None)` | how your markets settled, recent ones only |
+| `kalshi.get("/markets", status="open", limit=100)` | any other `GET` of [Kalshi's API](https://docs.kalshi.com/), one page, as it answers |
+
+Columns keep Kalshi's names: `_dollars` is an amount in US dollars and `_fp` a
+number of contracts, both as numbers, and times are in UTC. Market data, such
+as `kalshi.get("/markets")`, needs no key.
+
+The built-in agent has Kalshi's own tools too: its MCP server is on offer under
+**MCP servers** ([Outside MCP servers](agent.md)). Its market tools need no
+sign-in, and it does not use this key.
+
 ## Charles Schwab
 
 1. On a hub, open **Admin → Integrations** and choose **Set up** beside
