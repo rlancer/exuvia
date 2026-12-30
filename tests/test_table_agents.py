@@ -140,7 +140,8 @@ def test_manual_tables_wait_for_apply(lab):  # noqa: F811
     mine = token(lab, ADA)
     until(lambda: ok(lab.page(ADA))["state"]["published"] == 0)
     assert said(tool(lab, mine, edits=[AI]))["state"]["status"] == "waiting"
-    assert said(tool(lab, mine, apply=True))["state"] == {"status": "applied", "revision": 1, "published": 1}
+    st = said(tool(lab, mine, apply=True))["state"]
+    assert (st["status"], st["revision"], st["published"]) == ("applied", 1, 1)
 
 
 def test_a_project_on_ones_own_machine(project):  # noqa: F811

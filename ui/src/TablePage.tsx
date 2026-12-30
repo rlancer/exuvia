@@ -465,7 +465,7 @@ export function EditPane(props: {
 const MOD = /Mac|iPhone|iPad/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "Cmd" : "Ctrl";
 
 /** Whether a value is part of the last change made here, and saved. */
-const isJustSaved = (last: Made | null, l: Line, column: string) => !l.draft && !!last?.rows.some((r) => r.id === l.id && r.columns.includes(column));
+const isJustSaved = (last: Made | null, l: Line, column: string) => !l.draft && !l.row?.by_agent && !!last?.rows.some((r) => r.id === l.id && r.columns.includes(column));
 
 /** Who last changed a row and when, or what is wrong with it as a whole. */
 function Changed({ line: l, onUndo }: { line: Line; onUndo?: () => void }) {

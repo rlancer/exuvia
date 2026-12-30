@@ -683,7 +683,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "2,000: `{key: {column: value}, revision, set: {column: value}, unset: [column], delete: true}`, with the `revision` "
             "read_rows gave (leave it out for a new row); `unset` clears a value, `delete` the whole row. Or `undo`: the revision of "
             "a save to take back. Saved rows are applied a few seconds later; `apply: true` does so now and waits, and is what a "
-            "table with `apply=\"manual\"` needs. Refused if somebody changed a row since."
+            "table with `apply=\"manual\"` needs (`state.updating`: what reads it still runs; `behind`: some of that failed). Refused if somebody changed a row since."
         ),
         "input_schema": {
             "type": "object",
