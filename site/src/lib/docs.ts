@@ -520,6 +520,9 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "views", caption: "The agent writes a view, you change its code by hand, and one line in a node keeps its number current. Then it opens as an app." },
     { video: "ask-why", caption: "Pick a region, ask why it grew, and the agent answers for what you picked: one line in the view's code tells it." },
   ],
+  "view-chat": [
+    { video: "view-chat", caption: "A shop's page with its own assistant: what it answers, the hook and the component behind it, and a viewer asking the owner for it." },
+  ],
   documents: [
     { video: "project-docs", caption: "A README and a plan that link into the graph, a page of your own, and an agent that writes your decisions down." },
   ],
