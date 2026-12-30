@@ -107,7 +107,7 @@ export class ViewTables {
   private async addOne(table: string, e: ViewEdit): Promise<RowOutcome> {
     try {
       const done = await this.of(table).send(newId(), [{ key: e.key, base: 0, set: e.set }]);
-      this.of(table).saver.note(madeOf(done.revision, [e], () => true));
+      this.of(table).saver.note(madeOf(done.revision, [e], (i) => done.rows[i]?.row ?? null));
       return { ok: true, row: done.rows[0]?.row ?? null, revision: done.revision };
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;

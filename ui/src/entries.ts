@@ -3,7 +3,7 @@
  * Shared by the workbench's editor (TablePage.tsx) and the one a view has
  * (views/EditableTable.tsx), so nothing here may need the page or its API.
  */
-import type { EditColumn, Entered, EnteredRow, RowEdit, TableSave, TableState } from "./api";
+import type { EditColumn, Entered, EnteredRow, RowEdit, SavedRow, TableSave, TableState } from "./api";
 
 /** A row's name among the others: its key, whatever order its columns come in. */
 export const rowId = (key: EnteredRow) => JSON.stringify(Object.keys(key).sort().map((k) => [k, key[k]]));
@@ -55,16 +55,48 @@ export function byWhom(who: string | null | undefined, agent: string | boolean |
   return agent ? (who ? `an agent of ${who}` : "an agent") : (who ?? null);
 }
 
-/** A save this person made here: which rows it changed, and in which columns (none named: the row as a whole). */
+/** A save this person made here: which rows it changed, in which columns (none named: the row as a whole), and what it left of each. */
 export interface Made {
   revision: number;
-  rows: { id: string; key: EnteredRow; columns: string[] }[];
+  rows: { id: string; key: EnteredRow; columns: string[]; after: EnteredRow | null; by: string | null }[];
 }
 
-/** What a save made of these edits, `changed` one by one: null when it changed nothing. */
-export function madeOf(revision: number, edits: RowEdit[], changed: (i: number) => boolean): Made | null {
-  const rows = edits.flatMap((e, i) => (changed(i) ? [{ id: rowId(e.key), key: e.key, columns: e.delete ? [] : [...Object.keys(e.set ?? {}), ...(e.unset ?? [])] }] : []));
+/** What a save made of these edits, `saved` for each (`undefined`: unchanged, `null`: deleted): null when it changed nothing. */
+export function madeOf(revision: number, edits: RowEdit[], saved: (i: number) => SavedRow | null | undefined): Made | null {
+  const rows = edits.flatMap((e, i) => {
+    const row = saved(i);
+    return row === undefined
+      ? []
+      : [{ id: rowId(e.key), key: e.key, columns: e.delete ? [] : [...Object.keys(e.set ?? {}), ...(e.unset ?? [])], after: row ? row.values : null, by: row?.updated_by ?? null }];
+  });
   return rows.length ? { revision, rows } : null;
+}
+
+const sameRow = (a: EnteredRow, b: EnteredRow): boolean => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && a[k] === b[k]);
+};
+
+type RowNow = { values: EnteredRow; revision: number; updated_by: string | null; by_agent?: string | boolean | null } | null;
+
+/**
+ * The row's entry in `last`, only while the row is still as that save left it
+ * (including after undoing a later change of this person's own, which gives it a
+ * newer revision with the same values).
+ */
+export function ownChange(last: Made | null, id: string, row: RowNow): Made["rows"][number] | undefined {
+  const r = last?.rows.find((x) => x.id === id);
+  if (!r) return undefined;
+  if (!r.after) return row === null ? r : undefined;
+  if (!row || row.by_agent || row.revision < last!.revision || row.updated_by !== r.by) return undefined;
+  return sameRow(row.values, r.after) ? r : undefined;
+}
+
+/** `last` when none of its rows shown here has changed since; null otherwise, as its Undo would conflict. */
+export function stillOwn(last: Made | null, shown: Iterable<{ id: string; row: RowNow }>): Made | null {
+  if (!last) return null;
+  for (const s of shown) if (last.rows.some((r) => r.id === s.id) && !ownChange(last, s.id, s.row)) return null;
+  return last;
 }
 
 /** The rows of a save, for a person. */
