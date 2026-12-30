@@ -17,7 +17,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { api, apiUrl, hubApi, HUB_PROJECT, type HubListing, type Project } from "./api";
-import { RequestAccess, useAccess } from "./Access";
+import { ChatRequest, RequestAccess, useAccess, useChatRequest } from "./Access";
 import { APP_HOST } from "./appHost";
 import { appSearch, appUrl, paramsOf, projectRoot, type AppFrame } from "./appMode";
 import { Brand, Mark } from "./Brand";
@@ -97,6 +97,9 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
   const [model, setModel] = useState<string | null>(null);
   const asksModel = canChat || (!isAppReader && !!acc?.can_request);
   const [asking, setAsking] = useState(false);
+  // For a viewer the owner has not let chat, Ask opens a request to them instead.
+  const chatRequest = useChatRequest(!!model);
+  const [requesting, setRequesting] = useState(false);
   const asked = useRef(false);
   const corner = useRef<HTMLDivElement>(null);
   const sheet = useMediaQuery("(max-width: 1100px)");
@@ -526,7 +529,15 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
           )}
           <div ref={corner} {...stylex.props(styles.tools, toolsOpen && styles.toolsOpen)} data-view-tools>
             {/* A view with a chat of its own (`ask` in its actions) needs no other. */}
-            {model && canChat && !asking && !view.actions?.includes("ask") && <Button label="Ask" tooltip={`Ask the agent about ${title}`} icon={<IconSpark />} onClick={() => setAsking(true)} xstyle={styles.toolsButton} />}
+            {model && (canChat || chatRequest) && !asking && !view.actions?.includes("ask") && (
+              <Button
+                label="Ask"
+                tooltip={canChat ? `Ask the agent about ${title}` : chatRequest === "sent" ? "You asked the project's owner to let you chat with the agent" : "Chatting with the agent needs a yes from the project's owner"}
+                icon={<IconSpark />}
+                onClick={() => (canChat ? setAsking(true) : setRequesting(true))}
+                xstyle={styles.toolsButton}
+              />
+            )}
             <span {...stylex.props(styles.toolsAt)}>
               <Popover label={`Tools for ${title}`} placement="above" alignment="end" width={360} isOpen={toolsOpen} onOpenChange={setToolsOpen} content={tools}>
                 <IconButton
@@ -565,6 +576,7 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
           </div>
         )}
       </ViewOpenContext.Provider>
+      {requesting && <ChatRequest onClose={() => setRequesting(false)} />}
       <Suspense fallback={null}>
         {sharing && HUB_PROJECT && (
           <ShareDialog project={HUB_PROJECT} name={project.name} self={acc?.user?.uid ?? null} views={views} view={name} onClose={() => setSharing(false)} />

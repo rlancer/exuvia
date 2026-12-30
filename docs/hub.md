@@ -144,7 +144,8 @@ to has no sharing: everyone can do everything.
   page to ask for view or edit access, with a note. A viewer asks from
   **Request access** (in the banner, and in a view's **Tools** when it is
   shown as an app) to run what views offer, to chat with the agent, or for
-  edit access. The owner sees requests on the hub's home page and answers
+  edit access. In a view shown as an app, **Ask** is there for them too, and
+  opens the request for the chat. The owner sees requests on the hub's home page and answers
   them in the Share dialog; letting one viewer run or chat turns it on for
   every viewer of the project.
 - **Email.** With an SMTP relay set up (`EXUVIA_SMTP_URL`, see "Email"

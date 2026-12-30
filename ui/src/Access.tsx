@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, sizeVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
@@ -19,6 +19,7 @@ import { Mark } from "./Brand";
 import { adminProjects, workbenchUrl } from "./hubUrls";
 import { setRunGate } from "./runGate";
 import { notifyError } from "./toast";
+import { AppDialog } from "./ui/AppDialog";
 
 /**
  * What this page may do in its project (exuvia/sharing.py). A viewer reads
@@ -164,34 +165,98 @@ export function askable(a: AccessState, aiOn: boolean): { open: Wanted[]; asked:
   return { open: offered.filter((w) => !asked.includes(w)), asked: offered.filter((w) => asked.includes(w)) };
 }
 
-/** For a viewer: a menu of what they can ask the project's owner for, and what they have asked for. Nothing for anyone else. */
-export function RequestAccess(props: { aiOn: boolean }) {
+// What was asked for since the page opened: the menu, the Ask button and a view's own chat all show it.
+let sent: readonly Wanted[] = [];
+const sentListeners = new Set<() => void>();
+const onSent = (l: () => void) => {
+  sentListeners.add(l);
+  return () => void sentListeners.delete(l);
+};
+
+/** `askable` for who is looking, with what they asked for on this page, and the way to ask the owner; it resolves with whether that was sent. */
+function useAskable(aiOn: boolean) {
   const state = useAccess();
   const showToast = useToast();
-  const [sent, setSent] = useState<Wanted[]>([]);
-  const { open, asked } = askable(state, props.aiOn);
-  if (!open.length && !asked.length) return null;
-  const waiting = [...asked, ...sent];
-  const ask = async (what: Wanted) => {
+  const now = useSyncExternalStore(onSent, () => sent);
+  const { open, asked } = askable(state, aiOn);
+  const ask = async (what: Wanted): Promise<boolean> => {
     try {
       await (what === "editor" ? sharingApi.request(HUB_PROJECT!, { role: "editor" }) : sharingApi.requestOption(HUB_PROJECT!, what));
-      setSent((s) => [...s, what]);
-      void showToast({ body: `Request sent to ${ownerName(state.access)}.`, type: "info", isAutoHide: true, autoHideDuration: 4000 });
     } catch (e) {
       notifyError("Couldn't send the request", e);
+      return false;
     }
+    sent = [...sent, what];
+    sentListeners.forEach((l) => l());
+    void showToast({ body: `Request sent to ${ownerName(state.access)}.`, type: "info", isAutoHide: true, autoHideDuration: 4000 });
+    return true;
   };
+  return { open: open.filter((w) => !now.includes(w)), asked: [...asked, ...open.filter((w) => now.includes(w))], ask };
+}
+
+/** Where someone who can't chat with the agent stands: they can ask the owner (`open`), have asked (`sent`), or neither (null). */
+export function useChatRequest(aiOn: boolean): "open" | "sent" | null {
+  const { open, asked } = useAskable(aiOn);
+  return open.includes("chat") ? "open" : asked.includes("chat") ? "sent" : null;
+}
+
+/** What Ask opens for a viewer the owner has not let chat: what it takes, and a button that asks the owner for it. */
+export function ChatRequest(props: { onClose: () => void }) {
+  const { access } = useAccess();
+  const { asked, ask } = useAskable(true);
+  const [busy, setBusy] = useState(false);
+  const isSent = asked.includes("chat");
+  const owner = access?.owner?.name ?? "The project's owner";
+  return (
+    <AppDialog
+      title="Chat with the agent"
+      width={440}
+      onClose={props.onClose}
+      footer={
+        isSent ? (
+          <Button label="Close" onClick={props.onClose} />
+        ) : (
+          <>
+            <Button variant="ghost" label="Cancel" onClick={props.onClose} />
+            <Button
+              variant="primary"
+              label="Send request"
+              isDisabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                if (await ask("chat")) props.onClose();
+                else setBusy(false);
+              }}
+            />
+          </>
+        )
+      }
+    >
+      <Text>
+        {isSent
+          ? `You asked ${ownerName(access)} to let viewers chat. Once they have, reload this page to start.`
+          : `${owner} hasn't let viewers of this project chat with the agent. You can ask them to. The agent answers questions about the data and the code, and changes nothing.`}
+      </Text>
+    </AppDialog>
+  );
+}
+
+/** For a viewer: a menu of what they can ask the project's owner for, and what they have asked for. Nothing for anyone else. */
+export function RequestAccess(props: { aiOn: boolean }) {
+  const { access } = useAccess();
+  const { open, asked, ask } = useAskable(props.aiOn);
+  if (!open.length && !asked.length) return null;
   return (
     <DropdownMenu
       button={{ label: "Request access", size: "sm", variant: "secondary" }}
       alignment="end"
       menuWidth={280}
       items={WANTED.filter((w) => open.includes(w.value) || asked.includes(w.value)).map((w) => {
-        const isAsked = waiting.includes(w.value);
+        const isAsked = asked.includes(w.value);
         return {
           id: w.value,
           label: w.label,
-          description: isAsked ? `Requested from ${ownerName(state.access)}` : w.description,
+          description: isAsked ? `Requested from ${ownerName(access)}` : w.description,
           isDisabled: isAsked,
           onClick: () => void ask(w.value),
         };

@@ -110,6 +110,7 @@ export type Method =
   | "action"
   | "askStop"
   | "askReset"
+  | "askRequest"
   | EditMethod
   | ActionKind;
 
@@ -256,6 +257,8 @@ export interface ViewSession {
   address: string;
   /** Whether each action would be done here now: the view declares it, this person may, and this surface offers it. */
   actions: Record<ActionKind, boolean>;
+  /** For a view with a chat (`ask`), someone who may not use it: they can ask the project's owner for it (`open`), or have (`sent`). Else null. */
+  chatRequest: "open" | "sent" | null;
 }
 
 export const NO_ACTIONS: Record<ActionKind, boolean> = {
@@ -533,6 +536,8 @@ export interface RequestArgs {
   ask: { text: string; turn: number };
   askStop: Record<string, never>;
   askReset: Record<string, never>;
+  /** Open the page's request to the owner to let viewers chat. Only from a click. */
+  askRequest: Record<string, never>;
   editable: { table: string } & EditableAsk;
   editableChanges: { table: string; before?: number; key?: EnteredRow };
   /** Save rows as the person looking. Only once they have clicked or typed in the view. */
@@ -576,6 +581,7 @@ export interface ResultOf {
   ask: null;
   askStop: null;
   askReset: null;
+  askRequest: null;
   editable: EditableData;
   editableChanges: EditableChanges;
   /** What became of each, in the order they came. */
@@ -694,6 +700,7 @@ const METHODS: ReadonlySet<string> = new Set<Method>([
   "action",
   "askStop",
   "askReset",
+  "askRequest",
   ...EDIT_METHODS,
   ...ACTION_KINDS,
 ]);
