@@ -92,6 +92,16 @@ export function placed(rows: Read[], key: EnteredRow, row: Read["row"]): Read[] 
   return rows.map((r, i) => (i === at ? { ...r, row } : r));
 }
 
+function mergeMade(a: Made["rows"], b: Made["rows"]): Made["rows"] {
+  const out = [...a];
+  for (const r of b) {
+    const i = out.findIndex((x) => x.id === r.id);
+    if (i < 0) out.push(r);
+    else out[i] = { ...r, columns: [...new Set([...out[i].columns, ...r.columns])] };
+  }
+  return out;
+}
+
 /** The hook, over the runtime's connection to the page; `useVersion` counts what the page says of a table. */
 export function createUseEditable(client: { call: Call; useVersion: (table: string) => number }): (table: string, options?: EditableOptions) => Editable {
   return function useEditable(table, options = {}) {
@@ -162,9 +172,9 @@ export function createUseEditable(client: { call: Call; useVersion: (table: stri
           for (const o of done) if (o.ok) mine.current = Math.max(mine.current, o.revision ?? o.row?.revision ?? 0);
           // Rows saved together are one save, or a few: each is taken back by itself.
           for (const revision of [...new Set(done.flatMap((o) => o.revision ?? []))].sort((a, b) => a - b)) {
-            const m = madeOf(revision, all, (i) => done[i].revision === revision)!;
+            const m = madeOf(revision, all, (i) => (done[i].revision === revision ? done[i].row : undefined))!;
             const same = stack.current.find((x) => x.revision === revision);
-            put(same ? stack.current.map((x) => (x === same ? { revision, rows: [...x.rows, ...m.rows] } : x)) : [...stack.current, m]);
+            put(same ? stack.current.map((x) => (x === same ? { revision, rows: mergeMade(x.rows, m.rows) } : x)) : [...stack.current, m]);
           }
           // A conflict shows what somebody else made of the row, so saving again is over what the person has seen.
           setData((have) => have && { ...have, rows: done.reduce((r, o, i) => (o.ok || o.conflict ? placed(r, all[i].key, o.row) : r), have.rows) });
