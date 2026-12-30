@@ -1,0 +1,20 @@
+// The shared sign-in client, https://auth.exuvia.run/, as a Worker of its own:
+// static files only (public/), with no code at the edge, no analytics and no
+// Worker logs, kept apart from the site and its demos. README.md says what it does.
+//
+// Deployed with the site: `mise run site-deploy`, and from main by
+// .github/workflows/deploy-site.yml.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "exuvia-auth",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./public",
+    // /oauth/callback answers from callback.html, with no redirect on the way.
+    "html_handling": "auto-trailing-slash"
+  },
+  "routes": [{ "pattern": "auth.exuvia.run", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false }
+}

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Confirm sign-in: exuvia</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/start.js"></script>
+  </head>
+  <body>
+    <main>
+      <div id="ask" hidden>
+        <h1>Connect <span id="provider"></span> to this exuvia?</h1>
+        <p id="where"></p>
+        <p id="hub" class="hub"></p>
+        <p>
+          will be able to use your <span id="owner"></span> account (<strong id="account"></strong>), as far as you allow
+          on the next page.
+        </p>
+        <p id="warning" class="warning" hidden></p>
+        <p>
+          Continue only if you just pressed <strong>Sign in</strong> there and trust whoever runs it. If someone sent you
+          this link, close this page.
+        </p>
+        <button id="continue" type="button" disabled>Continue</button>
+      </div>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <noscript><p class="problem">This page needs JavaScript.</p></noscript>
+    </main>
+  </body>
+</html>
