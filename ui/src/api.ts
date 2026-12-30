@@ -590,7 +590,7 @@ export interface ProjectView {
   edits?: string[];
   /** The project documents it shows the text of (`useDoc`), by short name: `README`, `plan`. */
   docs?: string[];
-  /** What it may ask the page to do (`copyLink`, `share`, `run`, `openExternal`, `connect`, or `action:<name>`): `actions` in its view.json. */
+  /** What it may ask the page to do (`copyLink`, `share`, `run`, `openExternal`, `connect`, `ask`, or `action:<name>`): `actions` in its view.json. */
   actions?: ViewActionEntry[];
   /** Pinned on the canvas, rendered live in a card this size; null: a small card under what it reads. */
   canvas?: { width: number; height: number } | null;
@@ -3062,6 +3062,8 @@ export interface AgentMessage {
   session_id: string | null;
   selected: string | null;
   view: OnScreen | null;
+  /** Asked in `view` itself, in a chat of its own (views/agentChat.ts): the turn only reads. */
+  in_view?: boolean;
 }
 
 /** POST + read an SSE body (EventSource only does GET). */

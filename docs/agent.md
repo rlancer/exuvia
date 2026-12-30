@@ -75,7 +75,8 @@ high?" is answered for what is filtered. The box above the message names the
 view; take it away to ask about something else. What is on screen is read when
 you send, and nothing is sent until you do. A view shown as an app has an
 **Ask** button that opens the same chat beside it, for people who can use the
-agent, on a server with a model set up.
+agent, on a server with a model set up. A view can also have
+[a chat of its own](view-chat.md), in its own design, which only reads.
 
 **Who can use it.** On a hub that shares projects, a project's editors, and
 its viewers where the owner lets them

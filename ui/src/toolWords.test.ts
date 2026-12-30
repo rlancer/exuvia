@@ -10,6 +10,7 @@ describe("the agent's steps in words", () => {
     expect(toolLabel(step("write_node", { input: { name: "prices", lines: 24 }, ok: true }))).toBe("wrote prices · 24 lines");
     expect(toolLabel(step("read_node", { input: { name: "prices" } }))).toBe("reading prices");
     expect(toolLabel(step("list_nodes"))).toBe("looking at the graph");
+    expect(toolLabel(step("read"))).toBe("looking at the project");
     expect(toolLabel(step("list_nodes", { ok: true }))).toBe("looked at the graph");
   });
 

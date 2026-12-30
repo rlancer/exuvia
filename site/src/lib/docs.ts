@@ -186,6 +186,12 @@ const PAGES: PageSpec[] = [
     summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files, sandboxed and read-only, with links into the project, actions it can ask for, and the agent checking how it renders.",
   },
   {
+    slug: "view-chat",
+    group: "Building apps",
+    source: { doc: "view-chat.md" },
+    summary: "Give a view a chat with the agent that is part of its own design: useAgent() has the messages and a way to ask, answers come with charts and tables, and it only reads, whoever asks.",
+  },
+  {
     slug: "publish-views",
     group: "Building apps",
     source: { doc: "publish-views.md" },

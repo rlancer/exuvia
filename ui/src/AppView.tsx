@@ -525,7 +525,8 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
             </div>
           )}
           <div ref={corner} {...stylex.props(styles.tools, toolsOpen && styles.toolsOpen)} data-view-tools>
-            {model && canChat && !asking && <Button label="Ask" tooltip={`Ask the agent about ${title}`} icon={<IconSpark />} onClick={() => setAsking(true)} xstyle={styles.toolsButton} />}
+            {/* A view with a chat of its own (`ask` in its actions) needs no other. */}
+            {model && canChat && !asking && !view.actions?.includes("ask") && <Button label="Ask" tooltip={`Ask the agent about ${title}`} icon={<IconSpark />} onClick={() => setAsking(true)} xstyle={styles.toolsButton} />}
             <span {...stylex.props(styles.toolsAt)}>
               <Popover label={`Tools for ${title}`} placement="above" alignment="end" width={360} isOpen={toolsOpen} onOpenChange={setToolsOpen} content={tools}>
                 <IconButton

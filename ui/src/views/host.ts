@@ -20,6 +20,7 @@ import {
   isToHost,
   type ActionKind,
   type AgentContext,
+  type AgentNews,
   type CompiledBundle,
   type ConsoleMessage,
   type ErrorPhase,
@@ -182,6 +183,8 @@ export interface PageActions {
   connect?: (id: string) => Promise<ResultOf["connect"]>;
   /** Ask the person to confirm and run a declared project action (`actions/<name>.py`) in trusted host UI. */
   action?: (req: PageActionRequest) => Promise<ResultOf["action"]>;
+  /** The view's own chat with the agent (agentChat.ts). */
+  agent?: { ask: (turn: number, text: string) => Promise<void>; stop: () => void; reset: () => void };
   /** The editable tables of the view, read and saved as the person looking (tables.ts). */
   tables?: Pick<ViewTables, "read" | "changes" | "save" | "undo" | "apply">;
 }
@@ -360,6 +363,11 @@ export class ViewBridge {
     this.post({ type: "runUpdate", run });
   }
 
+  /** What came of a message the view sent the agent (`useAgent`). */
+  tellAgent(turn: number, news: AgentNews): void {
+    this.post({ type: "agent", turn, news });
+  }
+
   /** Who is looking, or what the view may ask for, changed (`useSession`). */
   setSession(session: ViewSession): void {
     if (JSON.stringify(session) === JSON.stringify(this.session)) return;
@@ -524,7 +532,8 @@ export class ViewBridge {
       case "share":
       case "run":
       case "openExternal":
-      case "connect": {
+      case "connect":
+      case "ask": {
         const kind = method as ActionKind;
         const refused = actionRefusal(this.view, kind);
         if (refused) throw new Error(refused);
@@ -545,6 +554,13 @@ export class ViewBridge {
           }
           return this.opts.act.openExternal({ url: ext.url, node: ext.node, column: ext.column, params: this.params.params });
         }
+        if (kind === "ask") {
+          if (source) throw new Error(source.fixed);
+          if (!this.opts.act.agent) throw new Error("The agent can't be asked on this page.");
+          const { turn, text } = args as RequestArgs["ask"];
+          await this.opts.act.agent.ask(turn, text);
+          return null;
+        }
         if (kind === "connect") {
           if (source) throw new Error(source.fixed);
           if (!this.opts.act.connect) throw new Error("Integrations are not enabled on this page.");
@@ -562,6 +578,14 @@ export class ViewBridge {
         // Even with nothing to run, the page says whether this person may: the answer doesn't depend on the data's state.
         const { nodes, emptyReason } = selectNodesToRun(this.view, asked, refresh);
         return this.opts.act.run({ nodes, params: this.params.params, refresh, emptyReason });
+      }
+      case "askStop":
+      case "askReset": {
+        const refused = actionRefusal(this.view, "ask");
+        if (refused) throw new Error(refused);
+        if (method === "askStop") this.opts.act.agent?.stop();
+        else this.opts.act.agent?.reset();
+        return null;
       }
       case "editable":
       case "editableChanges":

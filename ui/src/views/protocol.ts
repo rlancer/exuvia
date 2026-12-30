@@ -15,12 +15,13 @@
  *   iframe → host   ready                       runtime loaded, send the view
  *   host → iframe   load {view, params, dark, refreshing, session}   compile `view.entry` and render it
  *   iframe → host   request {id, method, args}  table | json | query | params | setParams | download | doc | open
- *                                               | copyLink | share | run (the view's actions)
+ *                                               | copyLink | share | run | ask (the view's actions)
  *                                               | editable | editableChanges | saveRows | undoRows | applyRows (the tables in `edits`)
  *   host → iframe   response {id, ok, ...}      the answer (Arrow bytes are transferred)
  *   host → iframe   changed {nodes, params}     outputs the view reads were replaced
  *   host → iframe   refreshing {nodes}          read nodes being re-run (live nodes, as the view opens)
  *   host → iframe   runUpdate {run}             status and progress of a tracked `run()` request
+ *   host → iframe   agent {turn, news}          the agent's answer to an `ask`, as it comes
  *   host → iframe   tables {tables}             somebody changed these editable tables, or an edit was applied
  *   host → iframe   theme {dark}
  *   host → iframe   session {session}           who is looking, where, and what the view may ask for
@@ -107,6 +108,8 @@ export type Method =
   | "fileDownload"
   | "integrations"
   | "action"
+  | "askStop"
+  | "askReset"
   | EditMethod
   | ActionKind;
 
@@ -193,8 +196,8 @@ export interface SearchResult<T = Record<string, unknown>> {
  * clipboard, opens its own dialog), only after a click in the view, and
  * only for someone allowed to: the view itself changes nothing.
  */
-export type ActionKind = "copyLink" | "share" | "run" | "openExternal" | "connect";
-export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run", "openExternal", "connect"];
+export type ActionKind = "copyLink" | "share" | "run" | "openExternal" | "connect" | "ask";
+export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run", "openExternal", "connect", "ask"];
 /** An entry in `view.json`'s `actions` list: a built-in page action or `"action:<name>"` for a declared project action. */
 export type ViewActionEntry = ActionKind | `action:${string}`;
 
@@ -261,7 +264,48 @@ export const NO_ACTIONS: Record<ActionKind, boolean> = {
   run: false,
   openExternal: false,
   connect: false,
+  ask: false,
 };
+
+/** A chart or a table in the agent's answer, with its rows. */
+export interface AgentFigure {
+  id: string;
+  title: string;
+  /** The query it was made with. */
+  sql: string;
+  /** A Vega-Lite spec without its data, which is `rows`; null for a table. */
+  chart: Record<string, unknown> | null;
+  columns: { name: string; type: string }[];
+  rows: Record<string, unknown>[];
+  /** There are more rows than these. */
+  truncated: boolean;
+  /** Why its rows could not be read, if so. */
+  error: string | null;
+}
+
+/** One thing in the agent's answer: words (Markdown), or a figure. */
+export type AgentPart = { type: "text"; text: string } | { type: "figure"; figure: AgentFigure };
+
+/** A message of a view's chat with the agent (`useAgent`). */
+export interface AgentMessage {
+  id: string;
+  role: "user" | "agent";
+  /** All its words, as Markdown. */
+  text: string;
+  /** Its words and figures, in order. */
+  parts: AgentPart[];
+  /** `working` until the answer is whole; `stopped` and `failed` keep what came before. */
+  status: "working" | "done" | "stopped" | "failed";
+  /** Why it failed, or could not be asked. */
+  error: string | null;
+}
+
+/** What the page tells a view of the answer to a message. `step`: what the agent is doing, null when it is thinking or writing. */
+export type AgentNews =
+  | { type: "text"; text: string }
+  | { type: "step"; text: string | null }
+  | { type: "figure"; figure: AgentFigure }
+  | { type: "end"; status: "done" | "stopped" | "failed"; error: string | null };
 
 /** What a view says is chosen or shown in it, for the agent (`useAgentContext`): JSON values by name. */
 export type AgentContext = Record<string, unknown>;
@@ -485,6 +529,10 @@ export interface RequestArgs {
   connect: { id: string };
   /** Invoke a declared project action (`actions/<name>.py`) after trusted host confirmation (requires `"action:<name>"` in `actions`). */
   action: { name: string; args?: Record<string, unknown> };
+  /** Ask the agent, in the view's own chat; `turn` is the frame's number for the answer, told in `agent` messages. */
+  ask: { text: string; turn: number };
+  askStop: Record<string, never>;
+  askReset: Record<string, never>;
   editable: { table: string } & EditableAsk;
   editableChanges: { table: string; before?: number; key?: EnteredRow };
   /** Save rows as the person looking. Only once they have clicked or typed in the view. */
@@ -525,6 +573,9 @@ export interface ResultOf {
   integrations: ViewIntegration[];
   connect: ConnectResult;
   action: ActionResult;
+  ask: null;
+  askStop: null;
+  askReset: null;
   editable: EditableData;
   editableChanges: EditableChanges;
   /** What became of each, in the order they came. */
@@ -614,6 +665,7 @@ export type ToFrame =
   | { channel: typeof CHANNEL; type: "changed"; nodes: string[]; params: ParamsState }
   | { channel: typeof CHANNEL; type: "refreshing"; nodes: string[] }
   | { channel: typeof CHANNEL; type: "runUpdate"; run: RunRequest }
+  | { channel: typeof CHANNEL; type: "agent"; turn: number; news: AgentNews }
   | { channel: typeof CHANNEL; type: "tables"; tables: string[] }
   | { channel: typeof CHANNEL; type: "theme"; dark: boolean }
   | { channel: typeof CHANNEL; type: "session"; session: ViewSession }
@@ -640,6 +692,8 @@ const METHODS: ReadonlySet<string> = new Set<Method>([
   "fileDownload",
   "integrations",
   "action",
+  "askStop",
+  "askReset",
   ...EDIT_METHODS,
   ...ACTION_KINDS,
 ]);
@@ -719,6 +773,7 @@ export function isToHost(data: unknown): data is ToHost {
           (a.node === undefined || typeof a.node === "string") &&
           (a.column === undefined || typeof a.column === "string")
         );
+      if (d.method === "ask") return typeof a.text === "string" && isCount(a.turn);
       if (d.method === "connect") return typeof a.id === "string" && a.id.trim().length > 0;
       if (d.method === "fileMeta") return typeof a.id === "string" && a.id.trim().length > 0;
       if (d.method === "filePreview" || d.method === "fileBytes" || d.method === "fileDownload")
@@ -743,5 +798,5 @@ export function isToHost(data: unknown): data is ToHost {
 }
 
 export function isToFrame(data: unknown): data is ToFrame {
-  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "runUpdate", "tables", "theme", "session", "script"].includes(data.type);
+  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "runUpdate", "agent", "tables", "theme", "session", "script"].includes(data.type);
 }

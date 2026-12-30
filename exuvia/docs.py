@@ -62,6 +62,7 @@ ORDER: tuple[str, ...] = (
     "environment.md",
     "canvas.md",
     "views.md",
+    "view-chat.md",
     "publish-views.md",
     "live-nodes.md",
     "documents.md",

@@ -128,7 +128,8 @@ to has no sharing: everyone can do everything.
   - **Chat with the agent.** A viewer's chat has the agent's
     [read-only tools](agent.md) alone, so it answers from the project and
     changes nothing, runs nothing and reaches no MCP server. It spends the
-    hub's model account, as an editor's does.
+    hub's model account, as an editor's does. It also opens the
+    [chats that views have](view-chat.md) to them.
 
   Both are for people who are signed in and can view the project: never for
   a share link, nor for someone given a single published app.

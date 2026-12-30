@@ -12,6 +12,10 @@ import {
   NO_ACTIONS,
   openTarget,
   type AgentContext,
+  type AgentFigure,
+  type AgentMessage,
+  type AgentNews,
+  type AgentPart,
   type ActionOutcome,
   type ActionResult,
   type ConnectOutcome,
@@ -54,12 +58,16 @@ import { createDocumentViewer, registerDocumentRenderer, resolveFileId } from ".
 
 import { createUseEditable, type Editable, type EditableOptions, type EditableRow, type RowRef } from "./editable";
 import { createEditableTable, type EditableTableProps } from "./EditableTable";
+import { createAgentAnswer, type DrawChart } from "./AgentAnswer";
 import type { RowOutcome } from "./protocol";
 
 export { registerDocumentRenderer };
 
 export type {
   AgentContext,
+  AgentFigure,
+  AgentMessage,
+  AgentPart,
   ActionOutcome,
   ActionResult,
   ConnectOutcome,
@@ -114,6 +122,8 @@ interface State {
   refreshing: string[];
   /** Tracked `run()` requests by requestId. */
   runs: Record<string, RunRequest>;
+  /** The view's chat with the agent (`useAgent`); `step`: what the agent is doing. */
+  agent: { messages: AgentMessage[]; busy: boolean; step: string | null };
   session: ViewSession;
 }
 
@@ -149,6 +159,12 @@ function tellContext(): void {
   });
 }
 
+const NO_CHAT: State["agent"] = { messages: [], busy: false, step: null };
+let turns = 0;
+/** Who waits for the answer to a message, by its turn. */
+const answers = new Map<number, (m: AgentMessage) => void>();
+let drawChart: DrawChart = () => Promise.reject(new Error("The view runtime is not connected."));
+
 let call: Call = () => Promise.reject(new Error("The view runtime is not connected."));
 let state: State = {
   view: { name: "", title: "", reads: [], edits: [], docs: [], actions: [] },
@@ -159,6 +175,7 @@ let state: State = {
   integrationsVersion: 0,
   refreshing: [],
   runs: {},
+  agent: NO_CHAT,
   session: NO_SESSION,
 };
 const listeners = new Set<() => void>();
@@ -186,8 +203,32 @@ export const internal = {
       integrationsVersion: 0,
       refreshing,
       runs: {},
+      agent: NO_CHAT,
       session,
     });
+  },
+  /** How a chart in the agent's answer is drawn: the runtime's `vega-embed`. */
+  draws(fn: DrawChart) {
+    drawChart = fn;
+  },
+  /** What the page says of the answer to message `turn`. */
+  agentNews(turn: number, news: AgentNews) {
+    const id = `a${turn}`;
+    const was = state.agent.messages.find((m) => m.id === id);
+    if (!was || was.status !== "working") return;
+    const now = heard(was, news);
+    const ended = news.type === "end";
+    set({
+      agent: {
+        messages: state.agent.messages.map((m) => (m.id === id ? now : m)),
+        busy: !ended,
+        step: news.type === "step" ? news.text : null,
+      },
+    });
+    if (ended) {
+      answers.get(turn)?.(now);
+      answers.delete(turn);
+    }
   },
   session(session: ViewSession) {
     set({ session });
@@ -221,6 +262,26 @@ export const internal = {
     set({ dark });
   },
 };
+
+/** An answer with one more thing in it. Words that follow a step or a figure begin a paragraph of their own. */
+function heard(m: AgentMessage, news: AgentNews): AgentMessage {
+  switch (news.type) {
+    case "text": {
+      const last = m.parts[m.parts.length - 1];
+      const parts: AgentPart[] =
+        last?.type === "text" ? [...m.parts.slice(0, -1), { type: "text", text: last.text + news.text }] : [...m.parts, { type: "text", text: news.text }];
+      return { ...m, parts, text: wordsOf(parts) };
+    }
+    case "figure":
+      return { ...m, parts: [...m.parts, { type: "figure", figure: news.figure }] };
+    case "end":
+      return { ...m, parts: m.parts.filter((p) => p.type !== "text" || p.text.trim()), status: news.status, error: news.error };
+    case "step":
+      return news.text && m.parts[m.parts.length - 1]?.type === "text" && m.text ? { ...m, parts: [...m.parts, { type: "text", text: "" }] } : m;
+  }
+}
+
+const wordsOf = (parts: AgentPart[]) => parts.flatMap((p) => (p.type === "text" ? [p.text.trim()] : [])).filter(Boolean).join("\n\n");
 
 // -- plain calls ------------------------------------------------------------------
 
@@ -388,6 +449,45 @@ export function waitForRun(requestId: string): Promise<RunRequest> {
   });
 }
 
+/**
+ * Ask the agent about the view, in a chat of the view's own: it answers for
+ * the parameters the view shows and what `useAgentContext` says, and
+ * remembers what was asked here before (until `resetAgent()`). Resolves with
+ * the whole answer; `useAgent()` has it as it comes. One that fails or can't
+ * be asked is a message too, with `status` "failed" and why in `error`.
+ *
+ * It only reads, whoever is looking: it can change nothing and run nothing.
+ * Needs `"ask"` in `actions` in the view.json, a click (or Enter in a form),
+ * and someone who may chat with the project's agent (`session().actions.ask`).
+ */
+export async function ask(text: string): Promise<AgentMessage> {
+  if (state.agent.busy) throw new Error("The agent is still answering: wait for it, or call stop().");
+  const words = String(text ?? "").trim();
+  if (!words) throw new TypeError("ask(text) needs something to ask.");
+  const turn = ++turns;
+  const mine: AgentMessage = { id: `u${turn}`, role: "user", text: words, parts: [{ type: "text", text: words }], status: "done", error: null };
+  const theirs: AgentMessage = { id: `a${turn}`, role: "agent", text: "", parts: [], status: "working", error: null };
+  set({ agent: { messages: [...state.agent.messages, mine, theirs], busy: true, step: null } });
+  const answer = new Promise<AgentMessage>((resolve) => answers.set(turn, resolve));
+  call("ask", { text: words, turn }).catch((e: unknown) =>
+    internal.agentNews(turn, { type: "end", status: "failed", error: e instanceof Error ? e.message : String(e) }),
+  );
+  return answer;
+}
+
+/** Stop the answer the agent is writing: it keeps what came so far, with `status` "stopped". */
+export async function stopAgent(): Promise<void> {
+  if (state.agent.busy) await call("askStop", {});
+}
+
+/** Forget the view's chat and begin a new one. */
+export async function resetAgent(): Promise<void> {
+  const left = [...answers.keys()];
+  await call("askReset", {});
+  for (const turn of left) internal.agentNews(turn, { type: "end", status: "stopped", error: null });
+  set({ agent: NO_CHAT });
+}
+
 /** The run parameters the view is showing, and the declared ones. */
 export function getParams(): ParamsState {
   return state.params;
@@ -550,6 +650,32 @@ export function useAgentContext(context: AgentContext | null): void {
   }, [id, said]);
 }
 
+/** The view's own chat with the agent, for it to draw as it likes. */
+export interface Agent {
+  /** Whether this person can ask here now: the view declares `"ask"`, they may chat, and there is a model. */
+  available: boolean;
+  /** What was asked and answered, oldest first; the last one grows while the agent answers. */
+  messages: AgentMessage[];
+  /** The agent is answering. */
+  busy: boolean;
+  /** What it is doing ("querying the data"); null while it thinks or writes. */
+  step: string | null;
+  ask: (text: string) => Promise<AgentMessage>;
+  stop: () => Promise<void>;
+  reset: () => Promise<void>;
+}
+
+/**
+ * A chat with the project's agent that is part of the view: `const chat =
+ * useAgent()`, then `chat.ask("Why did costs rise?")` from a click and
+ * `chat.messages` drawn your way (`<AgentAnswer message={m} />` draws one:
+ * its Markdown, charts and tables). See `ask` for what it can do and who for.
+ */
+export function useAgent(): Agent {
+  const s = useStore();
+  return { available: s.session.actions.ask, ...s.agent, ask, stop: stopAgent, reset: resetAgent };
+}
+
 /** The view's name, title, reads, edits, docs and actions. */
 export function useView(): State["view"] {
   return useStore().view;
@@ -688,6 +814,9 @@ export const useEditable = createUseEditable({
 
 /** The ready-made editor of an editable table: `<EditableTable table="theme_notes" />`. */
 export const EditableTable = createEditableTable(useEditable);
+
+/** An answer of the agent's (`useAgent`) in the view's own colours: its Markdown, charts and tables. `<AgentAnswer message={m} />` */
+export const AgentAnswer = createAgentAnswer({ draw: (el, spec) => drawChart(el, spec), useDark });
 
 /** Metadata for a versioned source file produced by a declared read node (#737). */
 export function fileMeta(file: SourceFileRef): Promise<SourceFileMeta> {

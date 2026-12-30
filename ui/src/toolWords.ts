@@ -41,6 +41,9 @@ const WHOLE: Record<string, [string, string]> = {
   describe_project: ["describing the project", "described the project"],
   version: ["checking the exuvia version", "checked the exuvia version"],
   guide: ["reading the guide", "read the guide"],
+  // The compact agent's two tools (exuvia/guide.py), when what they were to call was left out.
+  read: ["looking at the project", "looked at the project"],
+  write: ["changing the project", "changed the project"],
   ask: ["asking you something", "asked you something"],
 };
 
