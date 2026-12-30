@@ -1329,7 +1329,7 @@ def test_editors_see_what_the_hub_could_install_and_nothing_of_its_setup(tmp_pat
         seen = client.get(url, headers=BOB)
         assert seen.json()["can_install"] is False
         assert {"id": "globex", "name": "Globex", "description": "Orders."} in seen.json()["plugins"]
-        assert {"alpaca", "bigquery", "moomoo", "schwab"} <= {p["id"] for p in seen.json()["plugins"]}
+        assert {"bigquery", "moomoo", "schwab"} <= {p["id"] for p in seen.json()["plugins"]}
         assert "gateway.internal" not in seen.text and "client_id" not in seen.text
 
         # Installed: it is among the project's integrations instead.
@@ -1379,7 +1379,7 @@ def test_agent_setup_manifest_and_bundled_plugins() -> None:
     and custom manifests preserve config.agent_setup through validation and export."""
     bundled = integrations.discover_plugins()
     client_plugins = [p for p in bundled if p["needs_client_id"]]
-    assert {p["id"] for p in client_plugins} >= {"alpaca", "bigquery", "google_sheets", "schwab"}
+    assert {p["id"] for p in client_plugins} >= {"bigquery", "google_sheets", "schwab"}
     for plugin in client_plugins:
         prompt = plugin["config"].get("agent_setup", "")
         assert "browser automation" in prompt.lower(), plugin["id"]

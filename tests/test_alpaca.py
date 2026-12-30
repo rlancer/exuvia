@@ -1,4 +1,4 @@
-"""Alpaca Connect, historical bars and the example's next-open accounting."""
+"""Historical Alpaca bars and the example's next-open accounting."""
 
 import asyncio
 import json
@@ -8,7 +8,6 @@ import socket
 import threading
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pandas as pd
@@ -21,69 +20,21 @@ from exuvia import render
 from exuvia.connectors import alpaca
 from exuvia.mail import view_link
 from exuvia.view_bundle import bundle_view_sources
-from tests.test_integrations import ALICE, _make_hub
 from tests.test_render import UI, chrome  # noqa: F401 - the fixture
-
-
-def test_alpaca_project_oauth(tmp_path, monkeypatch):
-    _, client = _make_hub(tmp_path, monkeypatch)
-    callback = "https://hub.example.test/api/integrations/alpaca/callback"
-
-    def exchange(req):
-        assert str(req.url) == "https://api.alpaca.markets/oauth/token"
-        assert parse_qs(req.content.decode()) == {
-            "grant_type": ["authorization_code"],
-            "client_id": ["client"],
-            "client_secret": ["secret"],
-            "code": ["code"],
-            "redirect_uri": [callback],
-        }
-        return httpx.Response(
-            200, json={"access_token": "private-token", "token_type": "bearer", "scope": "data"}
-        )
-
-    real = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(exchange)))
-    with client:
-        assert client.post("/api/projects", headers=ALICE, json={"id": "p1", "name": "P1"}).is_success
-        result = client.post(
-            "/api/admin/integrations/install",
-            headers=ALICE,
-            json={
-                "plugin": "alpaca",
-                "client_id": "client",
-                "client_secret": "secret",
-            },
-        )
-        assert result.is_success, result.text
-        url = client.post("/api/projects/p1/integrations/alpaca/start", headers=ALICE).json()["url"]
-        assert url.startswith("https://app.alpaca.markets/oauth/authorize?")
-        query = parse_qs(urlsplit(url).query)
-        assert query["scope"] == ["data"]
-        assert query["redirect_uri"] == [callback]
-        assert "code_challenge" not in query
-        cb = client.get(
-            "/api/integrations/alpaca/callback",
-            headers=ALICE,
-            params={"code": "code", "state": query["state"][0]},
-        )
-        assert "Connected Alpaca" in cb.text
-        listing = client.get("/api/projects/p1/integrations", headers=ALICE)
-        assert "private-token" not in listing.text
-        assert listing.json()[0]["connected"]
-        assert listing.json()[0]["env_var"] == "ALPACA_ACCESS_TOKEN"
 
 
 def mock_api(monkeypatch, handler):
     real = httpx.Client
     monkeypatch.setattr(httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
-    monkeypatch.setenv("ALPACA_ACCESS_TOKEN", "private-token")
+    monkeypatch.setenv("ALPACA_API_KEY", "key")
+    monkeypatch.setenv("ALPACA_SECRET_KEY", "secret")
 
 
 def test_stock_pagination(monkeypatch):
     def serve(req):
         assert req.method == "GET" and req.url.path == "/v2/stocks/bars"
-        assert req.headers["Authorization"] == "Bearer private-token"
+        assert req.headers["APCA-API-KEY-ID"] == "key"
+        assert req.headers["APCA-API-SECRET-KEY"] == "secret"
         params = dict(req.url.params)
         cursor = params.pop("page_token", None)
         assert params == dict(
@@ -142,7 +93,7 @@ def test_public_crypto_and_empty_history(monkeypatch):
     def serve(req):
         assert req.url.path == "/v1beta3/crypto/us/bars"
         assert req.url.params["symbols"] == "BTC/USD"
-        assert "authorization" not in req.headers
+        assert not {"authorization", "apca-api-key-id", "apca-api-secret-key"} & set(req.headers)
         assert "feed" not in req.url.params
         return httpx.Response(200, json={"bars": {}, "next_page_token": None})
 
@@ -151,16 +102,31 @@ def test_public_crypto_and_empty_history(monkeypatch):
     assert data.empty and "timestamp" in data and "close" in data
 
 
-def test_no_token(monkeypatch):
-    monkeypatch.delenv("ALPACA_ACCESS_TOKEN", raising=False)
-    with pytest.raises(alpaca.AlpacaError, match="ALPACA_ACCESS_TOKEN"):
+def test_half_a_key_pair_is_refused(monkeypatch):
+    for name in ("ALPACA_ACCESS_TOKEN", "ALPACA_SECRET_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ALPACA_API_KEY", "key")
+    with pytest.raises(alpaca.AlpacaError, match="ALPACA_API_KEY and ALPACA_SECRET_KEY"):
         alpaca.stock_bars("SPY", start="2024-01-01", end="2024-01-02")
+
+
+def test_a_hub_with_the_former_oauth_plugin_keeps_working(monkeypatch):
+    def serve(req):
+        assert req.headers["Authorization"] == "Bearer private-token"
+        assert "apca-api-key-id" not in req.headers
+        return httpx.Response(200, json={"bars": {}, "next_page_token": None})
+
+    mock_api(monkeypatch, serve)
+    monkeypatch.delenv("ALPACA_API_KEY")
+    monkeypatch.delenv("ALPACA_SECRET_KEY")
+    monkeypatch.setenv("ALPACA_ACCESS_TOKEN", "private-token")
+    assert alpaca.stock_bars("SPY", start="2024-01-01", end="2024-01-02").empty
 
 
 @pytest.mark.parametrize(
     "status,body,reason",
     [
-        (401, {}, "Reconnect"),
+        (401, {}, "ALPACA_SECRET_KEY"),
         (403, {}, "15 minutes"),
         (429, {}, "Rate limit"),
         (200, {"bars": {}, "next_page_token": "same"}, "repeated"),

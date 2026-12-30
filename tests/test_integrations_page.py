@@ -100,7 +100,7 @@ ALERT = "(document.querySelector('dialog[open] [role=alert]')?.innerText ?? '')"
 def test_what_can_be_installed_is_on_the_page(page):
     """It was behind Install plugin, and squeezed into a column on a phone."""
     text = page.eval("document.querySelector('main').innerText")
-    for name in ("Alpaca Market Data", "Google BigQuery", "Globex", "Initech"):
+    for name in ("Charles Schwab", "Google BigQuery", "Globex", "Initech"):
         assert name in text
     # What needs an app at the provider first is told apart from what installs as it is.
     assert page.eval(f"!!{named('Set up Globex')} && !!{named('Install Initech')}")

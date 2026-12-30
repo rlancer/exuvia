@@ -20,9 +20,9 @@ Exuvia reuses the saved prices. Set the symbol default in `exuvia.json` to
 
 ## Run SPY or another US stock or ETF
 
-On a hub, [connect Alpaca Market Data](../../docs/data-sources.md#alpaca-market-data)
-to the project. Locally, supply an Alpaca OAuth access token in
-`ALPACA_ACCESS_TOKEN` through your environment. Run `exuvia run examples/alpaca`
+Set `ALPACA_API_KEY` and `ALPACA_SECRET_KEY`, in the project's variables on a
+hub or in your environment locally. A paper account's keys are enough
+([Alpaca](../../docs/data-sources.md#alpaca)). Run `exuvia run examples/alpaca`
 for SPY or add `--param symbol=QQQ`. The source requests adjusted SIP prices
 from 2016 for equities and public bars from 2023 for US crypto pairs.
 Only completed days through yesterday are requested. The scheduled run at
