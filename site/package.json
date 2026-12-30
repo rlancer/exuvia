@@ -7,11 +7,11 @@
     "dev": "astro dev",
     "build": "astro check && astro build",
     "preview": "astro preview",
-    "test": "bun test worker.test.mjs",
+    "test": "bun test worker.test.mjs auth.test.mjs",
     "typecheck": "astro check",
     "capture": "bun tools/capture.mjs",
     "agent-mirror": "AGENT_MIRROR=write astro build",
-    "deploy": "wrangler deploy && wrangler deploy --config redirect/wrangler.jsonc"
+    "deploy": "wrangler deploy && wrangler deploy --config redirect/wrangler.jsonc && wrangler deploy --config auth/wrangler.jsonc"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",

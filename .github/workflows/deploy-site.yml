@@ -3,7 +3,8 @@ name: Deploy exuvia site
 # site/ (landing page + docs portal) → the `exuvia-site` Cloudflare Worker
 # (static assets, site/wrangler.jsonc) on its custom domain,
 # https://exuvia.run/, and site/redirect/ → the `exuvia-redirect` Worker, which
-# sends the old address, https://exuvia.lobster.mp/, there.
+# sends the old address, https://exuvia.lobster.mp/, there, and site/auth/ →
+# the `exuvia-auth` Worker, the shared sign-in client https://auth.exuvia.run/.
 #   main     → production: `wrangler deploy` makes the build live.
 #   branches → `wrangler versions upload`: a version with its own preview URL
 #              on workers.dev (in the job summary) that takes no production
@@ -260,6 +261,10 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: bun run wrangler deploy --config redirect/wrangler.jsonc --message "exuvia redirect ${GITHUB_SHA::7}"
 
+      - name: Deploy the shared sign-in client
+        if: github.ref == 'refs/heads/main'
+        run: bun run wrangler deploy --config auth/wrangler.jsonc --message "exuvia auth ${GITHUB_SHA::7}"
+
       # A new custom domain's certificate can take a little while to issue
       # (curl fails the TLS handshake until it does), so retry.
       - name: Check production
@@ -277,6 +282,9 @@ jobs:
             "$PRODUCTION_URL/demos/sec-research/" \
             "$PRODUCTION_URL/demos/slopdex/badge/ai-built.svg" \
             "$SLOP_URL/" \
+            "https://auth.exuvia.run/start" \
+            "https://auth.exuvia.run/oauth/callback" \
+            "https://auth.exuvia.run/oauth/client.json" \
             "https://exuvia.lobster.mp/docs/getting-started/"; do
             for _ in $(seq 1 24); do
               code=$(curl -sL -o /dev/null -w '%{http_code}' "$url" || true)
