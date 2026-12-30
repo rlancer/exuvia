@@ -1,0 +1,8 @@
+{
+  "title": "Your account",
+  "description": "Add your Kalshi key, then see your balance and what each series has made you.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["account", "positions", "pnl_by_series"],
+  "actions": ["run"]
+}

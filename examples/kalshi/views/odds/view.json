@@ -1,0 +1,7 @@
+{
+  "title": "Do the odds hold up?",
+  "description": "What Kalshi's prices said before the close, and how often they came true. Needs no key.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["calibration", "scores", "settled_markets"]
+}

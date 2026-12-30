@@ -1,0 +1,31 @@
+main { max-width: 860px; margin: auto; padding: clamp(14px, 3vw, 36px); color: var(--text); font-family: var(--sans); }
+h1 { margin: 0 0 6px; font-size: clamp(22px, 4vw, 32px); line-height: 1.2; letter-spacing: -.03em; min-height: 2.4em; text-wrap: balance; }
+h2 { margin: 36px 0 8px; font-size: 17px; }
+p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.switch { display: flex; flex-wrap: wrap; gap: 2px; width: fit-content; margin: 20px 0 16px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+button { cursor: pointer; padding: 8px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: 600 12px var(--sans); }
+button[aria-pressed=true] { background: var(--text); color: var(--bg); }
+.chart { width: 100%; margin-bottom: 8px; }
+svg { display: block; }
+svg text { fill: var(--muted); font: 12px var(--sans); font-variant-numeric: tabular-nums; }
+.grid { stroke: var(--line); }
+.perfect { stroke: var(--muted); stroke-dasharray: 4 4; }
+.point { cursor: pointer; outline: none; }
+.point line { stroke: var(--accent); stroke-width: 2; opacity: .35; }
+.point circle { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+.point.few circle { fill: var(--bg); stroke: var(--accent); }
+.point.picked line { opacity: 1; }
+.point:focus-visible circle { stroke: var(--text); }
+.point rect { fill: transparent; }
+.score { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.score-at { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+.cross { stroke: var(--muted); opacity: .5; }
+details { margin-top: 28px; font-size: 13px; }
+summary { cursor: pointer; font-weight: 600; }
+.table { overflow-x: auto; margin-top: 10px; }
+table { width: 100%; border-collapse: collapse; text-align: right; white-space: nowrap; }
+th, td { padding: 9px 8px; border-bottom: 1px solid var(--line); }
+th { font-weight: 550; }
+th:first-child { text-align: left; }
+thead { color: var(--muted); }
+td { font-variant-numeric: tabular-nums; }

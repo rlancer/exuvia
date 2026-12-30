@@ -281,7 +281,13 @@ KALSHI_PRIVATE_KEY; see https://docs.kalshi.com/getting_started/api_keys
 for how to sign requests.
 ```
 
-Every node in the project can read the key. Market data needs none.
+Every node in the project can read the key. Market data needs none. The
+[Kalshi example](https://github.com/rlancer/exuvia/blob/main/examples/kalshi/README.md)
+does both: it grades how often recent odds came true without a key, and has a
+view that takes you through adding yours and then shows your account.
+Kalshi's [Developer Agreement](https://kalshi.com/developer-agreement) allows its
+API for your own trading and forbids sharing the data without its written
+permission.
 
 ## Charles Schwab
 
