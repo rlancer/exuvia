@@ -24,7 +24,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, AsyncIterator, NamedTuple
 
-from . import asked, auth, datafiles, docs, feedback, folders, shown, timeline
+from . import asked, auth, datafiles, docs, feedback, folders, shown, tables, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
 from .llm import DYNAMIC_SYSTEM_SPLIT, AnthropicProvider, OpenAICompatProvider, Provider, resolve_provider
@@ -42,6 +42,7 @@ from .report import log_tail, node_report
 from .shown import SHOW_NOTE, SHOW_TOOL
 from .locks import LOCKED_TOOLS
 from .sharing import at_least
+from .table_grants import agent_refusal
 from .workspace import VIEW_STEP_ACTIONS, Workspace, acting_as, check_view_steps
 
 MAX_TURNS = 30
@@ -648,6 +649,66 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "read_rows",
+        "read_only": True,
+        "editor_only": True,
+        "handler": "_tool_read_rows",
+        "description": (
+            "Rows of an editable table as saved, beside those of its `rows_from` node, with each row's `revision` (which `edit_rows` "
+            "takes), its columns and choices, whether agents may change it (`agents`) and whether the last save is applied. "
+            "`history: true`: its saves instead, newest first, each with who made it and its rows before and after."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "show": {"type": "string", "enum": ["all", "missing", "entered", "unmatched"],
+                         "description": "missing: nothing entered yet; unmatched: not in the `rows_from` node"},
+                "find": {"type": "string", "description": "rows with these words"},
+                "offset": {"type": "integer", "minimum": 0},
+                "limit": {"type": "integer", "description": "default 100, at most 500"},
+                "history": {"type": "boolean"},
+                "before": {"type": "integer", "description": "with history: saves before this revision"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "edit_rows",
+        "read_only": False,
+        "handler": "_tool_edit_rows",
+        "description": (
+            "Change rows of an editable table that is open to agents (`agents=True` in its code). `edits`, saved all or none, up to "
+            "2,000: `{key: {column: value}, revision, set: {column: value}, unset: [column], delete: true}`, with the `revision` "
+            "read_rows gave (leave it out for a new row); `unset` clears a value, `delete` the whole row. Or `undo`: the revision of "
+            "a save to take back. Saved rows are applied a few seconds later; `apply: true` does so now and waits, and is what a "
+            "table with `apply=\"manual\"` needs (`state.updating`: what reads it still runs; `behind`: some of that failed). Refused if somebody changed a row since."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "key": {"type": "object"}, "revision": {"type": "integer"}, "set": {"type": "object"},
+                            "unset": {"type": "array", "items": {"type": "string"}}, "delete": {"type": "boolean"},
+                        },
+                        "required": ["key"],
+                    },
+                },
+                "undo": {"type": "integer"},
+                "apply": {"type": "boolean"},
+                "request_id": {"type": "string", "description": "8 to 100 characters: sent again with the same edits, nothing is saved twice"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "query_data",
         "read_only": True,
         "handler": "_tool_query_data",
@@ -1122,6 +1183,45 @@ RUNNING_LOG_LINES = 20
 RUN_TEXT_MAX = 20000  # characters of a read_run answer
 RUN_SOURCE_MAX = 8000
 ANSWER_MAX = 12000  # characters of a run_node or query_data answer
+
+
+def _table_row(r: dict[str, Any]) -> dict[str, Any]:
+    """A row of an editable table (tables.page) as read_rows gives it."""
+    out: dict[str, Any] = {"key": r["key"]}
+    if r["source"] is not None:
+        out["source"] = r["source"]
+    if row := r["row"]:
+        by = row["updated_by"] or ("" if row["by_agent"] else None)
+        out |= {"values": {k: v for k, v in row["values"].items() if k not in r["key"]}, "revision": row["revision"]}
+        if by is not None:
+            out["by"] = f"an agent{f' of {by}' if by else ''}" if row["by_agent"] else by
+        if row["problems"]:
+            out["problems"] = row["problems"]
+    return out
+
+
+def _edits_problem(edits: list[dict[str, Any]]) -> str | None:
+    """What is wrong with the shape of edit_rows' ``edits``; the table itself checks the values."""
+    kinds = {"key": (dict, "an object"), "set": (dict, "an object"), "unset": (list, "a list of columns"),
+             "delete": (bool, "true or false"), "revision": (int, "a whole number")}
+    for i, e in enumerate(edits):
+        if extra := sorted(set(e) - set(kinds)):
+            return f"`edits`[{i}] has unexpected {', '.join(extra)}: values go in `set`"
+        if "key" not in e:
+            return f"`edits`[{i}] needs `key`"
+        for field, (kind, word) in kinds.items():
+            v = e.get(field)
+            if v is not None and (not isinstance(v, kind) or (kind is int and (isinstance(v, bool) or v < 0))):
+                return f"`edits`[{i}].{field} is {word}"
+        if any(not isinstance(c, str) for c in e.get("unset") or []):
+            return f"`edits`[{i}].unset is a list of columns"
+        if e.get("delete") and (e.get("set") or e.get("unset")):
+            return f"`edits`[{i}] both deletes the row and changes it"
+    return None
+
+
+def _request_problem(request_id: str | None) -> str | None:
+    return None if request_id is None or 8 <= len(request_id) <= 100 else "`request_id` is 8 to 100 characters"
 
 
 def _leading_rows(rows: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
@@ -1941,7 +2041,7 @@ class Agent:
         if target not in ws.graph.nodes:
             return False, f"no node named {target}", {}
         if ws.graph.nodes[target].editable:
-            return False, f"{target} is an editable table: people enter its rows in the workbench (Data), and it is published by itself. It is never run.", {"node": target}
+            return False, f"{target} is an editable table: its rows are entered in the workbench (Data), or with `edit_rows` where its code opens it to agents, and it is published by itself. It is never run.", {"node": target}
         if ws.graph.nodes[target].push:
             return False, (
                 f"{target} is a push node: its output is uploaded from another machine with "
@@ -1979,6 +2079,73 @@ class Agent:
             return True, _fit(_running_report(ws, target, queued), ANSWER_MAX, CUT_HINTS["read_run"]), {"node": target}
         ok, report = await node_report(ws, target, params, task.result())
         return ok, _report_text(report), {"node": target}
+
+    async def _tool_read_rows(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws, table = self.ws, args["name"]
+        extra = {"node": table}
+        try:
+            if args.get("history"):
+                got = await asyncio.to_thread(tables.changes, ws, table, before=args.get("before"))
+                saves = [{**{k: v for k, v in s.items() if k != "saved_at" and v not in (None, False)}, "saved_at": _utc(s["saved_at"])} for s in got["saves"]]
+                return True, _fit({"saves": saves, "more": got["more"]}, ANSWER_MAX, "earlier ones with `before`"), extra
+            page = await asyncio.to_thread(
+                tables.page, ws, table, offset=args.get("offset") or 0, limit=args.get("limit") or 100, find=args.get("find") or "",
+                show=args.get("show") or "all",
+            )
+        except (KeyError, tables.TableError) as e:
+            return False, str(e.args[0]), extra
+        rows = [_table_row(r) for r in page["rows"]]
+        out = {k: page[k] for k in ("key", "columns", "agents", "apply", "counts", "total", "offset")}
+        out["columns"] = [{k: v for k, v in c.items() if v not in (None, False, "")} for c in page["columns"]]
+        out["state"] = {k: v for k, v in page["state"].items() if k in ("status", "revision", "published", "error", "updating", "behind") and v not in (None, False)}
+        if page["source"]:
+            out["rows_from"] = {k: v for k, v in page["source"].items() if k in ("node", "error") and v}
+        if page["problems"]:
+            out["problems"] = page["problems"]
+        shown = _leading_rows(rows, max(ANSWER_MAX - len(json.dumps(out, default=str)), 2000))
+        if out["offset"] + len(shown) < out["total"] and rows:
+            out["next_offset"] = out["offset"] + len(shown)
+        return True, json.dumps({**out, "rows": shown}, default=str, separators=(",", ":")), extra
+
+    async def _tool_edit_rows(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        """A save by an agent, through the same checks as a person's (tables.save)."""
+        ws, table = self.ws, args["name"]
+        extra = {"node": table}
+        edits, undo, apply = args.get("edits") or [], args.get("undo"), bool(args.get("apply"))
+        if bool(edits) == bool(undo) and not (apply and not edits):
+            return False, "INVALID_INPUT: give `edits`, or `undo`, or `apply: true` alone", extra
+        if problem := _edits_problem(edits) or _request_problem(args.get("request_id")):
+            return False, f"INVALID_INPUT: {problem}", extra
+        request_id = args.get("request_id") or uuid.uuid4().hex
+        try:
+            tables.open_to_agents(table, tables.table(ws, table).editable)
+            if reason := await asyncio.to_thread(agent_refusal, ws, table):
+                raise tables.NotForAgents(reason)
+            out: dict[str, Any] = {}
+            if undo:
+                saved = await asyncio.to_thread(tables.revert, ws, table, undo, request_id=request_id, agent=origin)
+            elif edits:
+                asked = [{"key": e["key"], "base": e.get("revision") or 0, "set": e.get("set") or {}, "unset": e.get("unset") or [],
+                          "delete": bool(e.get("delete"))} for e in edits]
+                saved = await asyncio.to_thread(tables.save, ws, table, asked, request_id=request_id, agent=origin)
+            if undo or edits:
+                ws.tables.saved(table)
+                out = {"revision": saved["revision"], "rows": [{"key": r["key"], "revision": r["row"] and r["row"]["revision"]} for r in saved["rows"]]}
+            if apply:
+                await ws.tables.now(table)
+            state = await asyncio.to_thread(tables.state, ws, table, tables.table(ws, table).editable)
+        except tables.NotForAgents as e:
+            return False, f"PERMISSION: {e}", extra
+        except tables.Conflict as e:
+            now = [{"key": c["key"], "now": c["now"]} for c in e.rows]
+            return False, _fit({"error": f"CONFLICT: {e}. Read them again, and don't write over what somebody else entered unless asked to.",
+                                "conflicts": now}, ANSWER_MAX), extra
+        except tables.InvalidRows as e:
+            return False, _fit({"error": str(e), "errors": e.errors}, ANSWER_MAX), extra
+        except (KeyError, tables.TableError) as e:
+            return False, str(e.args[0]), extra
+        out["state"] = {k: v for k, v in state.items() if k in ("status", "revision", "published", "error", "updating", "behind") and v not in (None, False)}
+        return not (apply and state["status"] == "failed"), _fit(out, ANSWER_MAX), extra
 
     async def _tool_query_data(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws

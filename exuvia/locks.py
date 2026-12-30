@@ -103,7 +103,7 @@ _ALLOWED = re.compile(
     r"^/("
     r"nodes/[^/]+/(run|publish|push|retract|files|filter)"
     r"|folders/[^/]+/(check|files|change|discard|erase)"
-    r"|tables/[^/]+/(rows|check|revert|publish)"
+    r"|(views/[^/]+/)?tables/[^/]+/(rows|check|revert|publish)"
     r"|push-batches(/[^/]+(/(nodes/[^/]+|commit))?)?"
     r"|run|run-stale|cascade|backfill|runs/[^/]+/cancel|schedule/tick"
     r"|query(/export)?|views/[^/]+/query(/export)?|timeline/[^/]+/query(/export)?|presence"
@@ -121,9 +121,9 @@ def allows(method: str, rest: str) -> bool:
     return method in ("GET", "HEAD", "OPTIONS") or bool(_ALLOWED.match(rest or "/"))
 
 
-# The agent's tools that change something but not the code: runs. With
+# The agent's tools that change something but not the code: runs, and rows of tables its code opens to agents. With
 # agent.READ_TOOLS, all a locked project's agent and MCP clients may call.
-LOCKED_TOOLS = frozenset({"run_node", "backfill", "cancel_run", "interact_view"})
+LOCKED_TOOLS = frozenset({"run_node", "backfill", "cancel_run", "interact_view", "edit_rows"})
 
 
 def refuse(locks: dict[str, Lock], project: str) -> None:

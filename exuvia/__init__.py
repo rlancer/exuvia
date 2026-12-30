@@ -64,6 +64,7 @@ def node(
     editable: dict[str, Any] | None = None,
     rows_from: str | dict[str, Any] | None = None,
     apply: str = "auto",
+    agents: bool = False,
     live: bool | float = False,
     partition_by: str | None = None,
     key: str | list[str] | None = None,
@@ -129,6 +130,10 @@ def node(
         apply: for an editable table, ``"auto"`` (default): edits are
             published, and what reads them re-run, a few seconds after the
             last one; ``"manual"``: when somebody presses Apply.
+        agents: for an editable table, True lets agents acting for an editor
+            of the project (the workbench's own, and those with a person's
+            agent token) add, change, delete and undo rows as well. By
+            default only people can.
         runs_on: the label of the runners that run this node, instead of the
             project's executor: ``exuvia runner --label <label>`` on a
             person's own machine (a desktop logged in to a licensed data
@@ -204,6 +209,7 @@ def node(
             "editable": editable,
             "rows_from": rows_from,
             "apply": apply,
+            "agents": agents,
             "live": live,
             "partition_by": partition_by,
             "key": key,

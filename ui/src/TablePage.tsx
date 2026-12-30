@@ -25,7 +25,7 @@ import { IconCheck, IconHistory, IconPlus, IconRerun, IconSearch, IconTable } fr
 import { onPageEvent } from "./pageEvents";
 import { newId } from "./presence";
 import { runAllowed } from "./runGate";
-import { changeLines, isThere, isUndoKey, keyText, madeOf, madeText, readEntry, rowId, savedWords, shownEntry, underWay, type Made } from "./entries";
+import { byWhom, changeLines, isThere, isUndoKey, keyText, madeOf, madeText, readEntry, rowId, savedWords, shownEntry, underWay, type Made } from "./entries";
 import { pasted, Saver, type Draft } from "./tables";
 import { failed, notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
@@ -279,7 +279,7 @@ export function EditPane(props: {
   const toApply = !saver.unsaved && (state.status === "failed" ? !state.refused : state.status === "waiting" && table.apply === "manual");
   const about = table.source;
   const entered = table.columns.filter((c) => !c.key);
-  const facts = [node.description ?? table.description, about ? `One row for each in ${about.node}` : null].filter(Boolean).join(" · ");
+  const facts = [node.description ?? table.description, about ? `One row for each in ${about.node}` : null, table.agents ? "Agents can change rows too" : null].filter(Boolean).join(" · ");
   const filtered = !!asked.find || asked.show !== "all";
 
   const columns: TableColumn<Line>[] = [
@@ -322,7 +322,7 @@ export function EditPane(props: {
       key: "changed",
       header: "Changed",
       width: pixel(130),
-      renderCell: (l) => <Changed line={l} onUndo={canEdit && !l.draft && last?.rows.some((r) => r.id === l.id) ? () => void undo() : undefined} />,
+      renderCell: (l) => <Changed line={l} onUndo={canEdit && !l.draft && !l.row?.by_agent && last?.rows.some((r) => r.id === l.id) ? () => void undo() : undefined} />,
     },
     {
       key: "more",
@@ -465,7 +465,7 @@ export function EditPane(props: {
 const MOD = /Mac|iPhone|iPad/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "Cmd" : "Ctrl";
 
 /** Whether a value is part of the last change made here, and saved. */
-const isJustSaved = (last: Made | null, l: Line, column: string) => !l.draft && !!last?.rows.some((r) => r.id === l.id && r.columns.includes(column));
+const isJustSaved = (last: Made | null, l: Line, column: string) => !l.draft && !l.row?.by_agent && !!last?.rows.some((r) => r.id === l.id && r.columns.includes(column));
 
 /** Who last changed a row and when, or what is wrong with it as a whole. */
 function Changed({ line: l, onUndo }: { line: Line; onUndo?: () => void }) {
@@ -481,7 +481,7 @@ function Changed({ line: l, onUndo }: { line: Line; onUndo?: () => void }) {
         <Button size="sm" variant="ghost" label="Undo" tooltip={`Take back this change (${MOD}+Z)`} onClick={onUndo} />
       </HStack>
     );
-  const text = l.draft ? (l.draft.errors ? "not saved" : l.draft.now !== undefined ? "to be settled" : "saving") : l.row ? [l.row.updated_by, ago(l.row.updated_at)].filter(Boolean).join(", ") : "";
+  const text = l.draft ? (l.draft.errors ? "not saved" : l.draft.now !== undefined ? "to be settled" : "saving") : l.row ? [byWhom(l.row.updated_by, l.row.by_agent), ago(l.row.updated_at)].filter(Boolean).join(", ") : "";
   return (
     <Text type="supporting" color="secondary" maxLines={2}>
       {text}
@@ -627,7 +627,7 @@ function Conflict({ draft: d, columns, onMine, onTheirs }: { draft: Draft; colum
   const now = d.now ?? null;
   const say = (row: EnteredRow, c: string) => (c in row ? shownEntry(row[c]) || "empty" : "nothing");
   const mine = columns.filter((c) => c.name in d.set || d.unset.includes(c.name)).map((c) => c.name);
-  const who = now?.updated_by ?? "Somebody";
+  const who = byWhom(now?.updated_by, now?.by_agent) ?? "Somebody";
   return (
     <Banner
       status="warning"
@@ -890,7 +890,7 @@ function HistoryDialog({ name, only, canEdit, onChanged, onClose }: { name: stri
             <HStack key={s.revision} gap={3} vAlign="start">
               <VStack gap={1} xstyle={styles.save}>
                 <Text type="supporting" color="secondary">
-                  {[s.saved_by, ago(s.saved_at), s.reverts ? "undid an earlier change" : null, s.reverted ? "undone since" : null].filter(Boolean).join(" · ")}
+                  {[byWhom(s.saved_by, s.by_agent), ago(s.saved_at), s.reverts ? "undid an earlier change" : null, s.reverted ? "undone since" : null].filter(Boolean).join(" · ")}
                 </Text>
                 {s.rows.map((r) => (
                   <Change key={rowId(r.key)} row={r} named={!only} />

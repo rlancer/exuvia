@@ -1389,7 +1389,7 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
                 if not isinstance(value, bool):
                     raise ValueError(f"`files` must be True or False, not {value!r}.")
                 node.files = value
-            elif kw.arg in ("editable", "rows_from", "apply"):
+            elif kw.arg in ("editable", "rows_from", "apply", "agents"):
                 if value is not None:
                     table[kw.arg] = value
             elif kw.arg == "schema":
@@ -1514,7 +1514,7 @@ def _check_editable(node: Node, table: dict[str, Any]) -> None:
         raise ValueError(
             f"An editable table (`editable={{...}}`) holds the rows people enter, so it can't have {', '.join(set_too)}."
         )
-    node.editable = tablespec.parse(table["editable"], node.key, table.get("rows_from"), table.get("apply", "auto"))
+    node.editable = tablespec.parse(table["editable"], node.key, table.get("rows_from"), table.get("apply", "auto"), table.get("agents", False))
     if node.editable["rows_from"] == node.name:
         raise ValueError("`rows_from` names another node: the one whose rows the table is about.")
     node.push = True

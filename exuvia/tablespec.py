@@ -91,10 +91,11 @@ def _column(name: str, value: Any, key: list[str]) -> dict[str, Any]:
     return col
 
 
-def parse(columns: Any, key: list[str], rows_from: Any, apply: Any) -> dict[str, Any]:
+def parse(columns: Any, key: list[str], rows_from: Any, apply: Any, agents: Any = False) -> dict[str, Any]:
     """The declaration as the rest of exuvia reads it: ``columns`` in order,
     ``rows_from`` (the node whose rows it is about, or None), ``show`` (its
-    columns to show beside, or None) and ``apply``. ValueError says what is wrong."""
+    columns to show beside, or None), ``apply`` and ``agents`` (whether agents
+    may change its rows). ValueError says what is wrong."""
     if not isinstance(columns, dict) or not columns or len(columns) > MAX_COLUMNS:
         raise ValueError(f"`editable` is a dict of 1 to {MAX_COLUMNS} columns, e.g. {{\"ticker\": \"text\", \"note\": \"text\"}}.")
     if not key:
@@ -121,8 +122,10 @@ def parse(columns: Any, key: list[str], rows_from: Any, apply: Any) -> dict[str,
         raise ValueError("`rows_from` names the node whose rows the table is about.")
     if apply not in APPLY:
         raise ValueError(f"`apply` is \"auto\" (edits are published by themselves) or \"manual\" (when somebody presses Apply), not {apply!r}.")
+    if not isinstance(agents, bool):
+        raise ValueError(f"`agents` is True (agents may change the rows too) or False (only people), not {agents!r}.")
     # In the order `key` gives: what the published rows are sorted by.
-    return {"columns": cols, "key": list(key), "rows_from": rows_from.strip() if rows_from else None, "show": show, "apply": apply}
+    return {"columns": cols, "key": list(key), "rows_from": rows_from.strip() if rows_from else None, "show": show, "apply": apply, "agents": agents}
 
 
 def version(spec: dict[str, Any]) -> str:

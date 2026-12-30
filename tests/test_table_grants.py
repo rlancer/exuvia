@@ -151,7 +151,7 @@ def test_in_a_view(lab):
     assert lab.api("GET", at, CAT).status_code == 403
     token = {"Authorization": f"Bearer {ok(lab.c.post('/api/me/tokens', json={'name': 'agent'}, headers=ADA))['token']}"}
     r = lab.api("POST", f"{at}/rows", token, json=body(note="agent"))
-    assert r.status_code == 403 and "signed-in person" in r.text
+    assert r.status_code == 403 and "only people can change the rows" in r.text
 
 
 def test_someone_given_the_app_and_its_table(lab):

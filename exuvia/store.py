@@ -321,6 +321,7 @@ TABLES = {
     updated_at double precision not null,
     updated_by text,              -- the signed-in person who saved it, by name, and their user id
     updated_by_user text,
+    by_agent text,                -- the kind of agent that saved it for them (table_saves); null: they did
     primary key (project, node, row_key)
 )""",
     # Every save of an editable table: one numbered revision, whole or not at all.
@@ -334,6 +335,7 @@ TABLES = {
     saved_by text,
     saved_by_user text,
     reverts integer,              -- the revision it undoes
+    by_agent text,                -- saved by an agent, for saved_by: agent (the workbench's), mcp, api; null: by hand
     primary key (project, node, revision)
 )""",
     "table_changes": """create table if not exists table_changes (
@@ -694,11 +696,19 @@ def _add_editable_tables(db: Database) -> None:
             db.query(ddl)
 
 
+def _editable_tables_add_by_agent(db: Database) -> None:
+    """Step 17: which rows of editable tables, and which saves of them, are an agent's."""
+    for table in ("table_rows", "table_saves"):
+        cols = db.columns(table)
+        if cols and "by_agent" not in cols:
+            db.query(f"alter table {table} add column by_agent text")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
     _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
     _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary, _runs_add_search_index,
-    _source_files_add_folder_columns, _add_editable_tables,
+    _source_files_add_folder_columns, _add_editable_tables, _editable_tables_add_by_agent,
 )
 
 
