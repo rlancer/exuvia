@@ -501,7 +501,10 @@ def state(ws: Workspace, name: str, spec: dict[str, Any]) -> dict[str, Any]:
     busy = name in ws.tables.busy
     st = _settled(ws, name, spec)
     if busy:
-        return {**st, "status": "publishing", "error": None, "refused": False, "updating": True, "behind": False}
+        # Busy with a revision that is in the table already: what follows is about to run, or this is
+        # another look at the table, waiting its turn with nothing left to publish (#985).
+        status = "applied" if st["status"] == "applied" else "publishing"
+        return {**st, "status": status, "error": None, "refused": False, "updating": True, "behind": False}
     return {**st, **_followed(ws, name)}
 
 

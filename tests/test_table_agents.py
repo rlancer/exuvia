@@ -84,6 +84,32 @@ def test_an_editors_agent_changes_rows_and_the_history_says_so(lab):  # noqa: F8
     assert row["by_agent"] is None
 
 
+def test_applied_is_said_while_another_look_at_the_table_waits(lab, monkeypatch):  # noqa: F811
+    """#985: the look that follows a change to the code has its turn after the
+    tool's own, with nothing left to publish, and is no reason to say `publishing`."""
+    open_table(lab)
+    mine = token(lab, ADA)
+    until(lambda: ok(lab.page(ADA))["state"]["status"] == "applied")
+    now, overlapped = tables.Publisher.now, []
+
+    async def then_another(self, name):
+        st = await now(self, name)
+        if not overlapped:
+            overlapped.append(name)
+            await self.lock(name).acquire()  # it waits here until the tool has answered
+            self._soon(name, 0.0)
+            while name not in self.busy:
+                await asyncio.sleep(0.001)
+            asyncio.get_running_loop().call_later(1.0, self.lock(name).release)
+        return st
+
+    monkeypatch.setattr(tables.Publisher, "now", then_another)
+    state = said(tool(lab, mine, edits=[AI], apply=True))["state"]
+    assert overlapped and (state["status"], state["published"]) == ("applied", 1)
+    until(lambda: not ok(lab.page(ADA))["state"]["updating"])
+    assert ok(lab.page(ADA))["state"]["status"] == "applied"
+
+
 def test_it_deletes_clears_and_undoes_anything(lab):  # noqa: F811
     open_table(lab)
     mine = token(lab, ADA)
