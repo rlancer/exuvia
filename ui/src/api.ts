@@ -1816,6 +1816,8 @@ export interface Me {
   tokens?: boolean;
   /** Whether each person can mirror their own code here (`/api/mirror`: a hub with a user list, EXUVIA_MIRRORS not off). */
   mirrors?: boolean;
+  /** Whether the built-in agent takes people's own MCP servers here (`/api/me/mcp`; EXUVIA_AGENT_MCP not off). */
+  agent_mcp?: boolean;
   /** What an app hosting this server adds (exuvia/hosting.py); absent on an older server. */
   host?: HostInfo;
 }

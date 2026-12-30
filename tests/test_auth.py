@@ -150,7 +150,7 @@ def test_the_api_token_still_lets_agents_in(headers_mode, tmp_path, monkeypatch)
         bearer = {"Authorization": "Bearer s3cret"}
         assert client.get("/api/project", headers=bearer).status_code == 200
         assert client.get("/api/me", headers=bearer).json() == {
-            "auth": "headers", "user": None, "tokens": True, "mirrors": False,
+            "auth": "headers", "user": None, "tokens": True, "mirrors": False, "agent_mcp": True,
             "host": NO_HOST, "run_identity": {"enabled": False},
         }
         assert client.get("/api/project", headers={"Authorization": "Bearer wrong"}).status_code == 401
@@ -434,7 +434,7 @@ def test_me_without_auth(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     with TestClient(create_app(tmp_path / "p")) as client:
         assert client.get("/api/me", headers=ALICE).json() == {
-            "auth": "none", "user": None, "tokens": False, "mirrors": False,
+            "auth": "none", "user": None, "tokens": False, "mirrors": False, "agent_mcp": True,
             "host": NO_HOST, "run_identity": {"enabled": False},
         }  # headers not trusted
 

@@ -321,9 +321,9 @@ shows it from its next message on.
 **Outside MCP servers.** The agent can use other tools as well as exuvia's
 own: your tracker, your docs, or your company's tools behind
 [Portkey's MCP gateway](https://portkey.ai/docs/product/mcp-gateway). Open
-**MCP servers** (the plug in the agent panel's header) and add a remote MCP
-server (Streamable HTTP) with a name, its URL and the headers that sign you
-in: `Authorization: Bearer ...` for most servers, or `x-portkey-api-key` for
+**MCP servers** (in the account menu, or the plug in the agent panel's
+header) and add a remote MCP server (Streamable HTTP) with a name, its URL
+and the headers that sign you in: `Authorization: Bearer ...` for most servers, or `x-portkey-api-key` for
 a Portkey gateway URL such as `https://mcp.portkey.ai/<server>/mcp`. **Test**
 connects and lists its tools. The servers are connected for each message you
 send, and their tools reach the model as `<name>__<tool>`. A server that
@@ -331,7 +331,9 @@ fails to connect is left out of that turn, and the agent tells you why.
 
 - **Each person has their own list.** On a server where people sign in, your
   servers are used only in your chats, and nobody else sees them (an agent
-  token reads its owner's list but cannot change it). On a server nobody
+  token reads its owner's list but cannot change it). On a hub the list is
+  your account's: connect a server once and your chats have it in every
+  project. On a server nobody
   signs in to, such as a local `exuvia serve`, there is one list for
   everyone who can open it. A share link alone has none.
 - **Servers on offer.** An admin can offer servers to everyone on the

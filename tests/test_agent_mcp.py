@@ -523,6 +523,22 @@ def test_presets_api_on_a_hub(tmp_path, monkeypatch):
     with TestClient(create_hub_app(tmp_path / "hub")) as client:
         assert client.get("/api/mcp/presets", headers=ALICE).status_code == 404
         assert "agent_mcp" not in client.get("/api/projects", headers=ALICE).json()
+        assert client.get("/api/me", headers=ALICE).json()["agent_mcp"] is False  # no entry in the account menu
+
+
+def test_on_a_hub_a_persons_list_is_the_same_in_every_project(tmp_path, monkeypatch):
+    """The account menu says so: a server added outside any project is in the agent's turns in all of them."""
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    app = create_hub_app(tmp_path / "hub")
+    with TestClient(app) as client:
+        assert client.get("/api/me", headers=ALICE).json()["agent_mcp"] is True
+        uid = client.get("/api/me", headers=ALICE).json()["user"]["uid"]
+        assert client.put("/api/me/mcp/docs", headers=ALICE, json={"url": "https://mcp.example/mcp"}).status_code == 200
+        for project in ("one", "two"):
+            assert client.post("/api/projects", headers=ALICE, json={"id": project}).status_code == 200
+            assert client.get(f"/p/{project}/api/project", headers=ALICE).status_code == 200  # opens it
+            agent = app.state.hub._ctxs[project].agent
+            assert [s.name for s in agent.mcp.active(uid)] == ["docs"]
 
 
 def test_bundled_mcp_catalog_and_one_click_offer(tmp_path, monkeypatch):
