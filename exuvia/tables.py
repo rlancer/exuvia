@@ -247,7 +247,8 @@ def save(
     if not edits or len(edits) > MAX_EDITS:
         raise TableError(f"a save changes 1 to {MAX_EDITS:,} rows")
     plans = _planned(spec, edits)
-    asked = hashlib.sha256(_dump([edits, reverts]).encode()).hexdigest()
+    # An undo is asked for by its number: what it changes depends on the rows, which are others once it is done.
+    asked = hashlib.sha256(_dump([edits if reverts is None else None, reverts]).encode()).hexdigest()
     for attempt in range(8):
         try:
             return _save_once(ws, name, spec, plans, request_id, asked, reverts)
@@ -429,18 +430,23 @@ def changes(
 
 def revert(ws: Workspace, name: str, n: int, *, request_id: str) -> dict[str, Any]:
     """Undo the save numbered ``n``: a new save that puts its rows back as they
-    were. Conflict when any has been changed again since. Blocking."""
+    were. Conflict when any is not as that save left it: one changed again
+    since, unless those changes were undone too. Blocking."""
     spec = table(ws, name).editable
     did = _q(ws, "select row_key, before, after from table_changes where project=? and node=? and revision=?", ws.store.scope, name, n)
     if not did:
         raise KeyError(f"{name} has no revision {n}")
+    have = _some_rows(ws, name, [r["row_key"] for r in did])
     edits = []
     for r in did:
         key = json.loads(r["row_key"])
         if set(key) != set(spec["key"]):
             raise TableError(f"revision {n} was saved under another key ({', '.join(key)}): it can't be undone under this one")
         was = json.loads(r["before"]) if r["before"] else None
-        edits.append({"key": key, "base": n if r["after"] else 0, **({"put": was} if was is not None else {"delete": True})})
+        now = have.get(r["row_key"])
+        left = _dump(json.loads(r["after"])) if r["after"] else None
+        base = now["revision"] if now and _dump(now["data"]) == left else n if left else 0
+        edits.append({"key": key, "base": base, **({"put": was} if was is not None else {"delete": True})})
     return save(ws, name, edits, request_id=request_id, reverts=n)
 
 
@@ -468,9 +474,26 @@ def _receipt(run: dict[str, Any] | None) -> dict[str, Any]:
 
 def state(ws: Workspace, name: str, spec: dict[str, Any]) -> dict[str, Any]:
     """Where the last save is: ``applied`` (in the table everything reads),
-    ``publishing``, ``waiting`` or ``failed``, with why. Blocking."""
+    ``publishing``, ``waiting`` or ``failed``, with why. ``updating``: what
+    follows from the table is being run; ``behind``: some of that failed, and
+    shows older rows. Blocking."""
+    # Asked first: a table is applied, and what follows is under way, before it stops being busy.
+    busy = name in ws.tables.busy
     st = _settled(ws, name, spec)
-    return {**st, "status": "publishing", "error": None, "refused": False} if name in ws.tables.busy else st
+    if busy:
+        return {**st, "status": "publishing", "error": None, "refused": False, "updating": True, "behind": False}
+    return {**st, **_followed(ws, name)}
+
+
+def _followed(ws: Workspace, name: str) -> dict[str, bool]:
+    """How what runs after the table is doing, for whoever waits to see their edit in it."""
+    follows = ws._cascade_set([name]) if name in ws.graph.nodes else set()
+    running = {n for n, _ in list(ws._inflight)}
+    if follows & running:
+        return {"updating": True, "behind": False}
+    params = ws.resolve_params(None) if follows else {}
+    tried = ws.store.last_attempts([(n, ws.node_params(n, params)[1]) for n in sorted(follows)])
+    return {"updating": False, "behind": any(r["status"] == "failed" for r in tried.values())}
 
 
 def _settled(ws: Workspace, name: str, spec: dict[str, Any]) -> dict[str, Any]:

@@ -36,7 +36,7 @@ describe("the tables a view edits, on the page's side", () => {
     const { t } = make();
     const edits: RowEdit[] = ["a", "bad", "late"].map((id) => ({ key: { id }, base: 0, set: { note: id } }));
     const got = await t.save("notes", edits);
-    expect(got[0]).toMatchObject({ ok: true, row: { revision: 8, values: { note: "a" } } });
+    expect(got[0]).toMatchObject({ ok: true, revision: 8, row: { revision: 8, values: { note: "a" } } });
     expect(got[1]).toEqual({ ok: false, row: null, errors: { note: "is too long" } });
     expect(got[2]).toMatchObject({ ok: false, conflict: true, row: { updated_by: "ben" } });
     expect(save.mock.calls.every((c) => c[3] === "board")).toBe(true);
@@ -105,6 +105,31 @@ describe("the tables a view edits, on the page's side", () => {
     await vi.advanceTimersByTimeAsync(400);
     expect(said.changed).toEqual([["notes"]]);
     t.stop();
+  });
+
+  it("with an event stream, asks by itself only while an edit is on its way", async () => {
+    const read = vi.spyOn(api, "editTable").mockResolvedValue(page(1));
+    vi.spyOn(api, "saveRows").mockResolvedValue({ revision: 2, rows: [{ key: { id: "a" }, row: row(2) }] });
+    const { t } = make();
+    const events: string[] = [];
+    const off = onPageEvent((e) => events.push(e.type));
+    await t.read("notes", { offset: 0, limit: 10, find: "", show: "all" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(read).toHaveBeenCalledTimes(1);
+    const going = page(2);
+    going.state.updating = true;
+    read.mockResolvedValue(going);
+    await t.save("notes", [{ key: { id: "a" }, base: 0, set: {} }]);
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(events).not.toContain("caught-up");
+    read.mockResolvedValue(page(2));
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(events).toContain("caught-up");
+    const n = read.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(read.mock.calls.length).toBe(n);
+    t.stop();
+    off();
   });
 
   it("asks every few seconds where there is no event stream, and says an edit was made", async () => {

@@ -21,11 +21,11 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { useAwake } from "./awake";
 import { api, ApiError, type CheckedRow, type EditColumn, type EditTable, type Entered, type EnteredRow, type GraphNode, type RowsShown, type SavedRow, type TableSave, type TableState } from "./api";
 import { DownloadMenu, outputGroups } from "./Export";
-import { IconHistory, IconPlus, IconRerun, IconSearch, IconTable } from "./icons";
+import { IconCheck, IconHistory, IconPlus, IconRerun, IconSearch, IconTable } from "./icons";
 import { onPageEvent } from "./pageEvents";
 import { newId } from "./presence";
 import { runAllowed } from "./runGate";
-import { changeLines, isThere, keyText, readEntry, rowId, shownEntry } from "./entries";
+import { changeLines, isThere, isUndoKey, keyText, madeOf, madeText, readEntry, rowId, savedWords, shownEntry, underWay, type Made } from "./entries";
 import { pasted, Saver, type Draft } from "./tables";
 import { failed, notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
@@ -40,6 +40,8 @@ const SETTLE_MS = 300;
 /** On a page of its own: how often it asks what changed, and while an edit is on its way to being applied. */
 const POLL_MS = 5_000;
 const POLL_SOON_MS = 1_500;
+/** On a page with one: a look all the same while an edit is on its way, as no event says that all that follows has run. */
+const LOOK_MS = 2_000;
 /** Rows of a paste shown before it is saved. */
 const PASTE_SHOWN = 100;
 
@@ -125,7 +127,12 @@ function useTable(node: TableNode, source: GraphNode | undefined, asked: Asked, 
   }, [node.name, saver, status]);
   const awake = useAwake();
   const slept = useRef(false);
-  const settled = table?.state.status === "applied" || table?.state.status === "failed" || (table?.apply === "manual" && table.state.status === "waiting");
+  const settled = !!table && !underWay(table.state, table.apply);
+  useEffect(() => {
+    if (polls || settled) return;
+    const timer = setInterval(() => saver.state === "idle" && void status(), LOOK_MS);
+    return () => clearInterval(timer);
+  }, [polls, settled, saver, status]);
   const [read, made] = [table?.state.revision ?? 0, table?.source?.made_at];
   useEffect(() => {
     if (!polls) return;
@@ -164,10 +171,8 @@ function where(state: TableState, apply: EditTable["apply"], saver: Saver): { do
   if (saver.state === "retrying") return { dot: "failed", text: `${rows} not saved yet: the server can't be reached. Trying again` };
   if (saver.state === "saving") return { dot: "running", text: "Saving" };
   if (n) return { dot: "failed", text: `${rows} not saved` };
-  if (state.status === "publishing") return { dot: "running", text: "Saved, applying" };
-  if (state.status === "failed") return { dot: "failed", text: "Saved, not applied" };
-  if (state.status === "waiting" || state.revision < saver.revision) return { dot: "stale", text: apply === "manual" ? "Saved, not applied yet" : "Saved, applied in a moment" };
-  return { dot: "fresh", text: state.revision ? `Applied${state.published_at ? ` ${ago(state.published_at)}` : ""}` : "Nothing entered yet" };
+  // Saved here, and not read back yet: it waits to be applied, whatever was so before.
+  return savedWords(state.revision < saver.revision ? { ...state, status: "waiting" } : state, apply);
 }
 
 /** What the editor needs to know of a table's node: on a page of its own, its name. */
@@ -229,6 +234,29 @@ export function EditPane(props: {
     }
   };
 
+  const last = saver.made[saver.made.length - 1] ?? null;
+  const undo = async () => {
+    try {
+      if (await saver.undoLast((revision) => api.revertRows(node.name, newId(), revision))) reload();
+    } catch (e) {
+      const changed = e instanceof ApiError && e.status === 409;
+      notifyError(changed ? "It can't be undone: somebody changed that row since" : "Couldn't undo it", changed ? undefined : e);
+      reload();
+    }
+  };
+  const undoing = useRef(undo);
+  undoing.current = undo;
+  useEffect(() => {
+    if (!canEdit) return;
+    const key = (e: KeyboardEvent) => {
+      if (!isUndoKey(e)) return;
+      e.preventDefault();
+      void undoing.current();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [canEdit]);
+
   if (!table)
     return (
       <div {...stylex.props(styles.center)}>
@@ -287,14 +315,14 @@ export function EditPane(props: {
         key: `entered:${c.name}`,
         header: c.help ? <span title={c.help}>{c.name}</span> : c.name,
         width: share(c.choices ? 140 : WIDTHS[c.type]),
-        renderCell: (l) => <Cell column={c} line={l} saver={saver} canEdit={canEdit} from={about?.node ?? null} />,
+        renderCell: (l) => <Cell column={c} line={l} saver={saver} canEdit={canEdit} from={about?.node ?? null} isJustSaved={isJustSaved(last, l, c.name)} />,
       }),
     ),
     {
       key: "changed",
       header: "Changed",
       width: pixel(130),
-      renderCell: (l) => <Changed line={l} />,
+      renderCell: (l) => <Changed line={l} onUndo={canEdit && !l.draft && last?.rows.some((r) => r.id === l.id) ? () => void undo() : undefined} />,
     },
     {
       key: "more",
@@ -335,6 +363,7 @@ export function EditPane(props: {
               </Text>
             </HStack>
           </span>
+          {canEdit && last && <Button size="sm" variant="ghost" label="Undo" tooltip={`Take back your last change, to ${madeText(last)} (${MOD}+Z)`} onClick={() => void undo()} />}
           <span {...stylex.props(styles.grow)} />
           {canEdit && toApply && <Button size="sm" variant="primary" label={state.status === "failed" ? "Try again" : "Apply"} tooltip={table.read_by.length ? `Use these rows in ${table.read_by.join(", ")}` : "Make these the rows SQL, Python and views read"} isLoading={applying} onClick={apply} />}
           {canEdit && <Button size="sm" label="Add a row" icon={<IconPlus />} onClick={() => setAdding(true)} />}
@@ -423,17 +452,32 @@ export function EditPane(props: {
           <Pagination size="sm" label="Pages of rows" page={asked.page + 1} pageSize={PAGE} totalItems={table.total} onChange={(p) => setAsked((a) => ({ ...a, page: p - 1 }))} />
         </div>
       )}
-      {adding && <AddDialog name={node.name} columns={table.columns} onSaved={reload} onClose={() => setAdding(false)} />}
-      {pasting && <PasteDialog name={node.name} table={table} onSaved={reload} onClose={() => setPasting(false)} />}
+      {adding && <AddDialog name={node.name} columns={table.columns} onSaved={(m) => (saver.note(m), reload())} onClose={() => setAdding(false)} />}
+      {pasting && <PasteDialog name={node.name} table={table} onSaved={(m) => (saver.note(m), reload())} onClose={() => setPasting(false)} />}
       {history && <HistoryDialog name={node.name} only={history.key} canEdit={canEdit} onChanged={reload} onClose={() => setHistory(null)} />}
     </div>
   );
 }
 
+const MOD = /Mac|iPhone|iPad/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "Cmd" : "Ctrl";
+
+/** Whether a value is part of the last change made here, and saved. */
+const isJustSaved = (last: Made | null, l: Line, column: string) => !l.draft && !!last?.rows.some((r) => r.id === l.id && r.columns.includes(column));
+
 /** Who last changed a row and when, or what is wrong with it as a whole. */
-function Changed({ line: l }: { line: Line }) {
+function Changed({ line: l, onUndo }: { line: Line; onUndo?: () => void }) {
   const wrong = l.draft?.errors?.[""] ?? l.problems.find((p) => !p.column)?.message;
   if (wrong) return <Wrong text={wrong} />;
+  // The person's own last change says so where they made it, with the way back.
+  if (onUndo)
+    return (
+      <HStack gap={0.5} vAlign="center">
+        <Text type="supporting" color="secondary">
+          {l.row ? "Saved" : "Cleared"}
+        </Text>
+        <Button size="sm" variant="ghost" label="Undo" tooltip={`Take back this change (${MOD}+Z)`} onClick={onUndo} />
+      </HStack>
+    );
   const text = l.draft ? (l.draft.errors ? "not saved" : l.draft.now !== undefined ? "to be settled" : "saving") : l.row ? [l.row.updated_by, ago(l.row.updated_at)].filter(Boolean).join(", ") : "";
   return (
     <Text type="supporting" color="secondary" maxLines={2}>
@@ -449,7 +493,7 @@ const Wrong = ({ text }: { text: string }) => (
 );
 
 /** One value of a row: shown as text, and changed where it stands. */
-function Cell({ column: c, line: l, saver, canEdit, from }: { column: EditColumn; line: Line; saver: Saver; canEdit: boolean; from: string | null }) {
+function Cell({ column: c, line: l, saver, canEdit, from, isJustSaved }: { column: EditColumn; line: Line; saver: Saver; canEdit: boolean; from: string | null; isJustSaved: boolean }) {
   const d = l.draft;
   // Nothing entered is not the same as emptied: an override falls back to the source's value.
   const values = d?.delete ? {} : { ...(l.row?.values ?? {}), ...(d?.set ?? {}) };
@@ -473,11 +517,17 @@ function Cell({ column: c, line: l, saver, canEdit, from }: { column: EditColumn
   ) : (
     <TypedCell column={c} label={label} text={shownEntry(has ? value : standing)} isOwn={has} emptied={has && value === null && c.override} onOpen={() => (begun.current = l.row)} onSave={(v) => save(v, begun.current)} />
   );
+  const isReset = c.override && has && canEdit;
   return (
     <VStack gap={0.5}>
-      {c.override && has && canEdit ? (
-        <HStack gap={0.5} vAlign="center">
-          <div {...stylex.props(styles.grow, styles.cell)}>{input}</div>
+      <HStack gap={0.5} vAlign="center">
+        <div {...stylex.props(styles.grow, styles.cell)}>{input}</div>
+        {isJustSaved && !wrong && (
+          <span role="img" aria-label="Saved" {...stylex.props(styles.tick)}>
+            <IconCheck />
+          </span>
+        )}
+        {isReset && (
           <IconButton
             size="sm"
             variant="ghost"
@@ -486,10 +536,8 @@ function Cell({ column: c, line: l, saver, canEdit, from }: { column: EditColumn
             icon={<IconRerun />}
             onClick={() => saver.edit(l.key, l.row, { unset: [c.name] })}
           />
-        </HStack>
-      ) : (
-        input
-      )}
+        )}
+      </HStack>
       {wrong && <Wrong text={wrong} />}
     </VStack>
   );
@@ -601,7 +649,7 @@ const wrongIn = (e: unknown): Record<string, string> | null => {
 };
 
 /** A new row, by its key and whatever else is known of it. */
-function AddDialog({ name, columns, onSaved, onClose }: { name: string; columns: EditColumn[]; onSaved: () => void; onClose: () => void }) {
+function AddDialog({ name, columns, onSaved, onClose }: { name: string; columns: EditColumn[]; onSaved: (m: Made | null) => void; onClose: () => void }) {
   // Text as typed; a choice or a date as its value.
   const [typed, setTyped] = useState<Record<string, string>>(() => Object.fromEntries(columns.map((c) => [c.name, shownEntry(c.default)])));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -627,8 +675,9 @@ function AddDialog({ name, columns, onSaved, onClose }: { name: string; columns:
     setBusy(true);
     try {
       const key = Object.fromEntries(columns.filter((c) => c.key).map((c) => [c.name, values[c.name]]));
-      await api.saveRows(name, request.current, [{ key, base: 0, set: Object.fromEntries(Object.entries(values).filter(([c]) => !(c in key))) }]);
-      onSaved();
+      const edits = [{ key, base: 0, set: Object.fromEntries(Object.entries(values).filter(([c]) => !(c in key))) }];
+      const done = await api.saveRows(name, request.current, edits);
+      onSaved(madeOf(done.revision, edits, () => true));
       onClose();
     } catch (e) {
       const said = wrongIn(e);
@@ -685,7 +734,7 @@ const SAYS: Record<CheckedRow["status"], { dot: string; text: string }> = {
 };
 
 /** Rows from a spreadsheet: what each would do is shown before any is saved, and all are saved together. */
-function PasteDialog({ name, table, onSaved, onClose }: { name: string; table: EditTable; onSaved: () => void; onClose: () => void }) {
+function PasteDialog({ name, table, onSaved, onClose }: { name: string; table: EditTable; onSaved: (m: Made | null) => void; onClose: () => void }) {
   const [text, setText] = useState("");
   const [got, setGot] = useState<{ text: string; rows: CheckedRow[]; error: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -717,8 +766,8 @@ function PasteDialog({ name, table, onSaved, onClose }: { name: string; table: E
   const save = async () => {
     setBusy(true);
     try {
-      await api.saveRows(name, request.current, edits);
-      onSaved();
+      const done = await api.saveRows(name, request.current, edits);
+      onSaved(madeOf(done.revision, edits, (i) => (done.rows[i]?.row?.revision ?? 0) !== edits[i].base));
       onClose();
     } catch (e) {
       notifyError("Couldn't save the rows", e);
@@ -889,6 +938,7 @@ const styles = stylex.create({
   title: { minWidth: 0 },
   grow: { flexGrow: 1 },
   cell: { minWidth: 0 },
+  tick: { display: "flex", flexShrink: 0, color: colorVars["--color-success"] },
   scroll: { display: "flex", flexDirection: "column", flexGrow: 1, minHeight: 0, overflow: "auto" },
   foot: {
     flexShrink: 0,

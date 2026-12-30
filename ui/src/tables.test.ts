@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type RowEdit, type RowsSaved, type SavedRow } from "./api";
-import { changeLines, isThere, readEntry, rowId, shownEntry } from "./entries";
+import { changeLines, isThere, isUndoKey, readEntry, rowId, savedWords, shownEntry, underWay } from "./entries";
 import { cells, pasted, Saver } from "./tables";
 
 describe("rows", () => {
@@ -153,4 +153,41 @@ describe("Saver", () => {
     saver.discard(rowId(A));
     expect(saver.unsaved).toBe(0);
   });
+});
+
+describe("taking a change back", () => {
+  const row = (revision: number): SavedRow => ({ values: {}, revision, updated_at: 0, updated_by: null });
+  it("the last first, and only what this person's saves changed", async () => {
+    let n = 4;
+    const saver = new Saver(async (_id, edits) => (edits[0].set?.note === "same" ? { revision: 9, rows: [{ key: edits[0].key, row: row(edits[0].base) }] } : { revision: ++n, rows: edits.map((e) => ({ key: e.key, row: e.delete ? null : row(n) })) }));
+    const idle = async () => { while (saver.state !== "idle") await new Promise((ok) => setTimeout(ok)); };
+    saver.edit({ id: "a" }, null, { set: { note: "x" } });
+    await idle();
+    saver.edit({ id: "b" }, row(3), { delete: true });
+    await idle();
+    saver.edit({ id: "c" }, row(8), { set: { note: "same" } }); // nothing to change: the revision it answers is somebody else's
+    await idle();
+    expect(saver.made).toEqual([
+      { revision: 5, rows: [{ id: rowId({ id: "a" }), key: { id: "a" }, columns: ["note"] }] },
+      { revision: 6, rows: [{ id: rowId({ id: "b" }), key: { id: "b" }, columns: [] }] },
+    ]);
+    const undone: number[] = [];
+    saver.edit({ id: "d" }, null, { set: { note: "z" } }); // still being saved as it is taken back
+    for (let i = 0; i < 4; i++) await saver.undoLast(async (r) => undone.push(r));
+    expect(undone).toEqual([7, 6, 5]);
+  });
+
+  it("Ctrl+Z, but not where it takes back typing", () => {
+    const key = (over: object, inField = false) => ({ key: "z", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false, target: { closest: () => (inField ? {} : null) }, ...over }) as unknown as KeyboardEvent;
+    expect([key({}), key({ ctrlKey: false, metaKey: true }), key({}, true), key({ shiftKey: true }), key({ ctrlKey: false })].map(isUndoKey)).toEqual([true, true, false, false, false]);
+  });
+});
+
+it("says an edit is up to date only once what uses it is", () => {
+  const st = (over: object) => ({ status: "applied", revision: 3, published: 3, published_at: 1, error: null, refused: false, ...over }) as Parameters<typeof savedWords>[0];
+  expect([st({}), st({ updating: true }), st({ behind: true }), st({ status: "waiting" }), st({ status: "publishing" }), st({ status: "failed" }), st({ revision: 0 })].map((s) => savedWords(s, "auto").text)).toEqual([
+    "Saved. Up to date", "Saved. Updating…", "Saved, but something that uses it couldn't update", "Saved. Updating…", "Saved. Updating…", "Saved, but not in use yet", "Nothing entered yet",
+  ]);
+  expect(savedWords(st({ status: "waiting" }), "manual").text).toBe("Saved, not applied yet");
+  expect([underWay(st({ status: "waiting" }), "manual"), underWay(st({ status: "waiting" }), "auto"), underWay(st({ updating: true }), "manual")]).toEqual([false, true, true]);
 });
