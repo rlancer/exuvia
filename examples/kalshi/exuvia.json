@@ -1,0 +1,29 @@
+{
+  "name": "Kalshi odds and account",
+  "timezone": "America/New_York",
+  "params": {
+    "series": {
+      "type": "string",
+      "default": "KXHIGHNY, KXHIGHCHI, KXHIGHMIA, KXHIGHAUS, KXHIGHLAX, KXHIGHDEN, KXHIGHPHIL",
+      "description": "Kalshi series to grade, separated by commas. The default is the daily high temperature in seven US cities"
+    },
+    "kalshi_env": {
+      "type": "string",
+      "default": "production",
+      "description": "Where your API key was made: production (kalshi.com) or demo (demo.kalshi.co)"
+    }
+  },
+  "stages": {
+    "public": {
+      "title": "Do the odds hold up?",
+      "description": "Settled markets, their prices in the hours before the close, and how often each price came true. Needs no key.",
+      "nodes": ["settled_markets", "prices", "quotes", "calibration", "scores"]
+    },
+    "account": {
+      "title": "Your account",
+      "description": "Your balance, positions and profit by series. Needs KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY in the project's variables.",
+      "nodes": ["account", "positions", "pnl_by_series"]
+    }
+  },
+  "instructions": "This project reads Kalshi through lib/kalshi.py. Market data (settled_markets, prices) is public: call kalshi.get or kalshi.pages without a key. Account data is signed with KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY from the project's variables: call them with account=environment. Only ever send GET requests, and never print or return either variable. Prices are dollars from 0 to 1, so a price is also the market's probability of yes. Kalshi moves markets settled more than about a month ago to /historical endpoints, so settled_markets holds recent weeks only. The markets of one event share an outcome, so count events, not markets, when judging how sure a result is. Kalshi's Developer Agreement allows its API data for the member's own trading only and forbids sharing it with others without written permission, so never publish this project's views or outputs, and say so if asked to."
+}
