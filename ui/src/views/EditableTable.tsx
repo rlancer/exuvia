@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ago } from "../ago";
 import type { EditColumn, Entered, EnteredRow, RowsShown, SavedRow, TableSave } from "../api";
-import { byWhom, changeLines, isUndoKey, keyText, madeText, readEntry, rowId, savedWords, shownEntry } from "../entries";
+import { byWhom, changeLines, isUndoKey, keyText, madeText, ownChange, readEntry, rowId, savedWords, shownEntry, stillOwn } from "../entries";
 import type { Editable, EditableOptions, EditableRow } from "./editable";
 import type { RowOutcome } from "./protocol";
 
@@ -181,6 +181,8 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
     const words = savedWords(t.updating && state.status === "applied" ? { ...state, updating: true } : state, t.apply!);
     const [dot, said] = unsaved ? ["failed", `${unsaved} row${unsaved === 1 ? "" : "s"} not saved`] : t.saving ? ["running", "Saving"] : [words.dot, words.text];
     const last = t.canEdit ? t.lastChange : null;
+    const rowOf = (r: EditableRow) => (r.revision ? { values: r.values, revision: r.revision, updated_by: r.updatedBy, by_agent: r.byAgent } : null);
+    const shownLast = stillOwn(last, t.rows.map((r) => ({ id: rowId(r.key), row: rowOf(r) })));
     const toApply = t.canEdit && !unsaved && !t.saving && (state.status === "failed" ? !state.refused : state.status === "waiting" && t.apply === "manual");
     const filters: [RowsShown, string][] = [["all", "All"], ["missing", "Not filled in"], ["entered", "Filled in"], ...(t.counts?.unmatched ? [["unmatched", `Not in ${t.source!.node}`] as [RowsShown, string]] : [])];
     const total = t.total ?? 0;
@@ -257,7 +259,7 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
                 {t.rows.map((r) => {
                   const id = rowId(r.key);
                   const p = pending.get(id);
-                  const own = p || r.byAgent ? undefined : last?.rows.find((x) => x.id === id); // this person's last change, saved
+                  const own = p ? undefined : ownChange(shownLast, id, rowOf(r)); // this person's last change, still as saved
                   const whole = p?.errors?.[""] ?? r.problems.find((x) => !x.column)?.message;
                   return (
                     <tr key={id}>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type RowEdit, type RowsSaved, type SavedRow } from "./api";
-import { byWhom, changeLines, isThere, isUndoKey, readEntry, rowId, savedWords, shownEntry, underWay } from "./entries";
+import { byWhom, changeLines, isThere, isUndoKey, madeOf, ownChange, readEntry, rowId, savedWords, shownEntry, stillOwn, underWay } from "./entries";
 import { cells, pasted, Saver } from "./tables";
 
 describe("rows", () => {
@@ -160,10 +160,10 @@ it("a save by an agent is never shown as the person's own", () => {
 });
 
 describe("taking a change back", () => {
-  const row = (revision: number): SavedRow => ({ values: {}, revision, updated_at: 0, updated_by: null });
+  const row = (revision: number, values: SavedRow["values"] = {}, by: string | null = null, agent: string | null = null): SavedRow => ({ values, revision, updated_at: 0, updated_by: by, by_agent: agent });
   it("the last first, and only what this person's saves changed", async () => {
     let n = 4;
-    const saver = new Saver(async (_id, edits) => (edits[0].set?.note === "same" ? { revision: 9, rows: [{ key: edits[0].key, row: row(edits[0].base) }] } : { revision: ++n, rows: edits.map((e) => ({ key: e.key, row: e.delete ? null : row(n) })) }));
+    const saver = new Saver(async (_id, edits) => (edits[0].set?.note === "same" ? { revision: 9, rows: [{ key: edits[0].key, row: row(edits[0].base) }] } : { revision: ++n, rows: edits.map((e) => ({ key: e.key, row: e.delete ? null : row(n, { ...e.key, ...e.set }, "ana") })) }));
     const idle = async () => { while (saver.state !== "idle") await new Promise((ok) => setTimeout(ok)); };
     saver.edit({ id: "a" }, null, { set: { note: "x" } });
     await idle();
@@ -172,13 +172,48 @@ describe("taking a change back", () => {
     saver.edit({ id: "c" }, row(8), { set: { note: "same" } }); // nothing to change: the revision it answers is somebody else's
     await idle();
     expect(saver.made).toEqual([
-      { revision: 5, rows: [{ id: rowId({ id: "a" }), key: { id: "a" }, columns: ["note"] }] },
-      { revision: 6, rows: [{ id: rowId({ id: "b" }), key: { id: "b" }, columns: [] }] },
+      { revision: 5, rows: [{ id: rowId({ id: "a" }), key: { id: "a" }, columns: ["note"], after: { id: "a", note: "x" }, by: "ana" }] },
+      { revision: 6, rows: [{ id: rowId({ id: "b" }), key: { id: "b" }, columns: [], after: null, by: null }] },
     ]);
     const undone: number[] = [];
     saver.edit({ id: "d" }, null, { set: { note: "z" } }); // still being saved as it is taken back
     for (let i = 0; i < 4; i++) await saver.undoLast(async (r) => undone.push(r));
     expect(undone).toEqual([7, 6, 5]);
+  });
+
+  it("shows Saved and Undo only while the row is still as that save left it", () => {
+    const id = rowId(A);
+    const saved = row(5, { id: "a", note: "first" }, "ana");
+    const last = madeOf(5, [{ key: A, base: 4, set: { note: "first" } }], () => saved);
+    expect(ownChange(last, id, saved)?.columns).toEqual(["note"]);
+    // Ben changed the row, added another column, changed it back, or deleted it.
+    expect(ownChange(last, id, row(6, { id: "a", note: "ben" }, "ben"))).toBeUndefined();
+    expect(ownChange(last, id, row(6, { id: "a", note: "first", extra: "hi" }, "ben"))).toBeUndefined();
+    expect(ownChange(last, id, row(7, { id: "a", note: "first" }, "ben"))).toBeUndefined();
+    expect(ownChange(last, id, null)).toBeUndefined();
+    // An agent changed it, even for the same person and back to the same values.
+    expect(ownChange(last, id, row(6, { id: "a", note: "first" }, "ana", "mcp"))).toBeUndefined();
+    // An override emptied on purpose (`null`) is not the same as an omitted column.
+    const unset = madeOf(5, [{ key: A, base: 4, unset: ["note"] }], () => row(5, { id: "a" }, "ana"));
+    expect(ownChange(unset, id, row(6, { id: "a", note: null }, "ana"))).toBeUndefined();
+    // After Ana undoes a later change, the row has a newer revision with the earlier save's values: still hers to undo.
+    expect(ownChange(last, id, row(8, { note: "first", id: "a" }, "ana"))?.columns).toEqual(["note"]);
+    // Without sign-in, the values still tell a later edit from an undo back to this save.
+    const anon = madeOf(5, [{ key: A, base: 4, set: { note: "first" } }], () => row(5, { id: "a", note: "first" }, null));
+    expect(ownChange(anon, id, row(6, { id: "a", note: "other" }, null))).toBeUndefined();
+    expect(ownChange(anon, id, row(7, { id: "a", note: "first" }, null))?.columns).toEqual(["note"]);
+    // A cleared row stays cleared until somebody enters it again, and again after undoing a re-entry.
+    const cleared = madeOf(6, [{ key: A, base: 5, delete: true }], () => null);
+    expect(ownChange(cleared, id, null)?.columns).toEqual([]);
+    expect(ownChange(cleared, id, row(7, { id: "a", note: "ben" }, "ben"))).toBeUndefined();
+    // Multi-row save: if any shown row changed since, none of its rows offers a conflicting Undo.
+    const two = madeOf(
+      9,
+      [{ key: A, base: 0, set: { note: "a" } }, { key: B, base: 0, set: { note: "b" } }],
+      (i) => (i === 0 ? row(9, { id: "a", note: "a" }, "ana") : row(9, { id: "b", note: "b" }, "ana")),
+    );
+    expect(stillOwn(two, [{ id: rowId(A), row: row(9, { id: "a", note: "a" }, "ana") }, { id: rowId(B), row: row(9, { id: "b", note: "b" }, "ana") }])).toBe(two);
+    expect(stillOwn(two, [{ id: rowId(A), row: row(10, { id: "a", note: "ben" }, "ben") }, { id: rowId(B), row: row(9, { id: "b", note: "b" }, "ana") }])).toBeNull();
   });
 
   it("Ctrl+Z, but not where it takes back typing", () => {

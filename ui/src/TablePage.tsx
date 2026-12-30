@@ -25,7 +25,7 @@ import { IconCheck, IconHistory, IconPlus, IconRerun, IconSearch, IconTable } fr
 import { onPageEvent } from "./pageEvents";
 import { newId } from "./presence";
 import { runAllowed } from "./runGate";
-import { byWhom, changeLines, isThere, isUndoKey, keyText, madeOf, madeText, readEntry, rowId, savedWords, shownEntry, underWay, type Made } from "./entries";
+import { byWhom, changeLines, isThere, isUndoKey, keyText, madeOf, madeText, ownChange, readEntry, rowId, savedWords, shownEntry, stillOwn, underWay, type Made } from "./entries";
 import { pasted, Saver, type Draft } from "./tables";
 import { failed, notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
@@ -281,6 +281,8 @@ export function EditPane(props: {
   const entered = table.columns.filter((c) => !c.key);
   const facts = [node.description ?? table.description, about ? `One row for each in ${about.node}` : null, table.agents ? "Agents can change rows too" : null].filter(Boolean).join(" · ");
   const filtered = !!asked.find || asked.show !== "all";
+  const shownLast = stillOwn(last, lines);
+  const ownOf = (l: Line) => (l.draft ? undefined : ownChange(shownLast, l.id, l.row));
 
   const columns: TableColumn<Line>[] = [
     ...table.key.map(
@@ -315,14 +317,14 @@ export function EditPane(props: {
         key: `entered:${c.name}`,
         header: c.help ? <span title={c.help}>{c.name}</span> : c.name,
         width: share(c.choices ? 140 : WIDTHS[c.type]),
-        renderCell: (l) => <Cell column={c} line={l} saver={saver} canEdit={canEdit} from={about?.node ?? null} isJustSaved={isJustSaved(last, l, c.name)} />,
+        renderCell: (l) => <Cell column={c} line={l} saver={saver} canEdit={canEdit} from={about?.node ?? null} isJustSaved={!!ownOf(l)?.columns.includes(c.name)} />,
       }),
     ),
     {
       key: "changed",
       header: "Changed",
       width: pixel(130),
-      renderCell: (l) => <Changed line={l} onUndo={canEdit && !l.draft && !l.row?.by_agent && last?.rows.some((r) => r.id === l.id) ? () => void undo() : undefined} />,
+      renderCell: (l) => <Changed line={l} onUndo={canEdit && ownOf(l) ? () => void undo() : undefined} />,
     },
     {
       key: "more",
@@ -463,9 +465,6 @@ export function EditPane(props: {
 }
 
 const MOD = /Mac|iPhone|iPad/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "Cmd" : "Ctrl";
-
-/** Whether a value is part of the last change made here, and saved. */
-const isJustSaved = (last: Made | null, l: Line, column: string) => !l.draft && !l.row?.by_agent && !!last?.rows.some((r) => r.id === l.id && r.columns.includes(column));
 
 /** Who last changed a row and when, or what is wrong with it as a whole. */
 function Changed({ line: l, onUndo }: { line: Line; onUndo?: () => void }) {
@@ -680,7 +679,7 @@ function AddDialog({ name, columns, onSaved, onClose }: { name: string; columns:
       const key = Object.fromEntries(columns.filter((c) => c.key).map((c) => [c.name, values[c.name]]));
       const edits = [{ key, base: 0, set: Object.fromEntries(Object.entries(values).filter(([c]) => !(c in key))) }];
       const done = await api.saveRows(name, request.current, edits);
-      onSaved(madeOf(done.revision, edits, () => true));
+      onSaved(madeOf(done.revision, edits, (i) => done.rows[i]?.row ?? null));
       onClose();
     } catch (e) {
       const said = wrongIn(e);
@@ -770,7 +769,7 @@ function PasteDialog({ name, table, onSaved, onClose }: { name: string; table: E
     setBusy(true);
     try {
       const done = await api.saveRows(name, request.current, edits);
-      onSaved(madeOf(done.revision, edits, (i) => (done.rows[i]?.row?.revision ?? 0) !== edits[i].base));
+      onSaved(madeOf(done.revision, edits, (i) => ((done.rows[i]?.row?.revision ?? 0) !== edits[i].base ? (done.rows[i]?.row ?? null) : undefined)));
       onClose();
     } catch (e) {
       notifyError("Couldn't save the rows", e);

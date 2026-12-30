@@ -212,7 +212,7 @@ export class Saver {
         const done = await this.send(request, edits);
         this.state = "saving";
         this.revision = Math.max(this.revision, done.revision);
-        const m = madeOf(done.revision, edits, (i) => (done.rows[i]?.row?.revision ?? 0) !== edits[i].base);
+        const m = madeOf(done.revision, edits, (i) => ((done.rows[i]?.row?.revision ?? 0) !== edits[i].base ? (done.rows[i]?.row ?? null) : undefined));
         if (m) this.made = [...this.made, m];
         done.rows.forEach(({ row }, i) => {
           const [id, d] = ready[i];
