@@ -572,7 +572,8 @@ projects that have requested or received access.
    apply from the next run. A copy of a project needs its own grants.
    Existing outputs and runs in progress are kept.
 
-**Secrets.** A node reads `os.environ["SERVICE_TOKEN"]`. Project and group
+**Secrets.** A node reads `os.environ["SERVICE_TOKEN"]`. A key of several lines, such
+as a PEM file, keeps them: paste it, or load it from its file. Project and group
 variables take precedence, then granted secrets, then the hub variables
 available to everyone. All the usual rules for [masking and encryption](environment.md)
 apply. Anyone who can edit the project can write code that reads the
