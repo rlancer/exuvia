@@ -57,7 +57,7 @@ def api(monkeypatch):
     (RSA, pem(RSA)),
     (RSA, pem(RSA, serialization.PrivateFormat.TraditionalOpenSSL)),
     (ED, pem(ED).replace("\n", "\\n")),  # as a .env file keeps it
-])
+], ids=["ed25519", "rsa", "rsa-pkcs1", "one-line"])
 def test_a_request_is_signed_with_either_kind_of_key(api, monkeypatch, key, text):
     pages, seen = api
     pages["/portfolio/positions"] = [{"market_positions": []}]
@@ -138,7 +138,7 @@ def test_market_data_needs_no_key(api, monkeypatch):
             kalshi.get(path)
 
 
-@pytest.mark.parametrize("text", ["not a key", pem(ED)[:60], pem(ec.generate_private_key(ec.SECP256R1()))])
+@pytest.mark.parametrize("text", ["not a key", pem(ED)[:60], pem(ec.generate_private_key(ec.SECP256R1()))], ids=["text", "cut-off", "another-kind"])
 def test_a_bad_key_is_named_and_never_shown(api, monkeypatch, text):
     monkeypatch.setenv("KALSHI_PRIVATE_KEY", text)
     with pytest.raises(KalshiError, match="KALSHI_PRIVATE_KEY is not a private key") as e:
