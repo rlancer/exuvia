@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ago } from "../ago";
 import type { EditColumn, Entered, EnteredRow, RowsShown, SavedRow, TableSave } from "../api";
-import { changeLines, keyText, readEntry, rowId, shownEntry } from "../entries";
+import { changeLines, isUndoKey, keyText, madeText, readEntry, rowId, savedWords, shownEntry } from "../entries";
 import type { Editable, EditableOptions, EditableRow } from "./editable";
 import type { RowOutcome } from "./protocol";
 
@@ -43,7 +43,7 @@ const CSS = `
 .exv-et{color:var(--text);font:13px/1.45 var(--sans);display:flex;flex-direction:column;gap:8px;min-width:0}
 .exv-et-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .exv-et-grow{flex:1}
-.exv-et-state{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.exv-et-state{min-width:128px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
 .exv-et-state i{width:7px;height:7px;border-radius:50%;background:var(--dot)}
 .exv-et button,.exv-et input,.exv-et select,.exv-et textarea{font:inherit;color:inherit}
 .exv-et-b{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
@@ -68,6 +68,10 @@ const CSS = `
 .exv-et-cell>:first-child{flex:1}
 .exv-et-x{background:none;border:0;color:var(--muted);cursor:pointer;padding:3px 6px;border-radius:5px}
 .exv-et-x:hover{background:var(--panel-2);color:var(--text)}
+.exv-et .exv-et-link{background:none;border:0;padding:2px 6px;border-radius:5px;color:var(--accent);cursor:pointer}
+.exv-et-link:hover:not(:disabled){background:var(--panel-2)}
+.exv-et .exv-et-link:disabled{color:var(--faint);cursor:default}
+.exv-et-tick{color:var(--fresh);flex:none}
 .exv-et-bad{color:var(--failed);font-size:12px}
 .exv-et-note{border:1px solid var(--line);border-left:3px solid var(--stale);border-radius:6px;padding:8px 12px;background:var(--panel);display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .exv-et-note[data-bad]{border-left-color:var(--failed)}
@@ -135,6 +139,28 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
       });
     };
 
+    const [undone, setUndone] = useState<string | null>(null);
+    const undo = async () => {
+      setUndone(null);
+      try {
+        if (t.lastChange && !(await t.undoLast()).ok) setUndone("It can't be undone: somebody changed that row since.");
+      } catch (e) {
+        setUndone(e instanceof Error ? e.message : String(e));
+      }
+    };
+    const undoing = useRef(undo);
+    undoing.current = undo;
+    useEffect(() => {
+      if (!t.canEdit) return;
+      const key = (e: KeyboardEvent) => {
+        if (!isUndoKey(e)) return;
+        e.preventDefault();
+        void undoing.current();
+      };
+      window.addEventListener("keydown", key);
+      return () => window.removeEventListener("keydown", key);
+    }, [t.canEdit]);
+
     const style = <style>{CSS}</style>;
     if (!t.columns)
       return (
@@ -152,17 +178,9 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
     const columns = props.columns ? props.columns.flatMap((n) => all.filter((c) => c.name === n)) : all;
     const state = t.state!;
     const unsaved = [...pending.values()].filter((p) => p.errors || p.conflict).length;
-    const [dot, said] = unsaved
-      ? ["failed", `${unsaved} row${unsaved === 1 ? "" : "s"} not saved`]
-      : t.saving
-        ? ["running", "Saving"]
-        : state.status === "failed"
-          ? ["failed", "Saved, not applied"]
-          : state.status === "publishing"
-            ? ["running", "Saved, applying"]
-            : state.status === "waiting"
-              ? ["stale", t.apply === "manual" ? "Saved, not applied yet" : "Saved, applied in a moment"]
-              : ["fresh", state.revision ? `Applied${state.published_at ? ` ${ago(state.published_at)}` : ""}` : "Nothing entered yet"];
+    const words = savedWords(t.updating && state.status === "applied" ? { ...state, updating: true } : state, t.apply!);
+    const [dot, said] = unsaved ? ["failed", `${unsaved} row${unsaved === 1 ? "" : "s"} not saved`] : t.saving ? ["running", "Saving"] : [words.dot, words.text];
+    const last = t.canEdit ? t.lastChange : null;
     const toApply = t.canEdit && !unsaved && !t.saving && (state.status === "failed" ? !state.refused : state.status === "waiting" && t.apply === "manual");
     const filters: [RowsShown, string][] = [["all", "All"], ["missing", "Not filled in"], ["entered", "Filled in"], ...(t.counts?.unmatched ? [["unmatched", `Not in ${t.source!.node}`] as [RowsShown, string]] : [])];
     const total = t.total ?? 0;
@@ -187,6 +205,7 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
               <i style={{ "--dot": `var(--${dot})` } as CSSProperties} />
               {said}
             </span>
+            {t.canEdit && <button type="button" className="exv-et-link" disabled={!last} title={last ? `Take back your last change, to ${madeText(last)} (Ctrl+Z)` : undefined} onClick={() => void undo()}>Undo</button>}
             <span className="exv-et-grow" />
             {toApply && <button type="button" className="exv-et-b" data-main onClick={() => void t.applyNow()}>{state.status === "failed" ? "Try again" : "Apply"}</button>}
             {t.canEdit && <button type="button" className="exv-et-b" aria-expanded={panel === "add"} onClick={() => setPanel(panel === "add" ? null : "add")}>Add a row</button>}
@@ -195,6 +214,7 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
         )}
         {t.error && <div className="exv-et-note" data-bad role="alert">{t.error}<button type="button" className="exv-et-b" onClick={t.reload}>Try again</button></div>}
         {state.status === "failed" && state.error && <div className="exv-et-note" data-bad role="alert">{state.error}</div>}
+        {undone && <div className="exv-et-note" role="alert">{undone}<button type="button" className="exv-et-b" onClick={() => setUndone(null)}>Dismiss</button></div>}
         {t.notice && <div className="exv-et-note">{t.notice}</div>}
         {t.source?.error && <div className="exv-et-note">{t.source.error}</div>}
         {[...pending].map(([id, p]) => {
@@ -237,17 +257,18 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
                 {t.rows.map((r) => {
                   const id = rowId(r.key);
                   const p = pending.get(id);
+                  const own = p ? undefined : last?.rows.find((x) => x.id === id); // this person's last change, saved
                   const whole = p?.errors?.[""] ?? r.problems.find((x) => !x.column)?.message;
                   return (
                     <tr key={id}>
                       {keys.map((c) => <td key={c.name} className="exv-et-key">{shownEntry(r.key[c.name])}</td>)}
                       {columns.map((c) => (
                         <td key={c.name}>
-                          {c.entered ? <Cell column={c.entered} label={`${name(c.name)} of ${keyText(r.key)}`} row={r} pending={p} canEdit={t.canEdit && !p?.conflict} from={t.source?.node ?? null} onChange={(what) => void change(r, what)} /> : <span className="exv-et-dim">{shownEntry(r.source?.[c.name])}</span>}
+                          {c.entered ? <Cell column={c.entered} label={`${name(c.name)} of ${keyText(r.key)}`} row={r} pending={p} canEdit={t.canEdit && !p?.conflict} from={t.source?.node ?? null} isJustSaved={!!own?.columns.includes(c.name)} onChange={(what) => void change(r, what)} /> : <span className="exv-et-dim">{shownEntry(r.source?.[c.name])}</span>}
                         </td>
                       ))}
                       <td className="exv-et-dim" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-                        {whole ? <span className="exv-et-bad">{whole}</span> : p ? (p.errors ? "not saved" : p.conflict ? "to be settled" : "saving") : r.updatedAt ? [r.updatedBy, ago(r.updatedAt)].filter(Boolean).join(", ") : ""}
+                        {whole ? <span className="exv-et-bad">{whole}</span> : p ? (p.errors ? "not saved" : p.conflict ? "to be settled" : "saving") : own ? <>{r.revision ? "Saved" : "Cleared"}<button type="button" className="exv-et-link" onClick={() => void undo()}>Undo</button></> : r.updatedAt ? [r.updatedBy, ago(r.updatedAt)].filter(Boolean).join(", ") : ""}
                       </td>
                       {t.canEdit && (
                         <td>
@@ -280,7 +301,7 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
 const without = (row: EnteredRow, names: string[]): EnteredRow => Object.fromEntries(Object.entries(row).filter(([c]) => !names.includes(c)));
 
 /** One value of a row: shown, and changed where it stands. */
-function Cell(props: { column: EditColumn; label: string; row: EditableRow; pending: Pending | undefined; canEdit: boolean; from: string | null; onChange: (c: Partial<Pick<Pending, "set" | "unset">>) => void }): ReactNode {
+function Cell(props: { column: EditColumn; label: string; row: EditableRow; pending: Pending | undefined; canEdit: boolean; from: string | null; isJustSaved: boolean; onChange: (c: Partial<Pick<Pending, "set" | "unset">>) => void }): ReactNode {
   const { column: c, label, row, pending: p, canEdit } = props;
   const values: EnteredRow = p?.delete ? {} : { ...row.values, ...p?.set };
   const has = c.name in values && !p?.unset.includes(c.name);
@@ -300,14 +321,11 @@ function Cell(props: { column: EditColumn; label: string; row: EditableRow; pend
   );
   return (
     <>
-      {c.override && has && canEdit ? (
-        <div className="exv-et-cell">
-          <div>{input}</div>
-          <button type="button" className="exv-et-x" aria-label={`Reset ${label}`} title={props.from ? `Go back to ${props.from}'s value${row.source ? `, ${shownEntry(row.source[c.name]) || "none"}` : ""}` : "Take the value away"} onClick={() => props.onChange({ unset: [c.name] })}>↺</button>
-        </div>
-      ) : (
-        input
-      )}
+      <div className="exv-et-cell">
+        <div>{input}</div>
+        {props.isJustSaved && !wrong && <span className="exv-et-tick" role="img" aria-label="Saved">✓</span>}
+        {c.override && has && canEdit && <button type="button" className="exv-et-x" aria-label={`Reset ${label}`} title={props.from ? `Go back to ${props.from}'s value${row.source ? `, ${shownEntry(row.source[c.name]) || "none"}` : ""}` : "Take the value away"} onClick={() => props.onChange({ unset: [c.name] })}>↺</button>}
+      </div>
       {wrong && <div className="exv-et-bad" role="alert">{wrong}</div>}
     </>
   );

@@ -43,8 +43,8 @@ export default async function film(s, { stage }) {
   const node = (page, name) => page.locator(`.react-flow__node[data-id="${name}"]`);
   const button = (page, name) => page.getByRole("button", { name, exact: true });
   const cell = (page, column, problem) => page.getByRole("button", { name: new RegExp(`^${column} of ${problem}`) });
-  const applied = (page) => page.getByRole("status").filter({ hasText: /^Applied/ }).first().waitFor({ timeout: 30000 });
-  const waiting = (page) => page.getByRole("status").filter({ hasText: /^Saved, appl/ }).first().waitFor({ timeout: 10000 });
+  const applied = (page) => page.getByRole("status").filter({ hasText: /^Saved\. Up to date/ }).first().waitFor({ timeout: 30000 });
+  const waiting = (page) => page.getByRole("status").filter({ hasText: /^Saved\. Updating/ }).first().waitFor({ timeout: 10000 });
   const chart = ana.locator("iframe").first().contentFrame();
   /** The chart, once it says `total`: what was entered has reached it. */
   const board = async (total) => {
@@ -99,7 +99,7 @@ export default async function film(s, { stage }) {
     await s.type("Thicker boxes", { cps: 13 });
     await s.press("Enter");
     await waiting(ana);
-    await s.point(ana.getByRole("status").filter({ hasText: /^Saved, appl|^Applied/ }).first(), { dx: 1.1, dy: 0.9, on: "There's no save" });
+    await s.point(ana.getByRole("status").filter({ hasText: /^Saved\./ }).first(), { dx: 1.1, dy: 0.9, on: "There's no save" });
     await applied(ana);
     await s.wait(0.6);
   });

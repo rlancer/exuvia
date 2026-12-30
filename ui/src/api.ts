@@ -1296,6 +1296,10 @@ export interface TableState {
   error: string | null;
   /** The rows don't fit the table's declaration: trying again won't help. */
   refused: boolean;
+  /** What follows from the table is being run. */
+  updating?: boolean;
+  /** Some of what follows from it failed, and shows older rows. */
+  behind?: boolean;
 }
 
 export type RowsShown = "all" | "missing" | "entered" | "unmatched";

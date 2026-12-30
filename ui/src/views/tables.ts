@@ -6,7 +6,7 @@
  * an edit is saved once whatever becomes of the connection, or of the frame.
  */
 import { api, ApiError, type EnteredRow, type RowEdit, type RowsSaved, type SavedRow } from "../api";
-import { keyText, rowId } from "../entries";
+import { keyText, madeOf, rowId, underWay } from "../entries";
 import { onPageEvent, publishPageEvent } from "../pageEvents";
 import { newId } from "../presence";
 import { declined, runAllowed } from "../runGate";
@@ -82,6 +82,7 @@ export class ViewTables {
     const t = await api.editTable(table, q, this.o.view, this.o.params());
     this.note(table, t);
     this.watch();
+    if (!this.of(table).settled && !this.gone) this.poll();
     return {
       table, description: t.description ?? "", columns: t.columns, key: t.key, apply: t.apply, source: t.source, state: t.state, rows: t.rows,
       total: t.total, counts: t.counts, notice: t.notice ?? null, canEdit: this.o.canEdit(table),
@@ -106,7 +107,8 @@ export class ViewTables {
   private async addOne(table: string, e: ViewEdit): Promise<RowOutcome> {
     try {
       const done = await this.of(table).send(newId(), [{ key: e.key, base: 0, set: e.set }]);
-      return { ok: true, row: done.rows[0]?.row ?? null };
+      this.of(table).saver.note(madeOf(done.revision, [e], () => true));
+      return { ok: true, row: done.rows[0]?.row ?? null, revision: done.revision };
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       const said = (err.detail ?? {}) as { errors?: { column: string | null; message: string }[]; conflicts?: { now: SavedRow | null }[] };
@@ -172,13 +174,15 @@ export class ViewTables {
     saver.edit(e.key, e.base ? { revision: e.base, values: {}, updated_at: 0, updated_by: null } : null, { set: e.set, unset: e.unset, delete: e.delete });
     let done = this.waiting.get(at); // another edit of the same row, not saved yet: they go together
     if (!done) {
+      const known = new Set(saver.made.map((m) => m.revision));
       done = new Promise<RowOutcome>((resolve) => {
         const off = saver.subscribe(() => {
           const d = saver.draft(id);
           if (d && !d.errors && d.now === undefined) return;
           off();
           this.waiting.delete(at);
-          if (!d) return resolve({ ok: true, row: saver.row(id, null) });
+          const made = [...saver.made].reverse().find((m) => m.rows.some((r) => r.id === id));
+          if (!d) return resolve({ ok: true, row: saver.row(id, null), ...(made && !known.has(made.revision) && { revision: made.revision }) });
           saver.discard(id); // the view has it, and shows it to the person
           if (this.gone) this.o.lost(table, keyText(e.key));
           resolve(d.errors ? { ok: false, row: null, errors: d.errors } : { ok: false, row: d.now ?? null, conflict: true });
@@ -212,11 +216,12 @@ export class ViewTables {
   private note(table: string, t: Pick<EditableData, "state" | "source" | "apply">): boolean {
     const k = this.of(table);
     const sign = JSON.stringify([t.state, t.source?.made_at, t.source?.error]);
-    const was = k.sign;
+    const [was, wasSettled] = [k.sign, k.settled];
     Object.assign(k, {
       apply: t.apply, source: t.source?.node ?? null, sign,
-      settled: t.state.status === "applied" || t.state.status === "failed" || (t.apply === "manual" && t.state.status === "waiting"),
+      settled: !underWay(t.state, t.apply),
     });
+    if (!wasSettled && k.settled) publishPageEvent({ type: "caught-up", node: table });
     return was !== sign;
   }
 
@@ -226,7 +231,7 @@ export class ViewTables {
     publishPageEvent({ type: "edited", node: table });
     if (this.gone) return;
     this.tell(table);
-    if (this.polling !== undefined) this.poll(); // sooner than was planned
+    this.poll(); // sooner than was planned, or for as long as it is under way
   }
 
   private tell(table: string): void {
@@ -252,6 +257,8 @@ export class ViewTables {
   private poll(): void {
     clearTimeout(this.polling);
     const soon = [...this.known.values()].some((k) => !k.settled);
+    // The event stream says who changed what, but not that all that follows from an edit has run.
+    if (!soon && !this.o.polls()) return;
     this.polling = setTimeout(async () => {
       if (this.awake)
         for (const table of this.known.keys())

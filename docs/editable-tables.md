@@ -58,13 +58,22 @@ has is kept, under **Not in themes**.
 
 Click a value to change it. Enter or leaving the field saves it, Escape
 doesn't. A value the table doesn't take stays where you typed it, with what is
-wrong. The state beside the name says where your edits are:
+wrong. A tick marks what was just saved, and **Undo**, on the row and above the
+table, takes your last change back; press it again for the one before, or
+Ctrl+Z (Cmd+Z). It covers what you changed since you opened the page, unless
+somebody changed the row since: for anything else there is **History**.
 
-- **Saved, applied in a moment**: they are stored, and will be in the table
-  everything reads shortly. Edits made close together are applied together.
-- **Applied**: SQL, Python and views read them.
-- **Saved, not applied**: something went wrong between the two, and the page
-  says what. Nothing is lost, and the last version applied is still read.
+The state beside the name says where your edits are:
+
+- **Saved. Updating…**: they are stored, and are applied to the table a few
+  seconds after the last one, together. Then what reads it runs.
+- **Saved. Up to date**: SQL, Python and views read them, and what runs after
+  the table (a node with `cascade=False` doesn't) has run.
+- **Saved, but something that uses it couldn't update**: the rows are in use,
+  and a node that follows from them failed, so what it feeds is older.
+- **Saved, not applied yet**: the table waits for **Apply** (`apply="manual"`).
+- **Saved, but not in use yet**: the rows couldn't be applied, and the page
+  says why. Nothing is lost, and the last version applied is still read.
   exuvia tries again by itself, and **Try again** does so now.
 
 If someone else changed the row since you opened it, yours isn't saved over
@@ -132,7 +141,7 @@ People can fill a table in without seeing the workbench: in a
 `<EditableTable>` is the editor of the workbench's Data tab in the view's own
 colours: a line for each row of the source, values saved as they are entered,
 what is wrong beside the field, both versions when two people changed one row,
-filters, adding a row, and the history with **Undo**. It doesn't paste rows.
+filters, adding a row, **Undo** and the history. It doesn't paste rows.
 
 ```tsx
 import { EditableTable } from "exuvia";
@@ -182,8 +191,10 @@ export default function Review() {
 | `saveAll([{row, values}, …])` | several at once, each saved or refused by itself |
 | `clear(row, columns)` | take values away: an override goes back to the source's |
 | `remove(row)` | take away all that was entered for a row. Deleting more than one row at once makes the page ask first |
+| `undoLast()`, `lastChange` | take back the last change made here, then the one before; what that is (`{revision, rows}`), or null: offer an Undo beside your own controls, which save at once |
+| `updating` | an edit is on its way: being saved, applied, or used by what reads the table. Show it by a chart that is about to change |
 | `history({row, before})`, `undo(revision)` | every save with who made it; put one back |
-| `state`, `applyNow()` | `applied`, `publishing`, `waiting` or `failed`, as [in the editor](#the-editor); apply now, for `apply="manual"` |
+| `state`, `applyNow()` | `status` (`applied`, `publishing`, `waiting` or `failed`) and `behind`, as [in the editor](#the-editor); apply now, for `apply="manual"` |
 | `columns`, `key`, `source`, `loading`, `error`, `saving`, `reload()` | how the table is declared, and where reading and saving are |
 
 Each save answers `{ok, row}`, or `{ok: false}` with `errors` by column (`""`
