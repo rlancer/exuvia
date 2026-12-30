@@ -104,6 +104,7 @@ class AgentReq(BaseModel):
     session_id: str | None = None
     selected: str | None = None
     view: ViewOnScreen | None = None
+    in_view: bool = False  # asked in ``view`` itself, in a chat of its own (`useAgent`): the turn only reads, whoever asks
 
 
 class ActionReq(BaseModel):
@@ -290,11 +291,21 @@ def project_router(
             raise HTTPException(400, "Set ANTHROPIC_API_KEY or OPENROUTER_API_KEY (or PORTKEY_API_KEY with EXUVIA_MODEL) to enable the agent.")
         if body.session_id:
             _own_chat(ctx, body.session_id)
+        in_view = None
+        if body.in_view:
+            in_view = body.view.name if body.view else ""
+            view = ctx.ws.graph.views.get(in_view)
+            if view is None:
+                raise HTTPException(404, f"no view {in_view}")
+            if "ask" not in view.actions:
+                raise HTTPException(403, f'view {in_view} does not offer the agent: add "ask" to "actions" in its view.json')
+            if body.session_id and not agent.only_in_view(body.session_id, in_view):
+                raise HTTPException(409, "this conversation went on outside the view: start a new one")
         try:
             # The turn runs in the background: closing this stream does not
             # stop it, and /events carries the same events for re-attaching.
             _, queue = agent.start(
-                body.session_id, body.message, body.selected, body.view.model_dump() if body.view else None
+                body.session_id, body.message, body.selected, body.view.model_dump() if body.view else None, in_view
             )
         except RuntimeError as e:
             raise HTTPException(409, str(e)) from e

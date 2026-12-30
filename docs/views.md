@@ -294,11 +294,12 @@ export default function App() {
 | `useView()`, `useDark()` | the view's name, title and reads; whether the page is in dark mode |
 | `useRefreshing(node?)` | true while a node the view reads (or `node`) is being re-run, such as a live node refreshing as the view opened; the hooks keep the data they have until the new output lands |
 | `useRun(requestId)`, `runStatus(id)`, `onRun(fn)`, `waitForRun(id)` | follow a `run()` request by its `requestId` through `queued`, `running`, `succeeded`, `failed` or `cancelled`, with batch counts in `progress` (`completed`, `total`, `queued`, `running`, `succeeded`, `failed`, `cancelled`), per-read-node `nodes`, latest application progress per running read node in `nodeProgress` (`{completed, total, unit, phase, attempt, updatedAt}` from `exuvia.progress()`), `error`, and the `params` submitted when `run()` was called |
-| `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. The frame cannot save files itself, so the page does |
-| `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` leads nowhere, since the sandbox may not navigate the page and the frame may not leave its view; `open` rejects when the project has no such thing |
+| `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. |
+| `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` leads nowhere in the sandbox; `open` rejects when the project has no such thing |
 | `useDoc(name)`, `doc(name)` | a project document's Markdown, `{name, title, text}`, for a document listed in `docs` in the view.json; read when the view opens |
 | `<EditableTable table="theme_notes" />`, `useEditable(table)` | a table people fill in, listed in `edits` in the view.json ([In your own app](editable-tables.md#in-your-own-app)) |
 | `useAgentContext({region, selected})` | tells [the agent](agent.md) what is chosen in the view, so a question about it is answered for that. JSON, up to 4,000 characters |
+| `useAgent()`, `ask(text)`, `<AgentAnswer>` | [a chat with the agent](view-chat.md) in the view's own design |
 | `useSession()`, `session()` | who is looking and where: `user`, `role`, `link`, `project`, `hub`, `surface`, `address` and `actions` (below) |
 | `copyLink()`, `share()`, `run(nodes?, opts?)` | ask the page to copy the view's link, open the Share dialog, or run read nodes; each needs its name in `actions` in the view.json and a click (below) |
 
@@ -324,7 +325,7 @@ something with the project, without being able to change anything itself.
 | `hub` | the project is on a hub |
 | `surface` | where the view is shown: `workbench` (Views mode), `app` (`?app=`), `canvas` (pinned on the canvas or in the notebook), `timeline` (a post) or `chat` (shown by the agent) |
 | `address` | the view's address as an app, with the parameters it shows |
-| `actions` | `{copyLink, share, run}`: whether each would be done here, now |
+| `actions` | `{copyLink, share, run, ask}`: whether each would be done here, now |
 
 It never carries an email address or a token. What a view is told can reach
 node code, since it can set parameters and opening it re-runs live nodes, so

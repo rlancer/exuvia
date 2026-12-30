@@ -98,7 +98,7 @@ VIEW_CARD_SUFFIXES = (".png", ".jpg", ".jpeg")
 # the `exuvia` function that asks. The page does each in its own UI, after a
 # click in the view, and only for someone allowed to. A project action declared
 # under ``actions/<name>.py`` is allowed by listing ``"action:<name>"``.
-VIEW_ACTIONS = ("copyLink", "share", "run", "openExternal", "connect")
+VIEW_ACTIONS = ("copyLink", "share", "run", "openExternal", "connect", "ask")
 ACTION_DIR = "actions"
 ACTION_PREFIX = "action:"
 ACTION_TIMEOUT_MAX = 300.0
@@ -230,7 +230,7 @@ class View:
     edits: list[str] = field(default_factory=list)
     # Project documents whose Markdown it reads (`useDoc`), by short name: README, plan, research/notes.
     docs: list[str] = field(default_factory=list)
-    # What it may ask the page to do (VIEW_ACTIONS): copyLink, share, run.
+    # What it may ask the page to do (VIEW_ACTIONS): copyLink, share, run, ask.
     actions: list[str] = field(default_factory=list)
     # Pinned on the canvas: rendered live in a card of this size. None: the
     # canvas shows it as a small card under the nodes it reads.

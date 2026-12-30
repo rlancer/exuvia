@@ -723,7 +723,7 @@ describe("actions and the session", () => {
     const base = { view: { name: "board", actions: ["copyLink" as const, "share" as const, "run" as const] }, surface: "app" as const, origin: "https://hub" };
     const params = { params: { as_of: "2026-11-06" }, specs: [] };
     const owner = viewSession({ ...base, access: FULL_ACCESS, page: { project: "Markets", share }, params, pinned: false, hubProject: "markets" });
-    expect(owner.actions).toEqual({ copyLink: true, share: true, run: true, openExternal: false, connect: false });
+    expect(owner.actions).toEqual({ copyLink: true, share: true, run: true, openExternal: false, connect: false, ask: false });
     const withConnect = viewSession({
       ...base,
       view: { name: "board", actions: ["connect"] },
@@ -757,6 +757,13 @@ describe("actions and the session", () => {
     expect(actionUnavailable("run", { access: signedIn, page: null, pinned: false, hub: true })).toMatch(/Request access/);
     expect(actionUnavailable("run", { access: { ...signedIn, canRunViews: true }, page: null, pinned: false, hub: true })).toBeNull();
     expect(actionUnavailable("share", { access: FULL_ACCESS, page: null, pinned: false, hub: false })).toMatch(/on a hub/);
+    const here = { page: null, pinned: false, hub: true, ai: true };
+    expect(actionUnavailable("ask", { ...here, access: FULL_ACCESS })).toBeNull();
+    expect(actionUnavailable("ask", { ...here, access: { ...viewer, canChat: true } })).toBeNull();
+    expect(actionUnavailable("ask", { ...here, access: signedIn })).toMatch(/Request access/);
+    expect(actionUnavailable("ask", { ...here, access: viewer })).toMatch(/ask its owner/);
+    expect(actionUnavailable("ask", { ...here, access: FULL_ACCESS, ai: false })).toMatch(/No model/);
+    expect(actionUnavailable("ask", { ...here, access: FULL_ACCESS, pinned: true })).toMatch(/one moment/);
     expect(actionUnavailable("connect", { access: FULL_ACCESS, page: null, pinned: true, hub: true })).toMatch(/one moment/);
     expect(actionUnavailable("connect", { access: FULL_ACCESS, page: null, pinned: false, hub: false })).toMatch(/on a hub/);
     expect(actionUnavailable("connect", { access: viewer, page: null, pinned: false, hub: true })).toMatch(/Only an editor/);

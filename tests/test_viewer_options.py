@@ -258,6 +258,88 @@ def test_the_viewers_tools_change_nothing():
     assert VIEWER_CHAT_TOOLS - {"guide", "show", "ask"} <= READ_TOOLS
 
 
+# -- a view's own chat ------------------------------------------------------------
+
+
+def ask_in(client, h, view="desk", message="hello", session=None):
+    r = client.post("/p/a/api/agent", headers=h, json={
+        "message": message, "session_id": session, "view": {"name": view, "params": {}, "context": {"region": "north"}}, "in_view": True,
+    })
+    assert '"type": "error"' not in r.text, r.text
+    return r
+
+
+def session_of(answer):
+    return next(json.loads(x[6:])["session_id"] for x in answer.text.splitlines() if '"session"' in x)
+
+
+@pytest.fixture
+def desk(hub):
+    """``hub`` with a view ``desk`` that has a chat of its own."""
+    manifest = {"title": "desk", "runtime": "react", "entry": "App.tsx", "reads": ["shown"], "actions": ["ask"]}
+    assert hub.put("/p/a/api/views/desk", headers=ALICE, json=manifest).status_code == 200
+    return hub
+
+
+def test_a_views_own_chat_only_reads_for_an_editor_too(desk):
+    provider = scripted(desk)
+    before = desk.get("/p/a/api/nodes/shown", headers=ALICE).json()
+    for h in (BOB, ALICE):  # an editor, the owner
+        provider.results = []
+        provider.calls = [
+            ("write_node", {"name": "shown", "source": "x"}), ("write", {"tool": "delete_node", "args": {"name": "shown"}}),
+            ("run_node", {"name": "shown"}), ("request_env", {"name": "X", "value": "1", "reason": "r"}),
+            ("read_data_file", {"path": "data/x.csv"}), ("ask", {"question": "q", "options": ["a", "b"]}), ("list_nodes", {}),
+        ]
+        assert ask_in(desk, h).status_code == 200
+        *refused, listed = provider.results
+        assert len(refused) == 6 and all(error and text.startswith("PERMISSION") for text, error in refused)
+        assert not listed[1]
+        assert {"write", "write_node", "run_node", "ask"}.isdisjoint(provider.tools) and "show" in provider.tools
+        assert 'inside a view' in provider.system and '"desk"' in provider.system
+    assert desk.get("/p/a/api/nodes/shown", headers=ALICE).json() == before and not runs_of(desk, "shown")
+    # A view is no figure to show in an answer.
+    provider.calls, provider.results = [("show", {"view": "board"})], []
+    ask_in(desk, BOB)
+    assert provider.results[0][1] and "INVALID_INPUT" in provider.results[0][0]
+
+
+def test_a_views_own_chat_reaches_no_mcp_server(desk):
+    provider = scripted(desk)
+    agent = desk.portal.call(desk.app.state.hub.get, "a").agent
+    opened = []
+
+    async def toolbox():
+        opened.append(1)
+
+    agent._toolbox = toolbox
+    assert provider and ask_in(desk, BOB).status_code == 200 and not opened
+    assert chat(desk, BOB).status_code == 200 and opened
+
+
+def test_a_views_own_chat_is_for_views_that_offer_it_and_people_who_may_chat(desk):
+    scripted(desk)
+    assert ask_in(desk, EVE).status_code == 403  # the owner has not let viewers chat
+    allow(desk, chat=True)
+    assert ask_in(desk, EVE).status_code == 200
+    r = ask_in(desk, EVE, view="plain")
+    assert r.status_code == 403 and '"ask"' in r.json()["detail"]
+    assert ask_in(desk, EVE, view="nope").status_code == 404
+    assert ask_in(desk, share_link(desk)).status_code == 403
+
+
+def test_a_view_can_not_go_on_with_a_conversation_from_outside_it(desk):
+    """What was said in the workbench may hold what the person's own MCP servers answered."""
+    scripted(desk)
+    outside = session_of(chat(desk, BOB))
+    assert ask_in(desk, BOB, session=outside).status_code == 409
+    mine = session_of(ask_in(desk, BOB))
+    assert ask_in(desk, BOB, session=mine).status_code == 200
+    assert ask_in(desk, EVE, session=mine).status_code in (403, 404)
+    assert chat(desk, BOB, session=mine).status_code == 200  # the person may, in the workbench
+    assert ask_in(desk, BOB, session=mine).status_code == 409
+
+
 # -- not by a link ----------------------------------------------------------------
 
 

@@ -144,6 +144,7 @@ function brief(method: Method, args: unknown): string {
   if (typeof a.table === "string") return method === "saveRows" ? cut(`${a.table}: ${JSON.stringify(a.edits)}`) : a.table;
   if (method === "open") return `${a.kind}:${a.target}`;
   if (method === "openExternal") return cut(String(a.url ?? ""));
+  if (method === "ask") return cut(String(a.text ?? ""));
   if (method === "connect") return String(a.id ?? "");
   if (method === "fileMeta" || method === "filePreview" || method === "fileBytes" || method === "fileDownload")
     return a.attachment ? `${a.id}/${a.attachment}` : String(a.id ?? "");
@@ -227,6 +228,7 @@ function load(msg: Extract<ToFrame, { type: "load" }>): void {
   document.title = msg.view.title || msg.view.name;
   currentLineMap = msg.view.bundle.line_map;
   sdk.internal.onContext((context) => post({ type: "context", context }));
+  sdk.internal.draws((el, spec) => embed(el, spec as never, { actions: false }));
   sdk.internal.connect(request, msg.view, msg.params, msg.dark, msg.refreshing ?? [], msg.session);
   let Entry: unknown;
   try {
@@ -294,6 +296,9 @@ window.addEventListener("message", (e: MessageEvent) => {
       break;
     case "runUpdate":
       sdk.internal.runUpdate(msg.run);
+      break;
+    case "agent":
+      sdk.internal.agentNews(msg.turn, msg.news);
       break;
     case "tables":
       sdk.internal.tablesChanged(msg.tables);

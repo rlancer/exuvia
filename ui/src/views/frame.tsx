@@ -9,7 +9,7 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useToast } from "@astryxdesign/core/Toast";
 import { useAccess, type AccessState } from "../Access";
 import { useAwake } from "../awake";
-import { api, HUB_PROJECT, integrationApi, type Project, type ProjectAction, type ProjectIntegration, type ProjectView } from "../api";
+import { api, HUB_PROJECT, integrationApi, streamAgent, type Project, type ProjectAction, type ProjectIntegration, type ProjectView } from "../api";
 import { appUrl, projectRoot } from "../appMode";
 import { appUpdateMode } from "../appRefresh";
 import type { DocLinkHandlers } from "../Doc";
@@ -19,6 +19,7 @@ import { format, type Route } from "../route";
 import { declined } from "../runGate";
 import { notifyError } from "../toast";
 import { copyText } from "../ui/useCopy";
+import { ViewAgent } from "./agentChat";
 import { ViewBridge, frameDocument, type FrameStatus, type PageActions, type ViewSource } from "./host";
 import {
   ACTION_KINDS,
@@ -182,8 +183,8 @@ function toViewIntegration(it: ProjectIntegration): ViewIntegration {
   };
 }
 
-/** Why `kind` can't be done for this person on this page, or null when it can (whether the view declares it is the bridge's check). */
-export function actionUnavailable(kind: ActionKind, a: { access: AccessState; page: ViewPage | null; pinned: boolean; hub: boolean }): string | null {
+/** Why `kind` can't be done for this person on this page, or null when it can (whether the view declares it is the bridge's check). `ai`: there is a model to answer. */
+export function actionUnavailable(kind: ActionKind, a: { access: AccessState; page: ViewPage | null; pinned: boolean; hub: boolean; ai?: boolean }): string | null {
   if (kind === "share") {
     if (a.page?.share) return null;
     if (!a.hub) return "Sharing is for projects on a hub: this server has no one to share with.";
@@ -195,6 +196,14 @@ export function actionUnavailable(kind: ActionKind, a: { access: AccessState; pa
       return a.access.access?.can_request
         ? "The project's owner has not let viewers run what its views offer: ask them to, under Request access."
         : "Only an editor of the project can run its nodes: ask its owner for edit access.";
+  }
+  if (kind === "ask") {
+    if (a.pinned) return "This view shows one moment: ask the agent in the view's current version.";
+    if (!a.access.canChat)
+      return a.access.access?.can_request && !a.access.isAppReader
+        ? "The project's owner has not let viewers chat with the agent: ask them to, under Request access."
+        : "The agent answers people who can chat with it in this project: ask its owner for access.";
+    if (!a.ai) return "No model is set up on this server, so there is no agent to ask.";
   }
   if (kind === "connect") {
     if (a.pinned) return "This view shows one moment: connect integrations from the view's current version.";
@@ -226,6 +235,8 @@ export function viewSession(a: {
   pinned: boolean;
   hubProject: string | null;
   origin: string;
+  /** There is a model to answer what the view asks. */
+  ai?: boolean;
 }): ViewSession {
   const who = a.access.access?.user ?? null;
   const declared = a.view.actions ?? [];
@@ -358,6 +369,18 @@ export function ViewFrame(props: {
   const report = useRef(canEdit);
   report.current = canEdit;
   const page = useContext(ViewPageContext);
+  // Whether there is a model to answer: asked only for a view with a chat of its own, for someone who may use it.
+  const [ai, setAi] = useState(false);
+  const chats = !props.source && access.canChat && !!props.view.actions?.includes("ask");
+  useEffect(() => {
+    if (!chats) return;
+    let on = true;
+    api.config().then((c) => on && setAi(c.ai_enabled), () => {});
+    return () => {
+      on = false;
+    };
+  }, [chats]);
+  const said = useRef<AgentContext | null>(null);
   const session = viewSession({
     view: props.view,
     access,
@@ -367,10 +390,11 @@ export function ViewFrame(props: {
     pinned: !!props.source,
     hubProject: HUB_PROJECT,
     origin: location.origin,
+    ai,
   });
   const sessionKey = JSON.stringify(session);
-  const now = useRef({ session, access, page });
-  now.current = { session, access, page };
+  const now = useRef({ session, access, page, ai });
+  now.current = { session, access, page, ai };
   // Runs this view asked for, by what they run: "starting", then the id they are tracked by. They start one after
   // another, so a project that asks before each run (runGate.ts) asks about one at a time.
   const runs = useRef(new Map<string, string>());
@@ -615,6 +639,13 @@ export function ViewFrame(props: {
       if (edited.unsaved) e.preventDefault();
     };
     window.addEventListener("beforeunload", stay);
+    const agent = new ViewAgent({
+      stream: streamAgent,
+      cancel: (id) => api.cancelAgent(id),
+      rows: (id, figure) => api.shownRows(id, figure, false),
+      view: () => ({ name: latest.current.view.name, params: overridesOf(latest.current.params), context: said.current }),
+      tell: (turn, news) => bridge.current?.tellAgent(turn, news),
+    });
     const b = new ViewBridge(ref.current!, p.view, p.params, p.dark, {
       setParams: (x) => latest.current.onParams(x),
       onStatus: (s) => {
@@ -625,7 +656,10 @@ export function ViewFrame(props: {
         if (report.current && !p.source) tell.console(m);
         latest.current.onConsole?.(m);
       },
-      onContext: (c) => latest.current.onContext?.(c),
+      onContext: (c) => {
+        said.current = c;
+        latest.current.onContext?.(c);
+      },
       source: p.source,
       open: (kind, target) => opener.current(kind, target),
       session: now.current.session,
@@ -637,6 +671,15 @@ export function ViewFrame(props: {
         integrations: () => act.current.integrations!(),
         connect: (id) => act.current.connect!(id),
         action: (req) => act.current.action!(req),
+        agent: {
+          ask: async (turn, text) => {
+            const why = actionUnavailable("ask", { ...now.current, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
+            if (why) throw new Error(why);
+            await agent.ask(turn, text);
+          },
+          stop: () => agent.stop(),
+          reset: () => agent.reset(),
+        },
         tables: edited,
       },
     });
@@ -651,6 +694,7 @@ export function ViewFrame(props: {
     ref.current!.srcdoc = frameDocument(p.dark);
     return () => {
       stop();
+      agent.stop(); // nobody is left to read it
       edited.stop();
       window.removeEventListener("beforeunload", stay);
       t.stop();

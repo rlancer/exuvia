@@ -45,6 +45,20 @@ SHOW_TOOL: dict[str, Any] = {
     },
 }
 
+# The same in a chat that is part of a view (`useAgent`, ui/src/views/sdk.ts), which draws figures and not other views.
+SHOW_FIGURE_TOOL: dict[str, Any] = {
+    "name": "show",
+    "description": (
+        "Show the user a chart or a table in your answer: `sql`, read-only DuckDB SQL over node outputs (as `query_data`), "
+        "and for a chart `chart`, a Vega-Lite spec without `data` over the query's columns. Up to "
+        f"{JSON_MAX:,} rows, so aggregate in SQL. Changes nothing in the project."
+    ),
+    "input_schema": {
+        **SHOW_TOOL["input_schema"],
+        "properties": {k: v for k, v in SHOW_TOOL["input_schema"]["properties"].items() if k != "view"},
+    },
+}
+
 # What the built-in agent is told beside the tool.
 SHOW_NOTE = """
 

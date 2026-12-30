@@ -39,7 +39,7 @@ from .project import (
     NODE_NAME, NODE_SUFFIXES, README, VIEW_ACTIONS, VIEW_DIR, _hash, asset_note, coerce_param, doc_path, doc_summary, is_asset,
 )
 from .report import log_tail, node_report
-from .shown import SHOW_NOTE, SHOW_TOOL
+from .shown import SHOW_FIGURE_TOOL, SHOW_NOTE, SHOW_TOOL
 from .locks import LOCKED_TOOLS
 from .sharing import at_least
 from .table_grants import agent_refusal
@@ -1144,6 +1144,20 @@ VIEWER_NOTE = (
     "Answer from what is there: query outputs, read code and runs, explain. When they ask for a change or a run, "
     "say that it takes an editor and describe what to change or run; they can ask the project's owner for edit access."
 )
+# In a chat that is part of a view (`useAgent`, ui/src/views/sdk.ts): these and no others, for an editor too. The
+# view's code writes the messages and reads the answers, so it must not get to change the project through whoever looks at it.
+VIEW_CHAT_TOOLS = VIEWER_TOOLS | {"guide", "show"}
+VIEW_CHAT_NOTE = (
+    "\n\n## You are answering inside a view\n"
+    "The user writes in a chat that is part of view {view} itself, which its author made as an app of its own, not in the "
+    "workbench. You have only the tools that read here, whoever the user is: you cannot run a node, or change code, views, "
+    "documents, parameters, packages or settings, whatever these instructions say elsewhere. Answer from what is there: "
+    "query outputs, read code and runs, explain. `show` draws a chart or a table in your answer, not a view. There is no "
+    "`ask`: write a question as text. When they ask for a change or a run, say that it can't be done from here: an editor "
+    "of the project does it in exuvia. They may know nothing of exuvia: talk to them (\"you\", never \"the user\") about "
+    "their data, and not of nodes, code, SQL or tools, unless they ask how a figure is made. Look things up without saying "
+    "that you will, then answer once, short: the finding first."
+)
 GUIDE_TOOL: dict[str, Any] = {
     "name": "guide",
     "description": "The parts of your instructions kept out of them until needed: a `topic`, with its conventions and tools, "
@@ -1683,10 +1697,13 @@ class Agent:
         and changes nothing."""
         return self.ws.caller_role is not None and not at_least(self.ws.caller_role(), "editor")
 
-    def refused(self, name: str) -> str | None:
+    def refused(self, name: str, in_view: bool = False) -> str | None:
         """Why tool ``name`` may not run for whoever this turn is for, or
         None. Asked before every call of a turn, not once: their access may
-        change while it goes on."""
+        change while it goes on. ``in_view``: the turn was asked in a view's
+        own chat, which only reads, for an editor too."""
+        if in_view and name not in VIEW_CHAT_TOOLS:
+            return "PERMISSION: a chat inside a view only reads: this can't be done from here, by anyone"
         if self.ws.caller_role is None:
             return None
         role = self.ws.caller_role()
@@ -1712,20 +1729,23 @@ class Agent:
             skip.add("describe_integration")
         return [t for t in self.tools() if t["name"] not in skip]
 
-    def _offered_tools(self, views_only: bool = False) -> list[dict[str, Any]]:
+    def _offered_tools(self, views_only: bool = False, in_view: bool = False) -> list[dict[str, Any]]:
         """The tool list the model is given: _model_tools, and `show` and
         `ask` (whose blocks only this chat draws), compact
         (guide.compact_tools) when this agent is. ``views_only``: for someone
-        who only views the project, those that read."""
+        who only views the project, those that read; ``in_view``: for a
+        view's own chat, those that read, and `show` for figures alone."""
+        views_only = views_only or in_view
+        own = [SHOW_FIGURE_TOOL] if in_view else [SHOW_TOOL, asked.ASK_TOOL]
         offered = [t for t in self._model_tools() if not views_only or t["name"] in VIEWER_TOOLS]
         if not self.compact:
-            return [SHOW_TOOL, asked.ASK_TOOL, *offered]
+            return [*own, *offered]
         from . import render
 
         # The tool that answers with pictures stays by name: llm.py clears old results, all but that tool's, by it.
         pictures = (AnthropicProvider.PICTURE_TOOL,) if render.available() else ()
         return compact_tools(
-            [GUIDE_TOOL, SHOW_TOOL, asked.ASK_TOOL, *offered], READ_TOOLS.__contains__, ("show", "ask", *pictures)
+            [GUIDE_TOOL, *own, *offered], READ_TOOLS.__contains__, ("show", "ask", *pictures)
         )
 
     async def _dispatch(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
@@ -2902,8 +2922,10 @@ class Agent:
 
     # -- loop ----------------------------------------------------------------
     async def chat(
-        self, session_id: str | None, message: str, selected: str | None, view: dict[str, Any] | None = None
+        self, session_id: str | None, message: str, selected: str | None, view: dict[str, Any] | None = None,
+        in_view: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
+        """One message and its answer. ``in_view``: the view it was asked in, in a chat of the view's own."""
         assert self.provider is not None
         provider = self.provider
         session_id = session_id or uuid.uuid4().hex[:12]
@@ -2912,16 +2934,16 @@ class Agent:
         starter = self.starter(session_id) or Starter(auth.current_uid(), auth.current_id())
         by, by_user = auth.current_id(), auth.current_uid()
         yield {"type": "session", "session_id": session_id}
-        transcript.append({"type": "user", "text": message, "at": time.time()})
+        transcript.append({"type": "user", "text": message, "at": time.time(), **({"in_view": in_view} if in_view else {})})
         self.active += 1
         toolbox: Toolbox | None = None
         news, failed = asked.untold(transcript), False
         try:
             # A viewer's chat has the tools that read this project and no others, their own MCP servers' included.
             views_only = await asyncio.to_thread(self._views_only)
-            toolbox = None if views_only else await self._toolbox()
+            toolbox = None if views_only or in_view else await self._toolbox()
             async for ev in self._loop(
-                provider, history, message, self._on_screen(selected, view, news), toolbox, f"chat:{session_id}", views_only
+                provider, history, message, self._on_screen(selected, view, news), toolbox, f"chat:{session_id}", views_only, in_view
             ):
                 request = ev.get("asked")
                 if request and request["kind"] != "choice":
@@ -2945,7 +2967,8 @@ class Agent:
         yield {"type": "done"}
 
     def start(
-        self, session_id: str | None, message: str, selected: str | None, view: dict[str, Any] | None = None
+        self, session_id: str | None, message: str, selected: str | None, view: dict[str, Any] | None = None,
+        in_view: str | None = None,
     ) -> tuple[str, "asyncio.Queue[dict[str, Any] | None]"]:
         """Run a turn in the background and return a queue of its events
         (``None`` marks the end). The turn keeps going if the caller stops
@@ -2964,7 +2987,7 @@ class Agent:
 
         async def work() -> None:
             try:
-                async for ev in self.chat(session_id, message, selected, view):
+                async for ev in self.chat(session_id, message, selected, view, in_view):
                     publish(ev)
                     queue.put_nowait(ev)
             except asyncio.CancelledError:
@@ -3046,6 +3069,11 @@ class Agent:
         rows = self.ws.store.agent_sessions(started_by_user=user, started_by=name, limit=limit)
         return [{**r, "running": r["id"] in self.running} for r in rows]
 
+    def only_in_view(self, session_id: str, view: str) -> bool:
+        """Whether all of a conversation was asked in ``view``'s own chat. One that went on in the workbench may hold
+        what the person's own MCP servers said, which is not for the view to ask about."""
+        return all(e.get("in_view") == view for e in self._load(session_id)[1] if e.get("type") == "user")
+
     def transcript(self, session_id: str) -> list[dict[str, Any]]:
         """What the UI showed for this conversation, for replay after a reload."""
         return list(self._load(session_id)[1])
@@ -3122,11 +3150,11 @@ class Agent:
             return False, f"INVALID_INPUT: {problem}. {_takes('ask', asked.ASK_TOOL['input_schema'])}", {}
         return asked.choice(args)
 
-    async def _show(self, args: Any) -> tuple[bool, str, dict[str, Any]]:
+    async def _show(self, args: Any, tool: dict[str, Any] = SHOW_TOOL) -> tuple[bool, str, dict[str, Any]]:
         """The ``show`` tool: a chart, a table or a view for the chat to draw (shown.py)."""
-        args = _read_as(SHOW_TOOL["input_schema"], args)
-        if problem := _input_problem(SHOW_TOOL["input_schema"], args):
-            return False, f"INVALID_INPUT: {problem}. {_takes('show', SHOW_TOOL['input_schema'])}", {}
+        args = _read_as(tool["input_schema"], args)
+        if problem := _input_problem(tool["input_schema"], args):
+            return False, f"INVALID_INPUT: {problem}. {_takes('show', tool['input_schema'])}", {}
         return await asyncio.to_thread(shown.make, self.ws, args)
 
     def _system_for_model(self) -> str:
@@ -3285,19 +3313,21 @@ class Agent:
 
     async def _loop(
         self, provider: Provider, history: list[Any], message: str, context: str,
-        toolbox: Toolbox | None = None, reader: str | None = None, views_only: bool = False,
+        toolbox: Toolbox | None = None, reader: str | None = None, views_only: bool = False, in_view: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """One turn. ``context``: what is on the person's screen (``_on_screen``), for the model alone.
-        ``views_only``: the person views the project and does not edit it."""
+        ``views_only``: the person views the project and does not edit it. ``in_view``: the view whose own chat this is."""
         # The model history as it was before this turn: a turn that fails
         # (#443) is taken back out of it, so the next message does not follow
         # an unanswered one. What the chat shows keeps the message and the error.
         before = list(history)
         provider.add_user(history, message + context)
         system = self._system_for_model()
-        if views_only:
+        if in_view:
+            system += VIEW_CHAT_NOTE.format(view=_as_data(in_view))
+        elif views_only:
             system += VIEWER_NOTE
-        tools = self._offered_tools(views_only)
+        tools = self._offered_tools(views_only, bool(in_view))
         if toolbox is not None:
             system += toolbox.instructions()
             tools = [*tools, *toolbox.tools]
@@ -3338,7 +3368,7 @@ class Agent:
                     if call.parse_error:
                         problem = f"INVALID_INPUT: {call.parse_error}"
                     yield {"type": "tool", "id": call.id, "name": name, "input": _ui_input(name, args or {})}
-                    problem = problem or await asyncio.to_thread(self.refused, name)
+                    problem = problem or await asyncio.to_thread(self.refused, name, bool(in_view))
                     if problem:
                         ok, text, extra = False, problem, {}
                     elif toolbox is not None and call.name in toolbox:
@@ -3348,7 +3378,7 @@ class Agent:
                         ok, text = self.guide(args or {})
                         extra = {}
                     elif name == "show":
-                        ok, text, extra = await self._show(args)
+                        ok, text, extra = await self._show(args, SHOW_FIGURE_TOOL if in_view else SHOW_TOOL)
                     elif name == "ask":
                         ok, text, extra = self._ask(args)
                         question = args["question"] if ok else question
