@@ -32,7 +32,11 @@ this server's public Client ID Metadata Document (CIMD,
 ``/api/me/mcp/oauth/client-metadata.json``) on HTTPS origins when the
 authorization server advertises ``client_id_metadata_document_supported`` (or
 falls back to dynamic client registration), and hands back the page to open in
-a popup. Optional-auth servers that allow public tools without auth but publish
+a popup. An exuvia on the person's own computer (``http://localhost``) has no
+document a provider can read: for the providers in ``SHARED_CLIENT_PROVIDERS``
+it uses the client at https://auth.exuvia.run (site/auth/README.md), whose page
+asks before going on to the provider and hands the answer back here; the PKCE
+verifier and the tokens never leave this process. Optional-auth servers that allow public tools without auth but publish
 RFC 9728 protected-resource metadata (such as Kalshi) also offer **Sign in**
 after **Test** and run the OAuth flow proactively. The authorization server
 sends the browser back to ``/api/me/mcp/oauth/callback`` on this exuvia server,
@@ -74,7 +78,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import auth
 from .db import Database, Migration, database_url, migrate, scope_prefix, shared_database
@@ -1127,6 +1131,43 @@ def client_metadata_document(origin: str) -> dict[str, Any]:
     }
 
 
+# The client exuvias share (site/auth/): the servers it is used for, by URL,
+# and what its page (PROVIDERS in site/auth/public/signin.js) calls each.
+SHARED_CLIENT = "https://auth.exuvia.run"
+SHARED_CLIENT_PROVIDERS = {"https://api.elections.kalshi.com/mcp": "kalshi"}
+
+
+def shared_client() -> str | None:
+    """The shared client's address, or None when it is off
+    (``EXUVIA_MCP_SHARED_CLIENT``: ``off``, or the address of a copy)."""
+    value = os.environ.get("EXUVIA_MCP_SHARED_CLIENT", "").strip().rstrip("/")
+    if value.lower() in ("off", "0", "false", "no"):
+        return None
+    return value or SHARED_CLIENT
+
+
+def shared_client_for(server_url: str, redirect_uri: str) -> tuple[str, str] | None:
+    """The shared client's address and its name for the server's provider,
+    when a sign-in that comes back to ``redirect_uri`` should use it: to a
+    provider it knows, from an exuvia on the person's own computer. An
+    ``https://`` exuvia is its own client."""
+    parts = urlsplit(redirect_uri)
+    provider = SHARED_CLIENT_PROVIDERS.get(server_url.rstrip("/"))
+    base = shared_client()
+    if base is None or provider is None or parts.scheme != "http" or parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+        return None
+    return base, provider
+
+
+def _shared_start_url(base: str, provider: str, hub: str, authorize_url: str) -> str:
+    """The shared client's page that asks the person, for the SDK's own
+    authorize request: that page builds the provider's address itself."""
+    asked = parse_qs(urlsplit(authorize_url).query)
+    return f"{base}/start#" + urlencode({
+        "provider": provider, "hub": hub, "state": asked["state"][0], "code_challenge": asked["code_challenge"][0],
+    })
+
+
 def _cimd_needs_https(ctx: Any) -> bool:
     """True when the discovered authorization server advertises CIMD without DCR
     and this exuvia server has no HTTPS client_metadata_url."""
@@ -1223,7 +1264,7 @@ def _oauth(server: Server, storage: _SavedSignIn, redirect: Callable[..., Any], 
         storage,
         redirect_handler=redirect,
         callback_handler=callback,
-        client_metadata_url=client_metadata_url_for(redirect_uri),
+        client_metadata_url=storage.data.get("client_metadata_url") or client_metadata_url_for(redirect_uri),
     )
     storage.context = provider.context
     return provider
@@ -1310,17 +1351,27 @@ async def sign_in(
         state = (parse_qs(urlsplit(url).query).get("state") or [""])[0]
         _SIGN_INS[state] = pending
         states.append(state)
+        if shared:
+            url = _shared_start_url(*shared, hub, url)
         if not opened.done():
             opened.set_result(url)
 
     async def callback() -> Any:
         return await pending.code
 
+    shared = shared_client_for(server.url, redirect_uri)
+    hub = redirect_uri.removesuffix(CALLBACK_PATH)
+    if shared:
+        redirect_uri = f"{shared[0]}/oauth/callback"
     # A fresh sign-in, with the client registered before if it was for this callback.
     old = server.oauth or {}
     client = old.get("client") if redirect_uri in ((old.get("client") or {}).get("redirect_uris") or []) else None
     storage = _SavedSignIn(
-        {"redirect_uri": redirect_uri, **({"client": client} if client else {})},
+        {
+            "redirect_uri": redirect_uri,
+            **({"client_metadata_url": f"{shared[0]}/oauth/client.json"} if shared else {}),
+            **({"client": client} if client else {}),
+        },
         lambda data: store.set_oauth(owner, server.name, data, url=server.url),
     )
     bare = Server(server.name, server.url, server.headers)

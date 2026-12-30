@@ -44,7 +44,7 @@ def clean_env(monkeypatch):
     close_shared()
     for name in ("EXUVIA_API_TOKEN", "EXUVIA_BROWSER_AUTH", "EXUVIA_AUTH", "EXUVIA_AUTH_USER_HEADER",
                  "EXUVIA_AUTH_EMAIL_HEADER", "EXUVIA_AUTH_TRUSTED_PROXIES", "EXUVIA_DB", "EXUVIA_DB_SCOPE",
-                 "EXUVIA_AGENT_MCP", "EXUVIA_AGENT_MCP_PRIVATE", "EXUVIA_PUBLIC_URL"):
+                 "EXUVIA_AGENT_MCP", "EXUVIA_AGENT_MCP_PRIVATE", "EXUVIA_PUBLIC_URL", "EXUVIA_MCP_SHARED_CLIENT"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -461,3 +461,66 @@ def test_optional_auth_server_offers_and_runs_proactive_cimd_sign_in(tmp_path, o
         after = client.post("/api/me/mcp/kalshi/test").json()
         assert after["ok"] and "signin" not in after
 
+
+
+def test_localhost_signs_in_with_the_shared_client(tmp_path, oauth, monkeypatch):
+    from exuvia import agent_mcp
+
+    local, shared = "http://localhost:7420", "https://auth.exuvia.run"
+    oauth.cimd = oauth.optional_auth = True
+    monkeypatch.setattr(agent_mcp, "SHARED_CLIENT_PROVIDERS", {f"{oauth.base}/mcp": "kalshi"})
+    oauth.cimd_validator = lambda cid: {
+        "client_id": f"{shared}/oauth/client.json", "redirect_uris": [f"{shared}/oauth/callback"],
+        "token_endpoint_auth_method": "none",
+    }
+
+    def through_the_page(url):
+        """What auth.exuvia.run does (site/auth/public/signin.js): the request
+        to the provider is its own, and the answer goes to the hub's callback."""
+        page, _, details = url.partition("#")
+        assert page == f"{shared}/start"  # the details follow the #, so no server gets them
+        q = {k: v[0] for k, v in parse_qs(details).items()}
+        assert set(q) == {"provider", "hub", "state", "code_challenge"}
+        assert q["provider"] == "kalshi" and q["hub"] == local
+        assert len(q["state"]) >= 32 and len(q["code_challenge"]) == 43
+        back = httpx.get(f"{oauth.base}/authorize", params={
+            "response_type": "code", "client_id": f"{shared}/oauth/client.json", "redirect_uri": f"{shared}/oauth/callback",
+            "state": q["state"], "code_challenge": q["code_challenge"], "code_challenge_method": "S256",
+        }).headers["location"]
+        assert back.startswith(f"{shared}/oauth/callback?")
+        return "/api/me/mcp/oauth/callback?" + back.partition("?")[2]
+
+    root = tmp_path / "proj"
+    Project(root)
+    with TestClient(create_app(root)) as client:
+        client.put("/api/me/mcp/o", json={"url": f"{oauth.base}/mcp"})
+        sign_in = lambda origin: client.post("/api/me/mcp/o/oauth", json={"origin": origin}).json()  # noqa: E731
+
+        oauth.expires_in = 30  # so that the next connection refreshes
+        page = client.get(through_the_page(sign_in(local)["url"]))
+        assert "Signed in to o" in page.text and server_row(client)["signed_in"] is True
+        assert oauth.issued == 1 and oauth.register_hits == 0
+        assert client.post("/api/me/mcp/o/test").json()["ok"] and oauth.issued == 2
+
+        # A hub on https is its own client; one on plain http elsewhere has none.
+        own = httpx.URL(sign_in("https://hub.example.com")["url"])
+        assert own.params["client_id"] == "https://hub.example.com/api/me/mcp/oauth/client-metadata.json"
+        for origin in ("http://192.168.1.4:7420", "http://localhost.example.com"):
+            assert "https://" in sign_in(origin)["error"]
+
+        # A copy of the client, or none.
+        monkeypatch.setenv("EXUVIA_MCP_SHARED_CLIENT", "https://signin.example.com/")
+        assert sign_in(local)["url"].startswith("https://signin.example.com/start#")
+        monkeypatch.setenv("EXUVIA_MCP_SHARED_CLIENT", "off")
+        assert "https://" in sign_in(local)["error"]
+
+
+def test_the_shared_clients_page_knows_its_providers():
+    from pathlib import Path
+
+    from exuvia.agent_mcp import SHARED_CLIENT, SHARED_CLIENT_PROVIDERS
+
+    page = (Path(__file__).parents[1] / "site/auth/public/signin.js").read_text(encoding="utf-8")
+    assert f'ORIGIN = "{SHARED_CLIENT}"' in page
+    for url, name in SHARED_CLIENT_PROVIDERS.items():
+        assert f'"{name}"' in page and f'resource: "{url}"' in page

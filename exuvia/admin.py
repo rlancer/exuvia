@@ -294,6 +294,7 @@ def _agent(auth_method: str) -> list[dict[str, Any]]:
         _item("Outside MCP servers", "EXUVIA_AGENT_MCP", "on" if agent_mcp.enabled() else "off"),
         _item("MCP servers on private addresses", "EXUVIA_AGENT_MCP_PRIVATE",
               "allowed" if agent_mcp.private_allowed(auth_method) else "refused"),
+        _item("Shared sign-in client for MCP servers", "EXUVIA_MCP_SHARED_CLIENT", agent_mcp.shared_client() or "off"),
         _item("Packages the agent asks for", "EXUVIA_AGENT_PACKAGES",
               {"ask": "wait for a person to approve", "install": "installed", "off": "refused"}.get(agent_mode(), agent_mode())),
     ]

@@ -1640,6 +1640,7 @@ empty file, stops exuvia with an error.
 | `PORTKEY_METADATA` | — | JSON object of string tags every Portkey call carries, such as `{"app": "exuvia", "environment": "prod"}` |
 | `EXUVIA_AGENT_MCP` | `on` | `off`: the agent uses no outside MCP servers, and `/api/me/mcp` answers 404 (see "The agent") |
 | `EXUVIA_AGENT_MCP_PRIVATE` | off | `1`: the agent's MCP servers may be on private addresses on a server that needs a sign-in or a token |
+| `EXUVIA_MCP_SHARED_CLIENT` | `https://auth.exuvia.run` | the OAuth client an exuvia on `http://localhost` signs in to Kalshi with; `off`, or the address of your own copy (see "The agent") |
 | `EXUVIA_DATA_KEY_CONCURRENCY` | 4 | data API queries and node reads one key may have running at once; more answer 429 (`0`: no limit) |
 | `EXUVIA_DATA_WORKERS` | 2 × cores, at least 16 | threads the data API's queries and reads run on, apart from the rest of the hub's |
 | `EXUVIA_DATA_QUERY_TIMEOUT` | 60 | seconds a data API query may run before it is stopped (as Arrow: until its first rows; `0`: no limit) |

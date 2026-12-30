@@ -376,6 +376,17 @@ fails to connect is left out of that turn, and the agent tells you why.
   (sticky sessions). Behind an external sign-in proxy (such as
   `oauth2-proxy`), allow `/api/me/mcp/oauth/client-metadata.json` through so
   CIMD authorization servers can fetch it.
+- **Signing in from `http://localhost`.** A provider can't read a client
+  document from your own computer. For Kalshi, an exuvia on `localhost`,
+  `127.0.0.1` or `[::1]` signs in with a client exuvias share, at
+  `https://auth.exuvia.run`: **Sign in** opens its page, which names your
+  exuvia's address, asks before going on to Kalshi, and hands the answer
+  back to your exuvia. The provider's one-time code passes through that page
+  and is of no use without a secret your exuvia keeps; the tokens go
+  straight to your exuvia. An exuvia on HTTPS never uses it.
+  `EXUVIA_MCP_SHARED_CLIENT=off` turns it off, and an address in its place
+  names your own copy
+  ([how to run one](https://github.com/rlancer/exuvia/tree/main/site/auth)).
 - **Where a server may point.** Any public address. On a server that needs
   a sign-in or a token, addresses on the machine itself, the private network
   or a cloud's metadata service are refused unless
