@@ -1,4 +1,9 @@
-"""Historical Alpaca bars for Python nodes. No trading endpoints."""
+"""Historical Alpaca bars for Python nodes. No trading endpoints.
+
+Signs in with the API key pair Alpaca's CLI and MCP server read:
+``ALPACA_API_KEY`` and ``ALPACA_SECRET_KEY``. A paper account's keys read
+market data too, and can't reach real money.
+"""
 
 from __future__ import annotations
 
@@ -40,15 +45,10 @@ def stock_bars(
     Both bounds are inclusive ISO dates or RFC 3339 timestamps. For Basic SIP
     access, end at least 15 minutes in the past. Use completed days for daily bars.
     """
-    token = os.environ.get("ALPACA_ACCESS_TOKEN", "").strip()
-    if not token:
-        raise AlpacaError(
-            "Connect Alpaca Market Data in Data → Connections & OAuth or set ALPACA_ACCESS_TOKEN."
-        )
     return _bars(
         "/v2/stocks/bars",
         symbols,
-        token,
+        _credentials(),
         start=start,
         end=end,
         timeframe=timeframe,
@@ -65,17 +65,28 @@ def crypto_bars(
     timeframe: str = "1Day",
 ) -> pd.DataFrame:
     """Fetch public US crypto bars (e.g. BTC/USD) over an inclusive interval."""
-    return _bars("/v1beta3/crypto/us/bars", symbols, None, start=start, end=end, timeframe=timeframe)
+    return _bars("/v1beta3/crypto/us/bars", symbols, {}, start=start, end=end, timeframe=timeframe)
 
 
-def _bars(path: str, symbols: str | Sequence[str], token: str | None, **params: str) -> pd.DataFrame:
+def _credentials() -> dict[str, str]:
+    key, secret, token = (
+        os.environ.get(name, "").strip()
+        for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_ACCESS_TOKEN")
+    )
+    if key and secret:
+        return {"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret}
+    if token:  # a hub that installed the OAuth plugin exuvia used to bundle still sets this
+        return {"Authorization": f"Bearer {token}"}
+    raise AlpacaError("Set ALPACA_API_KEY and ALPACA_SECRET_KEY in the project's Environment (Settings).")
+
+
+def _bars(path: str, symbols: str | Sequence[str], headers: dict[str, str], **params: str) -> pd.DataFrame:
     names = [s.strip().upper() for s in ([symbols] if isinstance(symbols, str) else symbols)]
     if not names or any(not s or "," in s for s in names):
         raise ValueError("Provide one symbol or a list of individual symbols.")
     if not params["start"] or not params["end"]:
         raise ValueError("Both start and end are required.")
     params.update(symbols=",".join(dict.fromkeys(names)), limit="10000")
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
     url = _BASE + path
     seen: set[str] = set()
     rows = []
@@ -87,7 +98,7 @@ def _bars(path: str, symbols: str | Sequence[str], token: str | None, **params: 
                 raise AlpacaError(f"Could not fetch Alpaca bars ({type(exc).__name__}).") from None
             if not response.is_success:
                 hint = {
-                    401: "Reconnect Alpaca with the data scope.",
+                    401: "Check ALPACA_API_KEY and ALPACA_SECRET_KEY.",
                     403: "Check your data subscription. Basic SIP queries must end at least 15 minutes ago.",
                     429: "Rate limit reached. Retry later or request a smaller interval.",
                 }.get(response.status_code, "Check the symbols, timeframe and date range.")

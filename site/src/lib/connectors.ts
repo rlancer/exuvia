@@ -35,7 +35,6 @@ const oauthDocs = "deploying/#admin-configured-integrations-oauth-20";
 
 /** The mark of each thing exuvia bundles, by its manifest's ID, and the name to show where the mark's own is better. */
 const MARKS: Record<string, [icon: ConnectorIcon, name?: string]> = {
-  alpaca: [alpaca],
   bigquery_public: [siGooglebigquery, "Google BigQuery"],
   clickhouse: [siClickhouse],
   google_sheets: [siGooglesheets],
@@ -55,7 +54,6 @@ const CATALOG_DOCS: Record<string, string> = { google_sheets: "data-sources/#goo
 const bundledCatalogs = catalogs.map((c) =>
   bundled(c.id, c.name, c.integration_id ? "Catalog + OAuth" : "Catalog plugin", c.description, CATALOG_DOCS[c.id] ?? "data-sources/#bundled-data-catalogs"));
 const PLUGIN_DOCS: Record<string, string> = {
-  alpaca: "data-sources/#alpaca-market-data",
   schwab: "data-sources/#charles-schwab",
 };
 // A plugin that is a catalog's sign-in is in that catalog's entry.
@@ -83,6 +81,7 @@ export const catalog: { title: string; entries: Entry[] }[] = [
   {
     title: "APIs and accounts",
     entries: [
+      ["Alpaca", "Python connector", "Historical US stock, ETF and crypto bars, with the API keys Alpaca’s CLI and MCP server use.", "data-sources/#alpaca", alpaca],
       ...bundledPlugins,
       ...bundledServers,
       ["OAuth 2.0", "Hub configuration", "Configure a provider or install a plugin so editors connect accounts in Data → Connections & OAuth.", oauthDocs, oauth],

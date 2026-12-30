@@ -54,7 +54,7 @@ without hand-wiring remote URLs or DuckDB secrets:
 | **ClickHouse** | `-- attach: ch = clickhouse` | `CLICKHOUSE_HOST`, optional `CLICKHOUSE_USER` (default `default`), `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_SECURE` (default `true`) and `CLICKHOUSE_PORT` (the native protocol's: 9440, or 9000 without TLS) | A ClickHouse server's tables via DuckDB's `clickhouse_scanner` community extension, attached read-only, with filters and columns pushed down. The account must be one that may change settings: one whose profile has `readonly = 1` is refused by the server (`readonly = 2` works). On a hub, a [database connection](hub.md#project-grants-for-secrets-and-databases) reads ClickHouse with the login kept out of the project. |
 
 Hub OAuth 2.0 integrations that are not paired with a SQL catalog (such as
-the bundled **Alpaca Market Data** and **Moomoo** plugins or custom providers from **Admin →
+the bundled **Charles Schwab** and **Moomoo** plugins or custom providers from **Admin →
 Integrations** / `EXUVIA_INTEGRATIONS`) also live in **Data → Connections &
 OAuth**. Connecting an account seals its token per project and exposes it as
 `os.environ["<ENV_VAR>"]` to every node and schedule in the project (see
@@ -169,37 +169,20 @@ Google keeps
 and drops the oldest without a word. Each project an account is connected to
 is one for each plugin, so a hub that nears it needs a second client.
 
-## Alpaca Market Data
+## Alpaca
 
-1. On a hub, open **Admin → Integrations** and choose **Set up** beside
-   **Alpaca Market Data**.
-   [Register an Alpaca Connect application](https://docs.alpaca.markets/us/docs/registering-your-app)
-   with the callback URL shown there. Alpaca reviews applications.
-2. Enter the client ID and secret it gives you and choose **Install**. The
-   plugin requests the `data` scope and omits trading and account-write
-   permissions.
-3. In the project, use **Data → Connections & OAuth → Alpaca Market Data**
-   to connect. Local projects can supply an OAuth bearer token through
-   `ALPACA_ACCESS_TOKEN`. Keep tokens out of node files.
+Nodes read Alpaca with an API key pair, under the names Alpaca's own CLI and
+MCP server use. There is no app to register and nothing for a hub's admin to
+install.
 
-### Hand it to an agent
+1. In [Alpaca's dashboard](https://app.alpaca.markets), switch to a **paper**
+   account and generate its API keys. They read market data as live keys do.
+2. In the project, open **Settings → Manage variables** and add
+   `ALPACA_API_KEY` and `ALPACA_SECRET_KEY`, both as secrets.
 
-Paste this into an agent that can control a browser. Replace `<your-hub-url>`
-with your hub's address (or copy the prompt with your exact callback URL
-already filled in from **Admin → Integrations → Set up → Hand it to an agent**):
-
-```text
-Use browser automation to register an Alpaca Connect OAuth 2.0 app for my exuvia hub's Alpaca Market Data integration at <your-hub-url>.
-
-1. If <your-hub-url> is still a placeholder, ask me for my hub's public URL before going on.
-2. Open https://app.alpaca.markets in the browser. If Alpaca asks to sign in or complete 2FA, pause and let me sign in first.
-3. Open the Alpaca Connect / OAuth Apps section (see https://docs.alpaca.markets/us/docs/registering-your-app if the menu moved) and start creating a new OAuth application.
-4. Name the app "exuvia" (ask me for any required organization, website or description fields), set this exact Redirect URI / Callback URL:
-   <your-hub-url>/api/integrations/alpaca/callback
-   and request only the `data` scope (do not enable trading or account-write scopes).
-5. Ask me to review the form before submitting (Alpaca reviews Connect apps before they work).
-6. Once created, copy the Client ID and Client secret. Don't write the secret to a file or log it; give me both values (or paste them into exuvia's Set up Alpaca Market Data dialog at <your-hub-url>/admin?section=integrations if you have it open) and tell me whether the app is pending review.
-```
+Alpaca's keys have no read-only kind: a live account's keys can place real
+orders, and every node in the project can read them. Use paper keys unless a
+node needs the live account itself.
 
 ```python
 import exuvia
@@ -220,10 +203,57 @@ spin-offs). For unadjusted intraday prices, pass `timeframe="1Min"` and
 The [Basic plan](https://docs.alpaca.markets/us/docs/market-data-faq)
 requires SIP queries to end at least 15 minutes in the past.
 
-For public US crypto bars, use
+For public US crypto bars, which need no keys, use
 `alpaca.crypto_bars("BTC/USD", start="2024-01-01", end="2024-12-31")`.
 The [backtest example](https://github.com/rlancer/exuvia/blob/main/examples/alpaca/README.md)
 compares a moving-average strategy with buy and hold after fees and slippage.
+
+### Give your agent Alpaca's tools
+
+[Alpaca's agent tools](https://docs.alpaca.markets/us/docs/agentic) let an
+agent look up quotes, option chains, positions and docs while it builds the
+nodes. They serve the conversation: what a node needs on a schedule, it still
+fetches itself.
+
+**Your own agent** (Claude Code here), next to
+[exuvia's MCP server](mcp.md): add Alpaca's hosted server for paper trading,
+then run `/mcp` in Claude Code to sign in. No keys are involved.
+
+```bash
+claude mcp add --transport http alpaca-paper https://paper-api.alpaca.markets/mcp
+```
+
+**exuvia's built-in agent**, on your own machine: run Alpaca's
+[open-source server](https://github.com/alpacahq/alpaca-mcp-server) with
+your keys. `ALPACA_TOOLSETS` here keeps it to market data. Without it, the
+agent also gets the tools that place and cancel orders.
+
+```bash
+ALPACA_API_KEY=... ALPACA_SECRET_KEY=... \
+ALPACA_TOOLSETS=stock-data,crypto-data,options-data,news,corporate-actions \
+uvx alpaca-mcp-server --transport streamable-http --port 8000
+```
+
+Then add `http://127.0.0.1:8000/mcp` under **MCP servers** in the agent panel
+([Outside MCP servers](agent.md)). The server asks nobody to sign in, so
+anyone who can reach its address uses your keys: keep it on your machine.
+
+The built-in agent can't sign in to Alpaca's hosted servers
+(`https://api.alpaca.markets/mcp` and the paper one above): Alpaca accepts
+only certain clients there, such as Claude Code, Codex and Cursor, and refuses
+exuvia's sign-in. On a hub, use your own agent.
+
+**The CLI.** [`alpaca`](https://docs.alpaca.markets/us/docs/alpacas-cli) reads
+the same two variables, so it is a quick way to check a key pair or for a
+coding agent to look something up:
+
+```bash
+alpaca data bars --symbol SPY --start 2024-01-02 --timeframe 1Day
+```
+
+It is an alpha whose commands may change, and exuvia's image does not include
+it, so use the Python helper in nodes. Its bars are unadjusted unless you pass
+`--adjustment all`, which the helper does by default.
 
 ## Charles Schwab
 
