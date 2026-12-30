@@ -15,6 +15,7 @@ import {
 import { statusText } from "./ui/state";
 import { notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
+import { ValueInput } from "./ui/ValueInput";
 
 type Sort = "secret" | "database";
 
@@ -144,7 +145,9 @@ function ResourceForm({ sort, resource, busy, save, close }: {
           <TextInput label="Oracle data source" value={value} onChange={setValue} placeholder="host:1521/service" />
           <TextInput label="User" value={user} onChange={setUser} />
           <TextInput label="Password" type="password" value={password} onChange={setPassword} />
-        </> : <TextInput label={kind === "secret" ? "Secret value" : labels[kind] + " URL"} type="password" value={value} onChange={setValue}
+        </> : kind === "secret" ? <ValueInput label="Secret value" value={value} onChange={setValue}
+          description="Never shown again once saved. Several lines, such as a PEM key, are kept as they are." />
+        : <TextInput label={labels[kind] + " URL"} type="password" value={value} onChange={setValue}
           placeholder={urls[kind]} />}
         {!resource && kind !== "secret" && <LimitInput value={limit} onChange={setLimit} />}
       </VStack>

@@ -6,12 +6,10 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { FileInput } from "@astryxdesign/core/FileInput";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { pixel, proportional, Table, type TableColumn } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
-import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -20,13 +18,11 @@ import { api, HUB_PROJECT, type EnvChange, type EnvRequest, type EnvState, type 
 import { ProjectResources } from "./Resources";
 import { IconTrash } from "./icons";
 import { AppDialog } from "./ui/AppDialog";
+import { ValueInput } from "./ui/ValueInput";
 import { ago } from "./util";
 
 /** What the server accepts as a name (exuvia/envvars.py NAME). */
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-/** The longest value the server keeps (exuvia/envvars.py MAX_VALUE_CHARS). */
-const MAX_VALUE = 32_768;
-
 const styles = stylex.create({
   grow: { flexGrow: 1, flexBasis: 0, minWidth: 0 },
   // A key or a name is read character by character.
@@ -305,11 +301,8 @@ export function EnvEditor(props: {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [removing, setRemoving] = useState<EnvVar | null>(null);
-  // A key file read into the value (a .pem), shown in the file picker.
-  const [file, setFile] = useState<File | null>(null);
   const reset = () => {
     setErr(null);
-    setFile(null);
     setDraft(EMPTY);
   };
 
@@ -317,26 +310,11 @@ export function EnvEditor(props: {
   const valueField = useRef<HTMLTextAreaElement>(null);
   const fill = (d: typeof EMPTY) => {
     setErr(null);
-    setFile(null);
     setDraft(d);
     setTimeout(() => valueField.current?.focus());
   };
   const change = (v: EnvVar) =>
     fill({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, locked: Boolean(v.locked), editing: v });
-
-  const loadFile = async (picked: File | File[] | null) => {
-    const f = Array.isArray(picked) ? (picked[0] ?? null) : picked;
-    setFile(f);
-    if (!f) return;
-    const text = await f.text();
-    if (text.includes("\u0000") || text.includes("\uFFFD")) {
-      setErr(`${f.name} is not a text file. A binary key goes in as base64 text.`);
-      setFile(null);
-      return;
-    }
-    setErr(null);
-    setDraft((d) => ({ ...d, value: text }));
-  };
 
   useEffect(() => {
     client
@@ -521,27 +499,15 @@ export function EnvEditor(props: {
               controlXstyle={styles.code}
             />
           )}
-          <TextArea
+          <ValueInput
             ref={valueField}
-            label="Value"
             description={
               editing?.secret
                 ? "The saved value stays hidden. Paste or load a new one to replace it."
                 : "Several lines, such as a PEM key, are kept as they are."
             }
             value={draft.value}
-            rows={3}
-            hasSpellCheck={false}
-            htmlMaxLength={MAX_VALUE}
             onChange={(value) => setDraft((d) => ({ ...d, value }))}
-          />
-          <FileInput
-            label="Or load it from a file"
-            description="A key or certificate file (.pem, .key, .json): its text becomes the value."
-            placeholder="Choose a file"
-            value={file}
-            maxSize={MAX_VALUE}
-            onChange={(f) => void loadFile(f)}
           />
           <CheckboxInput
             label="Secret"
