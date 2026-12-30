@@ -66,6 +66,13 @@ describe("buildTree", () => {
     expect(shape(buildTree(withDocs, "readme"))).toEqual(["README.md"]);
   });
 
+  it("puts the package lists after README.md and before the folders", () => {
+    const refs = projectFiles([node("prices", "nodes/prices.py")], [], [], [{ path: "README.md", name: "README", title: "x", bytes: 1 }], ["pyproject.toml", "package.json"]);
+    expect(refs[2]).toEqual({ kind: "packages", path: "pyproject.toml" });
+    expect(shape(buildTree(refs))).toEqual(["README.md", "package.json", "pyproject.toml", { "nodes/": ["prices.py"] }, { "views/": [] }]);
+    expect(shape(buildTree(refs, "pyproj"))).toEqual(["pyproject.toml"]);
+  });
+
   it("keeps nodes/ and views/ when empty, and lib/ only with a helper", () => {
     expect(shape(buildTree([]))).toEqual([{ "nodes/": [] }, { "views/": [] }]);
   });

@@ -5,7 +5,7 @@ headlessly or iframe the UI:
 
 | Route | |
 |---|---|
-| `GET /api/project` | graph + per-node status, and every view with its state (`?params={...}` for one parameter set) |
+| `GET /api/project` | graph + per-node status, every view with its state (`?params={...}` for one parameter set), and which package lists the project has (`manifests`: `pyproject.toml`, `package.json`) |
 | `GET /api/config` | `{ai_enabled, model, project, executor, scheduler, version, file_max_bytes}`: whether the agent has a model and which, the project's name, the executor's kind, the scheduler (`internal` or `external`) and the biggest file a folder takes |
 | `PATCH /api/project` | rename (`name`: one line, at most 100 characters; empty goes back to the id), say what it is about (`description`: at most 500 characters; `tags`: the whole list, at most 12 of 30 characters; empty takes them out), set the timezone |
 | `GET /api/params`, `PUT/DELETE /api/params/{name}` | run parameters and the values that have run |
@@ -18,7 +18,7 @@ headlessly or iframe the UI:
 | `PUT /api/packages/manifest` | replace `pyproject.toml` (`{"text"}`) and install from it |
 | `POST /api/packages/retry` | install the current list again after a failure |
 | `POST /api/packages/requests/{id}/approve`, `DELETE /api/packages/requests/{id}` | install or dismiss what the agent asked for |
-| `GET /api/npm` | the npm packages views may import (from the project's `package.json`) and the ones every view has |
+| `GET /api/npm` | the npm packages views may import (from the project's `package.json`), the ones every view has and the file's text (`manifest`) |
 | `POST /api/npm` | `{"add": [...], "remove": [...]}`: edit the list; each package added is checked on the CDN first, and one without a version is pinned. A package the CDN can't serve is a 400 and changes nothing |
 | `GET /api/views/{name}/packages` | the npm modules a view imports, for the page to post into its frame: `entries` (import to module id), `modules` (module id to source), `errors` (import to why it could not be fetched) and `declared` |
 | `GET/PUT/DELETE /api/nodes/{name}` | read / write / delete a node file. `GET` also answers the file's `source_hash`; a `PUT` with `base` (that hash) is refused with a 409 when the file is no longer what the edit started from, its `detail` saying what the file is now (`source`, `source_hash`) and the `revision` that saved it. Without `base` it writes whatever is there |

@@ -7,9 +7,9 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useTreeFocus } from "@astryxdesign/core/hooks";
-import { api, type GraphNode, type HelperFile, type Project, type ProjectDoc, type ProjectView } from "./api";
+import { api, type GraphNode, type HelperFile, type ManifestPath, type Project, type ProjectDoc, type ProjectView } from "./api";
 import { buildTree, countFiles, parents, projectFiles, type FileRef, type TreeDir, type TreeEntry, type TreeFile } from "./tree";
-import { IconChevronRight, IconDoc, IconDownload, IconFile, IconFolder, IconPlus } from "./icons";
+import { IconChevronRight, IconDoc, IconDownload, IconFile, IconFolder, IconPackage, IconPlus } from "./icons";
 import { codeArchiveUrl, saveUrl } from "./download";
 import { useAccess } from "./Access";
 import { useNodeUnsaved } from "./nodeDrafts";
@@ -27,10 +27,12 @@ export const helperBases: Record<string, string> = {};
 
 /**
  * The Code tab of the side panel: every file of the graph (nodes/, lib/), of
- * the views (views/<name>/) and the documents (README.md, docs/) as a tree.
+ * the views (views/<name>/), the documents (README.md, docs/) and the lists
+ * of packages (pyproject.toml, package.json) as a tree.
  * It only finds files: picking one opens it where it is edited (the node in
  * the inspector, the view's Code tab, a helper in the editor and a document
- * on its page, both in the main area).
+ * on its page, both in the main area, a list of packages in the Packages
+ * dialog).
  *
  * The tree is the app's own rows on Astryx's tree keyboard model
  * (`useTreeFocus`): the arrows walk the rows and fold the folders, Enter opens.
@@ -68,7 +70,8 @@ export function FileTree(props: {
 
   const nodes = useMemo(() => project?.nodes ?? [], [project]);
   const views = useMemo(() => project?.views ?? [], [project]);
-  const refs = useMemo(() => projectFiles(nodes, views, helpers ?? [], docs ?? []), [nodes, views, helpers, docs]);
+  const manifests = project?.manifests;
+  const refs = useMemo(() => projectFiles(nodes, views, helpers ?? [], docs ?? [], manifests), [nodes, views, helpers, docs, manifests]);
   const tree = useMemo(() => buildTree(refs, filter), [refs, filter]);
 
   // Show the open file: unfold the folders on the way to it.
@@ -213,7 +216,14 @@ function visibleRows(entries: TreeEntry[], folded: Set<string> | null, depth = 0
   });
 }
 
+/** What a package list is for, as its row says on hover. */
+const LISTS: Record<ManifestPath, string> = {
+  "pyproject.toml": "The Python packages the nodes import",
+  "package.json": "The npm packages the views import",
+};
+
 function FileRow({ file, depth, ctx }: { file: TreeFile; depth: number; ctx: TreeCtx }) {
+  const { canEdit } = useAccess();
   const r = file.ref;
   const node = r.kind === "node" ? ctx.nodes.get(r.node) : undefined;
   const helper = r.kind === "lib" ? ctx.helpers.get(r.path) : undefined;
@@ -221,10 +231,11 @@ function FileRow({ file, depth, ctx }: { file: TreeFile; depth: number; ctx: Tre
   const on = ctx.current === file.path;
   const nodeUnsaved = useNodeUnsaved(r.kind === "node" ? r.node : null);
   const dirty = nodeUnsaved || file.path in helperDrafts;
-  const where = r.kind === "node" ? "on the graph" : r.kind === "view" ? "in the view's Code tab" : r.kind === "doc" ? "to read" : "in the editor";
+  const where = r.kind === "node" ? "on the graph" : r.kind === "view" ? "in the view's Code tab" : r.kind === "doc" ? "to read" : r.kind === "packages" ? (canEdit ? "in Packages" : "to read") : "in the editor";
   const about = [
     node && `${node.name} · ${node.state}${node.reason ? ` · ${node.reason}` : ""}`,
     doc && doc.title,
+    r.kind === "packages" && LISTS[r.path],
     node?.parse_error,
     helper && (helper.used_by.length ? `Used by ${helper.used_by.join(", ")}` : "No node imports it"),
     dirty && "Unsaved changes",
@@ -242,7 +253,7 @@ function FileRow({ file, depth, ctx }: { file: TreeFile; depth: number; ctx: Tre
       {...stylex.props(styles.row, styles.rowLive, on && styles.rowOn, indent(depth))}
     >
       <span {...stylex.props(styles.twist)} />
-      <span {...stylex.props(styles.sign)}>{node ? <StateDot state={node.state} /> : r.kind === "doc" ? <IconDoc /> : <IconFile />}</span>
+      <span {...stylex.props(styles.sign)}>{node ? <StateDot state={node.state} /> : r.kind === "doc" ? <IconDoc /> : r.kind === "packages" ? <IconPackage /> : <IconFile />}</span>
       <Text type="code" maxLines={1} hasTruncateTooltip={false} xstyle={styles.name}>
         {file.name}
       </Text>

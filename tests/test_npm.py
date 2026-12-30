@@ -131,10 +131,14 @@ def test_routes_view_hash_revisions_and_export(tmp_path, cdn):
     root = project(tmp_path)
     with TestClient(create_app(root)) as client:
         before = client.get("/api/views").json()["views"][0]["hash"]
-        assert client.get("/api/npm").json()["packages"] == []
+        empty = client.get("/api/npm").json()
+        assert empty["packages"] == [] and empty["manifest"] is None  # no package.json yet
+        assert client.get("/api/project").json()["manifests"] == []
         r = client.post("/api/npm", json={"add": ["chartlib"]})
         assert r.status_code == 200, r.text
         assert r.json()["packages"][0]["version"] == "1.2.3"
+        assert r.json()["manifest"] == (root / "package.json").read_text(encoding="utf-8")
+        assert client.get("/api/project").json()["manifests"] == ["package.json"]
         assert client.post("/api/npm", json={"add": ["react"]}).status_code == 400
         # A view that may import new packages is a new view: its frame rebuilds.
         assert client.get("/api/views").json()["views"][0]["hash"] != before

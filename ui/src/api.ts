@@ -447,6 +447,9 @@ export interface ProjectDoc {
   bytes: number;
 }
 
+/** The files a project lists its packages in: Python's for nodes, npm's for views. */
+export type ManifestPath = "pyproject.toml" | "package.json";
+
 /** One requirement in the project's pyproject.toml, and what is installed for it. */
 export interface PackageRow {
   requirement: string;
@@ -494,6 +497,8 @@ export interface NpmState {
   builtins: string[];
   /** Where the modules are fetched from. */
   cdn: string;
+  /** The text of package.json; null when the project has none. */
+  manifest: string | null;
 }
 
 /** One of the project's environment variables (`GET /api/env`; exuvia/envvars.py).
@@ -725,6 +730,8 @@ export interface Project {
   views: ProjectView[];
   actions?: ProjectAction[];
   stages?: NodeStage[];
+  /** The files its packages are listed in, those there are. */
+  manifests?: ManifestPath[];
 }
 
 /** `GET /api/views/{name}`: a view with every file's source. */

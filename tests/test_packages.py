@@ -526,6 +526,7 @@ def test_packages_api_and_revision(project):
     pyproject(root, index, [])
     with TestClient(create_app(root)) as c:
         assert c.get("/api/packages").json()["status"] == "none"
+        assert c.get("/api/project").json()["manifests"] == ["pyproject.toml"]
         bad = c.post("/api/packages", json={"add": ["pandas<1"]})
         assert bad.status_code == 400 and "pandas" in bad.json()["detail"]
         st = c.post("/api/packages", json={"add": ["acme-internal"]}).json()

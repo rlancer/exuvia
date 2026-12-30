@@ -18,7 +18,8 @@ dependencies = ["scikit-learn==1.9.1", "acme-models>=2.3"]
 **Settings** page (the gear in the top bar), lists the project's packages and what is installed for
 them; **Manage packages** opens the dialog that adds packages
 (`scikit-learn`, `acme-models>=2`) and removes them, edits `pyproject.toml`
-directly, and shows the install's status and log. A package added without a
+directly, and shows the install's status and log. `pyproject.toml` in the
+side panel's **Code** tab opens the same dialog. A package added without a
 version is pinned to the exact version installed, so the project stays
 reproducible. When a node fails on an import of something not installed,
 its error offers the package (**Install scikit-learn** for `import

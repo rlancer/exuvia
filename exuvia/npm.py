@@ -320,6 +320,8 @@ class Npm:
         return hashlib.sha256(json.dumps(deps, sort_keys=True).encode()).hexdigest()[:12] if deps else ""
 
     def state(self) -> dict[str, Any]:
+        path = self.root / PACKAGE_JSON
+        manifest = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
         error = None
         try:
             deps = declared(self.root)
@@ -330,4 +332,5 @@ class Npm:
             "error": error,
             "builtins": list(RUNTIME),
             "cdn": CDN,
+            "manifest": manifest,
         }

@@ -16,7 +16,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { percent, ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
-import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, type HubProject, setGraphParams, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type RunProgressSnapshot, type ViewTask } from "./api";
+import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, type HubProject, setGraphParams, type Backfill, type CodeRevision, type EnvState, type HelperFile, type ManifestPath, type PackagesState, type Project, type RunProgressSnapshot, type ViewTask } from "./api";
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
@@ -32,6 +32,7 @@ import { FileTree } from "./Files";
 import { useDocs, type DocLinkHandlers } from "./Doc";
 import { projectOpener, ViewOpenContext, ViewPageContext, type ViewPage } from "./views/frame";
 import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
+import type { Kind as PackageKind } from "./PackagesDialog";
 import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
 import { HostActions, HostHome } from "./HostLinks";
@@ -89,6 +90,7 @@ const DeleteDialog = lazy(() => import("./Hub").then((m) => ({ default: m.Delete
 const ProjectGroupDialog = lazy(() => import("./GroupDialog").then((m) => ({ default: m.ProjectGroupDialog })));
 const NewNodeDialog = lazy(() => import("./NewNodeDialog").then((m) => ({ default: m.NewNodeDialog })));
 const PackagesDialog = lazy(() => import("./PackagesDialog").then((m) => ({ default: m.PackagesDialog })));
+const ManifestDialog = lazy(() => import("./PackagesDialog").then((m) => ({ default: m.ManifestDialog })));
 const EnvDialog = lazy(() => import("./EnvDialog").then((m) => ({ default: m.EnvDialog })));
 const Storage = lazy(() => import("./Storage").then((m) => ({ default: m.Storage })));
 const Schedule = lazy(() => import("./Schedule").then((m) => ({ default: m.Schedule })));
@@ -328,7 +330,9 @@ export function Workbench() {
   const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
   const promptSeq = useRef(0);
   const [pkgs, setPkgs] = useState<PackagesState | null>(null);
-  const [pkgOpen, setPkgOpen] = useState(false);
+  // The Packages dialog, on the tab it opens on; and a package list open to read, for who can't change it.
+  const [pkgOpen, setPkgOpen] = useState<PackageKind | null>(null);
+  const [manifestOpen, setManifestOpen] = useState<ManifestPath | null>(null);
   // The Environment dialog: closed (null), or open, on a variable when a link named one.
   const [envOpen, setEnvOpen] = useState<{ name?: string } | null>(() => envOf(location.hash));
   // The project's variables and the requests to set one (the agent's request_secret), for the Settings page.
@@ -365,6 +369,10 @@ export function Workbench() {
   // Nodes to re-run once the packages installed for them are ready.
   const [rerun, setRerun] = useState<string[]>([]);
   const refreshPkgs = useCallback(() => api.packages().then(setPkgs).catch(() => {}), []);
+  // The list may have changed on disk, which sends no event (`uv add` in a terminal): read it again as the dialog opens.
+  useEffect(() => {
+    if (pkgOpen) void refreshPkgs();
+  }, [pkgOpen, refreshPkgs]);
 
   // The run parameters the graph is shown and run at, where not their defaults (GraphParams.tsx).
   const [graphOverrides, setGraphOverrides] = useState<Params>({});
@@ -465,7 +473,7 @@ export function Workbench() {
       setRerun([]);
     } else if (pkgs.status === "failed") {
       setRerun([]);
-      setPkgOpen(true);
+      setPkgOpen("python");
     }
   }, [pkgs, rerun]);
 
@@ -573,6 +581,12 @@ export function Workbench() {
 
   /** A file picked in the side panel's Code tab, opened where it is edited. */
   const openFile = (ref: FileRef) => {
+    // A dialog over the page: the panel and what is open stay as they are.
+    if (ref.kind === "packages") {
+      if (canEdit) setPkgOpen(ref.path === "pyproject.toml" ? "python" : "npm");
+      else setManifestOpen(ref.path);
+      return;
+    }
     setTreePath(ref.path);
     if (ref.kind === "node") {
       setMode("graph");
@@ -859,7 +873,7 @@ export function Workbench() {
       );
     }
     if (canEdit) {
-      add({ id: "packages", label: "Packages", group: "Actions", icon: <IconPackage />, keywords: ["install", "pip", "dependencies"], run: () => setPkgOpen(true) });
+      add({ id: "packages", label: "Packages", group: "Actions", icon: <IconPackage />, keywords: ["install", "pip", "dependencies", "pyproject.toml", "package.json"], run: () => setPkgOpen("python") });
       add(!!project && { id: "rename", label: "Rename project", group: "Actions", icon: <IconPencil />, keywords: ["name", "title"], run: () => setRenaming(true) });
       add({ id: "environment", label: "Environment variables", group: "Actions", icon: <IconKey />, keywords: ["env", "secrets", "keys"], run: () => setEnvOpen({}) });
     }
@@ -1153,7 +1167,7 @@ export function Workbench() {
                     env={env}
                     onEnv={setEnv}
                     nodes={nodes}
-                    onPackages={() => setPkgOpen(true)}
+                    onPackages={() => setPkgOpen("python")}
                     onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
                     onSources={(id) => openSource(id ?? "")}
                     onSchedule={() => openPage("schedule")}
@@ -1375,7 +1389,8 @@ export function Workbench() {
         )}
         {deleting && hubProject && <DeleteDialog project={hubProject} onClose={() => setDeleting(false)} onDeleted={() => location.assign(asAdmin ? adminProjects() : "/")} />}
         {forking && HUB_PROJECT && <ForkDialog project={HUB_PROJECT} name={project?.name ?? HUB_PROJECT} onClose={() => setForking(false)} />}
-        {pkgOpen && <PackagesDialog state={pkgs} onChange={setPkgs} onClose={() => setPkgOpen(false)} />}
+        {pkgOpen && <PackagesDialog state={pkgs} onChange={setPkgs} initial={pkgOpen} onClose={() => setPkgOpen(null)} />}
+        {manifestOpen && <ManifestDialog path={manifestOpen} onClose={() => setManifestOpen(null)} />}
         {envOpen && (
           <EnvDialog
             key={envOpen.name ?? ""}
