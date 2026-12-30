@@ -158,6 +158,8 @@ export interface RowOutcome {
   errors?: Record<string, string>;
   /** Somebody else changed the row since it was read, so nothing was saved: save again to put this in place of theirs. */
   conflict?: boolean;
+  /** The save that changed it, which `undo` takes back; absent: nothing was to change. */
+  revision?: number;
   /** The person was asked whether to delete that many rows, and said no. */
   declined?: boolean;
 }

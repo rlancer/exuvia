@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EnteredRow } from "../api";
-import { rowId } from "../entries";
+import { madeOf, rowId, underWay, type Made } from "../entries";
 import type { EditableAsk, EditableChanges, EditableData, Method, RequestArgs, ResultOf, RowOutcome, ViewEdit } from "./protocol";
 
 /** A row of an editable table: what its source says of it, and what was entered. */
@@ -48,6 +48,12 @@ export interface Editable extends Omit<Partial<EditableData>, "rows" | "table"> 
   error: string | null;
   /** How many rows are being saved. */
   saving: number;
+  /** An edit is on its way to what shows it: being saved, applied, or used by what reads the table. */
+  updating: boolean;
+  /** The last change made here that can be taken back. */
+  lastChange: Made | null;
+  /** Take it back, and then the one before; `ok` false: somebody changed the row since, or there is none. */
+  undoLast: () => Promise<{ ok: boolean }>;
   /** Change values of a row, or make it: `save(row, { status: "done" })`. */
   save: (row: RowRef, values: EnteredRow) => Promise<RowOutcome>;
   /** A new row, by its whole key and what else is known of it; `conflict` when there is one already. */
@@ -102,6 +108,11 @@ export function createUseEditable(client: { call: Call; useVersion: (table: stri
     const mine = useRef(0);
     const going = useRef(0);
     const asked = useRef("");
+    const [made, setMade] = useState<Made[]>([]);
+    const stack = useRef(made);
+    const put = useCallback((next: Made[]) => setMade((stack.current = next)), []);
+    // Saves on their way: what is undone meanwhile is the last of them.
+    const sent = useRef<Promise<unknown>>(Promise.resolve());
 
     useEffect(() => {
       let live = true;
@@ -145,8 +156,16 @@ export function createUseEditable(client: { call: Call; useVersion: (table: stri
         going.current += all.length;
         setSaving(going.current);
         try {
-          const done = await client.call("saveRows", { table, edits: all });
-          for (const o of done) if (o.ok) mine.current = Math.max(mine.current, o.row?.revision ?? 0);
+          const call = client.call("saveRows", { table, edits: all });
+          sent.current = Promise.allSettled([sent.current, call]);
+          const done = await call;
+          for (const o of done) if (o.ok) mine.current = Math.max(mine.current, o.revision ?? o.row?.revision ?? 0);
+          // Rows saved together are one save, or a few: each is taken back by itself.
+          for (const revision of [...new Set(done.flatMap((o) => o.revision ?? []))].sort((a, b) => a - b)) {
+            const m = madeOf(revision, all, (i) => done[i].revision === revision)!;
+            const same = stack.current.find((x) => x.revision === revision);
+            put(same ? stack.current.map((x) => (x === same ? { revision, rows: [...x.rows, ...m.rows] } : x)) : [...stack.current, m]);
+          }
           // A conflict shows what somebody else made of the row, so saving again is over what the person has seen.
           setData((have) => have && { ...have, rows: done.reduce((r, o, i) => (o.ok || o.conflict ? placed(r, all[i].key, o.row) : r), have.rows) });
           return done;
@@ -155,12 +174,30 @@ export function createUseEditable(client: { call: Call; useVersion: (table: stri
           setSaving(going.current);
         }
       },
-      [table],
+      [table, put],
+    );
+    const undo = useCallback(
+      async (revision: number) => {
+        const r = await client.call("undoRows", { table, revision });
+        reload();
+        return r;
+      },
+      [table, reload],
     );
 
     const rows = useMemo(() => (data?.rows ?? []).map(shown), [data?.rows]);
     return {
-      ...data, rows, error, loading, saving, canEdit: data?.canEdit ?? false, reload,
+      ...data, rows, error, loading, saving, canEdit: data?.canEdit ?? false, reload, undo,
+      updating: saving > 0 || (!!data && (underWay(data.state, data.apply) || (data.apply === "auto" && data.state.status !== "failed" && data.state.revision < mine.current))),
+      lastChange: made[made.length - 1] ?? null,
+      undoLast: useCallback(async () => {
+        await sent.current;
+        await Promise.resolve(); // what they came to is noted
+        const last = stack.current[stack.current.length - 1];
+        if (!last) return { ok: false };
+        put(stack.current.slice(0, -1));
+        return undo(last.revision);
+      }, [undo, put]),
       save: useCallback(async (row, values) => (await send([{ row, change: { set: values } }]))[0], [send]),
       add: useCallback(
         async (values) => {
@@ -174,14 +211,6 @@ export function createUseEditable(client: { call: Call; useVersion: (table: stri
       clear: useCallback(async (row, columns) => (await send([{ row, change: { unset: columns } }]))[0], [send]),
       remove: useCallback(async (row) => (await send([{ row, change: { delete: true } }]))[0], [send]),
       history: useCallback((q = {}) => client.call("editableChanges", { table, ...(q.before !== undefined && { before: q.before }), ...(q.row && { key: isRow(q.row) ? q.row.key : q.row }) }), [table]),
-      undo: useCallback(
-        async (revision) => {
-          const r = await client.call("undoRows", { table, revision });
-          if (r.ok) reload();
-          return r;
-        },
-        [table, reload],
-      ),
       applyNow: useCallback(async () => void (await client.call("applyRows", { table })), [table]),
     };
   };

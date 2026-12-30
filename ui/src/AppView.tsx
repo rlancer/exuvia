@@ -212,6 +212,8 @@ export default function AppView(props: { view: string; frame?: AppFrame }) {
   // Somebody with only the app who fills in one of its tables: what reads it runs in a moment, and they wait to see it.
   const [edited, setEdited] = useState(0);
   useEffect(() => onPageEvent((e) => e.type === "edited" && setEdited(Date.now())), []);
+  // Told that it all has run: look now, not at the next turn.
+  useEffect(() => (updateMode === "poll" ? onPageEvent((e) => e.type === "caught-up" && void pollProject(overrides ?? {}, true).catch(() => {})) : undefined), [updateMode, overrides, pollProject]);
   useEffect(() => {
     if (!edited) return;
     const t = window.setTimeout(() => setEdited(0), EDITED_POLL_FOR_MS);

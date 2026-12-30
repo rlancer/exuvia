@@ -2097,7 +2097,7 @@ class Agent:
         rows = [_table_row(r) for r in page["rows"]]
         out = {k: page[k] for k in ("key", "columns", "agents", "apply", "counts", "total", "offset")}
         out["columns"] = [{k: v for k, v in c.items() if v not in (None, False, "")} for c in page["columns"]]
-        out["state"] = {k: v for k, v in page["state"].items() if k in ("status", "revision", "published", "error") and v is not None}
+        out["state"] = {k: v for k, v in page["state"].items() if k in ("status", "revision", "published", "error", "updating", "behind") and v not in (None, False)}
         if page["source"]:
             out["rows_from"] = {k: v for k, v in page["source"].items() if k in ("node", "error") and v}
         if page["problems"]:
@@ -2144,7 +2144,7 @@ class Agent:
             return False, _fit({"error": str(e), "errors": e.errors}, ANSWER_MAX), extra
         except (KeyError, tables.TableError) as e:
             return False, str(e.args[0]), extra
-        out["state"] = {k: v for k, v in state.items() if k in ("status", "revision", "published", "error") and v is not None}
+        out["state"] = {k: v for k, v in state.items() if k in ("status", "revision", "published", "error", "updating", "behind") and v not in (None, False)}
         return not (apply and state["status"] == "failed"), _fit(out, ANSWER_MAX), extra
 
     async def _tool_query_data(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:

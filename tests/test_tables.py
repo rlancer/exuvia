@@ -543,6 +543,32 @@ def test_limits(desk, monkeypatch):
 
 # -- what happened to it -------------------------------------------------------------
 
+def test_the_state_says_whether_what_reads_it_has_caught_up(desk):
+    desk.put("ai", note="x")
+    st = until(lambda: (s := desk.page()["state"])["status"] == "applied" and not s["updating"] and s)
+    assert not st["behind"] and desk.sql("select note from joined where theme_id = 'ai'") == [["x"]]
+    write(desk.root, "nodes/joined.sql", "select error('no') as note from notes")
+    desk.put("ai", base=1, note="y")
+    st = until(lambda: (s := desk.page()["state"])["behind"] and s)
+    assert st["status"] == "applied" and not st["updating"], "the rows are in use: what reads them is what failed"
+    write(desk.root, "nodes/joined.sql", JOINED)
+    desk.put("ai", base=2, note="z")
+    seen = []
+    until(lambda: seen.append(s := desk.page()["state"]) or (s["revision"] == s["published"] == 3 and not s["updating"] and not s["behind"]))
+    assert desk.sql("select note from joined where theme_id = 'ai'") == [["z"]]
+    assert all(s["updating"] or s["status"] != "applied" or s["published"] == 3 for s in seen[1:])
+
+
+def test_changes_to_one_row_are_undone_one_after_another(desk):
+    for base, note in ((0, "a"), (1, "b"), (2, "c")):
+        desk.put("ai", base=base, note=note)
+    undo = lambda n: desk.c.post("/api/tables/notes/revert", json={"request_id": uuid.uuid4().hex, "revision": n})  # noqa: E731
+    assert undo(2).status_code == 409, "a later change is not lost"
+    assert [ok(undo(n))["rows"][0]["row"] and desk.row("ai")["values"]["note"] for n in (3, 2)] == ["b", "a"]
+    ok(undo(1))
+    assert desk.row("ai") is None
+
+
 def test_every_save_is_kept_and_can_be_undone(desk):
     desk.put("ai", note="one")
     desk.put("ai", base=1, note="two")

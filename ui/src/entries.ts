@@ -3,7 +3,7 @@
  * Shared by the workbench's editor (TablePage.tsx) and the one a view has
  * (views/EditableTable.tsx), so nothing here may need the page or its API.
  */
-import type { EditColumn, Entered, EnteredRow, TableSave } from "./api";
+import type { EditColumn, Entered, EnteredRow, RowEdit, TableSave, TableState } from "./api";
 
 /** A row's name among the others: its key, whatever order its columns come in. */
 export const rowId = (key: EnteredRow) => JSON.stringify(Object.keys(key).sort().map((k) => [k, key[k]]));
@@ -53,4 +53,41 @@ export function changeLines(r: TableSave["rows"][number], name: (column: string)
 /** Who made a save, as its table says it: a person, or an agent for them. Null: nobody signed in made it. */
 export function byWhom(who: string | null | undefined, agent: string | boolean | null | undefined): string | null {
   return agent ? (who ? `an agent of ${who}` : "an agent") : (who ?? null);
+}
+
+/** A save this person made here: which rows it changed, and in which columns (none named: the row as a whole). */
+export interface Made {
+  revision: number;
+  rows: { id: string; key: EnteredRow; columns: string[] }[];
+}
+
+/** What a save made of these edits, `changed` one by one: null when it changed nothing. */
+export function madeOf(revision: number, edits: RowEdit[], changed: (i: number) => boolean): Made | null {
+  const rows = edits.flatMap((e, i) => (changed(i) ? [{ id: rowId(e.key), key: e.key, columns: e.delete ? [] : [...Object.keys(e.set ?? {}), ...(e.unset ?? [])] }] : []));
+  return rows.length ? { revision, rows } : null;
+}
+
+/** The rows of a save, for a person. */
+export const madeText = (m: Made) => (m.rows.length > 2 ? `${m.rows.length} rows` : m.rows.map((r) => keyText(r.key)).join(" and "));
+
+/**
+ * Where what was saved is, in a few words, once nothing is left to save:
+ * people want to know that it is kept, and when what they look at has it.
+ */
+export function savedWords(state: TableState, apply: "auto" | "manual"): { dot: "running" | "stale" | "failed" | "fresh"; text: string } {
+  if (state.status === "failed") return { dot: "failed", text: "Saved, but not in use yet" };
+  if (state.status === "waiting" && apply === "manual") return { dot: "stale", text: "Saved, not applied yet" };
+  if (state.status !== "applied" || state.updating) return { dot: "running", text: "Saved. Updating…" };
+  if (state.behind) return { dot: "failed", text: "Saved, but something that uses it couldn't update" };
+  return { dot: "fresh", text: state.revision ? "Saved. Up to date" : "Nothing entered" };
+}
+
+/** Whether it is worth asking again soon: something is on its way. */
+export const underWay = (state: TableState, apply: "auto" | "manual") => state.status === "publishing" || (state.status === "waiting" && apply === "auto") || !!state.updating;
+
+/** Whether Ctrl+Z (Cmd+Z) here takes back the last save: not in a field, where it takes back typing. */
+export function isUndoKey(e: KeyboardEvent): boolean {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z" || e.defaultPrevented) return false;
+  const at = e.target as HTMLElement | null;
+  return !at?.closest?.("input, textarea, [contenteditable=true], [role=dialog]");
 }

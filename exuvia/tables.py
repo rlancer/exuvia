@@ -494,9 +494,26 @@ def _receipt(run: dict[str, Any] | None) -> dict[str, Any]:
 
 def state(ws: Workspace, name: str, spec: dict[str, Any]) -> dict[str, Any]:
     """Where the last save is: ``applied`` (in the table everything reads),
-    ``publishing``, ``waiting`` or ``failed``, with why. Blocking."""
+    ``publishing``, ``waiting`` or ``failed``, with why. ``updating``: what
+    follows from the table is being run; ``behind``: some of that failed, and
+    shows older rows. Blocking."""
+    # Asked first: a table is applied, and what follows is under way, before it stops being busy.
+    busy = name in ws.tables.busy
     st = _settled(ws, name, spec)
-    return {**st, "status": "publishing", "error": None, "refused": False} if name in ws.tables.busy else st
+    if busy:
+        return {**st, "status": "publishing", "error": None, "refused": False, "updating": True, "behind": False}
+    return {**st, **_followed(ws, name)}
+
+
+def _followed(ws: Workspace, name: str) -> dict[str, bool]:
+    """How what runs after the table is doing, for whoever waits to see their edit in it."""
+    follows = ws._cascade_set([name]) if name in ws.graph.nodes else set()
+    running = {n for n, _ in list(ws._inflight)}
+    if follows & running:
+        return {"updating": True, "behind": False}
+    params = ws.resolve_params(None) if follows else {}
+    tried = ws.store.last_attempts([(n, ws.node_params(n, params)[1]) for n in sorted(follows)])
+    return {"updating": False, "behind": any(r["status"] == "failed" for r in tried.values())}
 
 
 def _settled(ws: Workspace, name: str, spec: dict[str, Any]) -> dict[str, Any]:
