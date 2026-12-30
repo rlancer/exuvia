@@ -57,12 +57,13 @@ answer, for a view that wants no conversation on screen:
 
 | | |
 |---|---|
-| `useAgent()` | `{available, messages, busy, step, ask, stop, reset}`, kept up to date as the answer is written |
+| `useAgent()` | `{available, messages, busy, step, ask, stop, reset, request, requested}`, kept up to date as the answer is written |
 | `available` | whether this person can ask here, now: the view lists `ask`, they may chat, and the server has a model. `useSession().actions.ask` is the same. Show nothing, or say so, where it is false |
 | `messages` | what was asked and answered, oldest first (below) |
 | `busy`, `step` | an answer is on its way; what the agent is doing in a few words ("querying the data"), or null while it thinks or writes |
 | `ask(text)` | asks, and resolves with the agent's message once it is whole. Also a plain function: `import { ask } from "exuvia"` |
 | `stop()`, `reset()` | stop the answer, keeping what came; begin a new conversation. Plain functions: `stopAgent()`, `resetAgent()` |
+| `request`, `requested` | for a viewer the project's owner has not let chat: `request()` opens exuvia's own dialog, where they can ask the owner for it, and is null where there is nothing to ask for; `requested` is true once they have |
 | `<AgentAnswer message={m} />` | a message in the view's colours: its Markdown, charts and tables. `tableRows` (20) is how many rows of a table show at first; it takes `className` and `style` |
 
 A message is `{id, role, text, parts, status, error}`:
@@ -82,7 +83,14 @@ what [`useAgentContext`](views.md#rendering-a-view) says. What it should know
 of the data goes in the project's `AGENTS.md`, as for any chat.
 
 A view with a chat of its own, shown as an app, has no **Ask** button of
-exuvia's over it.
+exuvia's over it. So a view that viewers open should also offer them the
+request:
+
+```tsx
+if (chat.request) return <button onClick={chat.request}>Ask for the assistant</button>;
+if (chat.requested) return <p>You asked for the assistant. Reload once the owner has said yes.</p>;
+if (!chat.available) return null;
+```
 
 ## Who can use it
 

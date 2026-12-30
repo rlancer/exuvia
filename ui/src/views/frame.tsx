@@ -7,7 +7,7 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useToast } from "@astryxdesign/core/Toast";
-import { useAccess, type AccessState } from "../Access";
+import { ChatRequest, useAccess, useChatRequest, type AccessState } from "../Access";
 import { useAwake } from "../awake";
 import { api, HUB_PROJECT, integrationApi, streamAgent, type Project, type ProjectAction, type ProjectIntegration, type ProjectView } from "../api";
 import { appUrl, projectRoot } from "../appMode";
@@ -237,6 +237,8 @@ export function viewSession(a: {
   origin: string;
   /** There is a model to answer what the view asks. */
   ai?: boolean;
+  /** Where they stand with the owner on chatting with the agent (`useChatRequest`). */
+  chatRequest?: ViewSession["chatRequest"];
 }): ViewSession {
   const who = a.access.access?.user ?? null;
   const declared = a.view.actions ?? [];
@@ -252,6 +254,7 @@ export function viewSession(a: {
     surface: a.surface,
     address: appUrl(a.origin, a.hubProject, a.view.name, overridesOf(a.params)),
     actions,
+    chatRequest: declared.includes("ask") && !a.pinned && !actions.ask ? (a.chatRequest ?? null) : null,
   };
 }
 
@@ -369,9 +372,9 @@ export function ViewFrame(props: {
   const report = useRef(canEdit);
   report.current = canEdit;
   const page = useContext(ViewPageContext);
-  // Whether there is a model to answer: asked only for a view with a chat of its own, for someone who may use it.
+  // Whether there is a model to answer: asked only for a view with a chat of its own, for someone who may use it or ask to.
   const [ai, setAi] = useState(false);
-  const chats = !props.source && access.canChat && !!props.view.actions?.includes("ask");
+  const chats = !props.source && (access.canChat || !!access.access?.can_request) && !!props.view.actions?.includes("ask");
   useEffect(() => {
     if (!chats) return;
     let on = true;
@@ -380,6 +383,8 @@ export function ViewFrame(props: {
       on = false;
     };
   }, [chats]);
+  const chatRequest = useChatRequest(ai);
+  const [requesting, setRequesting] = useState(false);
   const said = useRef<AgentContext | null>(null);
   const session = viewSession({
     view: props.view,
@@ -391,6 +396,7 @@ export function ViewFrame(props: {
     hubProject: HUB_PROJECT,
     origin: location.origin,
     ai,
+    chatRequest,
   });
   const sessionKey = JSON.stringify(session);
   const now = useRef({ session, access, page, ai });
@@ -448,6 +454,10 @@ export function ViewFrame(props: {
       const { address } = now.current.session;
       if (!(await copyText(address))) throw new Error(`The browser did not let the page copy its link: ${address}`);
       return address;
+    },
+    requestChat: () => {
+      if (now.current.session.chatRequest !== "open") throw new Error("There is nothing to ask the project's owner for: useAgent().request is null.");
+      setRequesting(true);
     },
     share: async () => {
       const { access: acc, page: pg } = now.current;
@@ -671,6 +681,7 @@ export function ViewFrame(props: {
         integrations: () => act.current.integrations!(),
         connect: (id) => act.current.connect!(id),
         action: (req) => act.current.action!(req),
+        requestChat: () => act.current.requestChat!(),
         agent: {
           ask: async (turn, text) => {
             const why = actionUnavailable("ask", { ...now.current, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
@@ -763,6 +774,7 @@ export function ViewFrame(props: {
           }}
         />
       )}
+      {requesting && <ChatRequest onClose={() => setRequesting(false)} />}
       {askedConnect && (
         <AlertDialog
           isOpen

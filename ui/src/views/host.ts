@@ -183,6 +183,8 @@ export interface PageActions {
   connect?: (id: string) => Promise<ResultOf["connect"]>;
   /** Ask the person to confirm and run a declared project action (`actions/<name>.py`) in trusted host UI. */
   action?: (req: PageActionRequest) => Promise<ResultOf["action"]>;
+  /** Open the page's request to the project's owner to let viewers chat with the agent. */
+  requestChat?: () => void;
   /** The view's own chat with the agent (agentChat.ts). */
   agent?: { ask: (turn: number, text: string) => Promise<void>; stop: () => void; reset: () => void };
   /** The editable tables of the view, read and saved as the person looking (tables.ts). */
@@ -578,6 +580,14 @@ export class ViewBridge {
         // Even with nothing to run, the page says whether this person may: the answer doesn't depend on the data's state.
         const { nodes, emptyReason } = selectNodesToRun(this.view, asked, refresh);
         return this.opts.act.run({ nodes, params: this.params.params, refresh, emptyReason });
+      }
+      case "askRequest": {
+        const refused = actionRefusal(this.view, "ask");
+        if (refused) throw new Error(refused);
+        if (!this.activated()) throw new Error("Asking for the chat needs a click in the view: call it from an event handler, such as a button's onClick.");
+        if (source || !this.opts.act.requestChat) throw new Error("The chat can't be asked for on this page.");
+        this.opts.act.requestChat();
+        return null;
       }
       case "askStop":
       case "askReset": {

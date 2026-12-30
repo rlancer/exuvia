@@ -137,6 +137,7 @@ const NO_SESSION: ViewSession = {
   surface: "workbench",
   address: "",
   actions: NO_ACTIONS,
+  chatRequest: null,
 };
 
 /** What each `useAgentContext` on the page says, in the order they were mounted. */
@@ -663,7 +664,16 @@ export interface Agent {
   ask: (text: string) => Promise<AgentMessage>;
   stop: () => Promise<void>;
   reset: () => Promise<void>;
+  /**
+   * For someone the project's owner has not let chat: opens the page's own dialog, where they can ask the owner for it.
+   * Call it from a click. Null when there is nothing to ask for (they can chat, asked already, or can't ask).
+   */
+  request: (() => Promise<void>) | null;
+  /** They asked the owner, who has not answered. */
+  requested: boolean;
 }
+
+const requestChat = async (): Promise<void> => void (await call("askRequest", {}));
 
 /**
  * A chat with the project's agent that is part of the view: `const chat =
@@ -673,7 +683,11 @@ export interface Agent {
  */
 export function useAgent(): Agent {
   const s = useStore();
-  return { available: s.session.actions.ask, ...s.agent, ask, stop: stopAgent, reset: resetAgent };
+  const { actions, chatRequest } = s.session;
+  return {
+    available: actions.ask, ...s.agent, ask, stop: stopAgent, reset: resetAgent,
+    request: chatRequest === "open" ? requestChat : null, requested: chatRequest === "sent",
+  };
 }
 
 /** The view's name, title, reads, edits, docs and actions. */

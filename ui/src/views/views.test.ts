@@ -22,6 +22,7 @@ const SESSION: ViewSession = {
   surface: "workbench",
   address: "http://127.0.0.1:7420/?app=board",
   actions: NO_ACTIONS,
+  chatRequest: null,
 };
 
 /** Bridge options for a page that does nothing; a test overrides what it looks at. */
@@ -767,6 +768,40 @@ describe("actions and the session", () => {
     expect(actionUnavailable("connect", { access: FULL_ACCESS, page: null, pinned: true, hub: true })).toMatch(/one moment/);
     expect(actionUnavailable("connect", { access: FULL_ACCESS, page: null, pinned: false, hub: false })).toMatch(/on a hub/);
     expect(actionUnavailable("connect", { access: viewer, page: null, pinned: false, hub: true })).toMatch(/Only an editor/);
+  });
+
+  it("tells a view with a chat whether its viewer can ask the owner for it", () => {
+    const viewer = accessState({ role: "viewer", sharing: true, people: true, user: null, can_request: true });
+    const of = (over: object) =>
+      viewSession({ view: { name: "desk", actions: ["ask"] }, access: viewer, page: null, surface: "app", params: { params: {}, specs: [] }, pinned: false, hubProject: "m", origin: "https://hub", ai: true, chatRequest: "open", ...over }).chatRequest;
+    expect(of({})).toBe("open");
+    expect(of({ chatRequest: "sent" })).toBe("sent");
+    expect(of({ access: { ...viewer, canChat: true } })).toBeNull();
+    expect(of({ view: { name: "desk" } })).toBeNull();
+    expect(of({ pinned: true })).toBeNull();
+  });
+
+  it("opens the request for the chat only for a view that has one, from a click", async () => {
+    const answer = async (actions: string[], clicked: boolean) => {
+      const sent: { ok?: boolean; error?: string }[] = [];
+      let opened = 0;
+      const frameWindow = { postMessage: (m: never) => sent.push(m) };
+      const b = new ViewBridge({ contentWindow: frameWindow } as unknown as HTMLIFrameElement, { name: "desk", reads: [], actions } as never, { params: {}, specs: [] }, false, opts({
+        act: { copyLink: async () => "", share: async () => {}, run: async () => null as never, requestChat: () => void opened++ },
+        activated: () => clicked,
+      }));
+      const page = new EventTarget();
+      vi.stubGlobal("window", page);
+      const stop = b.start();
+      page.dispatchEvent(Object.assign(new Event("message"), { source: frameWindow, data: { channel: CHANNEL, type: "request", id: 1, method: "askRequest", args: {} } }));
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      stop();
+      vi.unstubAllGlobals();
+      return { opened, ...sent[0] };
+    };
+    expect(await answer(["ask"], true)).toMatchObject({ opened: 1, ok: true });
+    expect(await answer(["ask"], false)).toMatchObject({ opened: 0, ok: false, error: expect.stringMatching(/needs a click/) });
+    expect(await answer(["share"], true)).toMatchObject({ opened: 0, ok: false, error: expect.stringMatching(/does not declare/) });
   });
 
   it("gives a signed-in person's user id and a name, never the email", () => {
