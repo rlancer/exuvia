@@ -214,6 +214,12 @@ terminal, so they also record on Windows; the terminal is bash in a
 pseudo-terminal, which Windows doesn't have (see
 [Recording in a container](#recording-in-a-container)).
 
+`kalshi` films `examples/kalshi` on invented data, as Kalshi's Developer
+Agreement forbids sharing its own: a copy of the project asks
+`kalshi/market.mjs`, on this machine, in place of Kalshi, and a label on every
+page says "Made-up data". Never film that example on real markets or a real
+account.
+
 Two people signed in at once each get a browser window of their own:
 `studio.window({ label })` is a context with its own cookies, its pages
 made with `newPage(url, { context })`, and the label names whose window
@@ -383,6 +389,7 @@ The render stops when a winner is no longer in `awards.json`. The figures, spoke
 | Videos | Need | Windows | Linux, macOS | The container |
 |---|---|---|---|---|
 | `project-docs`, `timeline`, `fork`, `ask-why`, `files`, `editable-tables`, `view-chat` | Chrome | yes | yes | yes, with `uvx exuvia` (the checkout isn't in it) |
+| `kalshi` | Chrome, and the checkout, whose example it copies | not tried | yes | no: the checkout isn't in it |
 | `getting-started`, `exploring-data`, `history`, `schedules`, `views` | a terminal | no | yes | yes |
 | `own-agent` | a terminal, and `claude` signed in | no | yes | yes, after `claude /login` in it once |
 | `deploy-free` | a terminal, and `EXUVIA_QUAKES_URL` | no | yes | yes |

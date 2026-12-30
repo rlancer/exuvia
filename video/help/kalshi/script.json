@@ -1,0 +1,22 @@
+{
+  "title": "Do the odds hold up?",
+  "docs": "data-sources",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, who narrates the films too. Every market, price and account is invented (market.mjs), and video.mjs stops a take whose figures are not the ones said here.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Do the odds hold up?", "pad": 0.5, "text": "When a prediction market says twenty-five percent, does it really happen one time in four? Let's check."},
+    {"id": "madeup", "pad": 0.5, "text": "This is an exuvia project that reads Kalshi. One thing first: every market and account in this video is made up. The project itself is real, and it's running for real."},
+    {"id": "run", "chapter": "Fetch the markets", "pad": 0.4, "text": "Press run. One step fetches the markets that have settled. The next fetches their prices, hour by hour, for the last day and a half. Then a little SQL compares what each price said with what happened."},
+    {"id": "odds", "chapter": "Grade the odds", "pad": 0.5, "text": "And here's the answer. Each dot is a group of markets. Across is what the market said. Up is how often it came true. On the dashed line, the odds are exactly right."},
+    {"id": "dot", "pad": 0.7, "text": "Point at a dot to read it. In our made-up markets, twenty-five percent came true twenty-six percent of the time. That's about right."},
+    {"id": "hours", "pad": 0.7, "text": "You choose when to take the price. A day and a half out, hardly any market is sure of itself. An hour before the close, most of them are."},
+    {"id": "sharp", "pad": 0.7, "text": "This line is how far off the odds were, on average. Lower is better, and it falls all the way to the close."},
+    {"id": "key", "chapter": "Connect your account", "pad": 0.4, "text": "That part needs no key. Your own account does. Make one on Kalshi, with read access only."},
+    {"id": "secrets", "pad": 0.4, "text": "Then add both halves to the project's variables: the key ID, and the private key, straight from its file. Both are kept encrypted, and never shown again."},
+    {"id": "read", "pad": 0.9, "text": "Read my account, and there it is. Your cash, what's still open, and what Kalshi says each series has made you, after fees. The project only reads. It never places an order."},
+    {"id": "code", "chapter": "Make it yours", "pad": 0.8, "text": "And it's all plain Python and SQL. This is the whole step behind that table, so you, or your agent, can change it."},
+    {"id": "outro", "pad": 0.8, "text": "Kalshi's data is for your own use, so keep your copy to yourself. But do try it. You can start without a key."}
+  ]
+}
