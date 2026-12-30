@@ -355,7 +355,7 @@ export function EditPane(props: {
               {node.name}
             </Text>
           </Heading>
-          <span role="status">
+          <span role="status" {...stylex.props(styles.status)}>
             <HStack gap={1.5} vAlign="center">
               <StateDot state={at.dot} label={at.text} />
               <Text type="supporting" color="secondary">
@@ -363,27 +363,30 @@ export function EditPane(props: {
               </Text>
             </HStack>
           </span>
-          {canEdit && last && <Button size="sm" variant="ghost" label="Undo" tooltip={`Take back your last change, to ${madeText(last)} (${MOD}+Z)`} onClick={() => void undo()} />}
+          {/* There before it is of use: a toolbar that grew at the first change would move the rows under the person's hands. */}
+          {canEdit && <Button size="sm" variant="ghost" label="Undo" isDisabled={!last} tooltip={last ? `Take back your last change, to ${madeText(last)} (${MOD}+Z)` : "Nothing changed here yet"} onClick={() => void undo()} />}
           <span {...stylex.props(styles.grow)} />
           {canEdit && toApply && <Button size="sm" variant="primary" label={state.status === "failed" ? "Try again" : "Apply"} tooltip={table.read_by.length ? `Use these rows in ${table.read_by.join(", ")}` : "Make these the rows SQL, Python and views read"} isLoading={applying} onClick={apply} />}
           {canEdit && <Button size="sm" label="Add a row" icon={<IconPlus />} onClick={() => setAdding(true)} />}
           {canEdit && <Button size="sm" label="Paste rows" onClick={() => setPasting(true)} />}
-          <IconButton size="sm" variant="ghost" label="History" tooltip="Every save, and who made it" icon={<IconHistory />} onClick={() => setHistory({ key: null })} />
-          {workbench && (
-            <>
-              <DownloadMenu small title={`Download ${node.name} as it was last applied`} groups={outputGroups(node as GraphNode)} />
-              <MoreMenu
-                size="sm"
-                label="More for this table"
-                alignment="end"
-                items={[
-                  { id: "query", label: "Query this table", onClick: workbench.onQuery },
-                  { id: "graph", label: "Show in graph", onClick: () => workbench.onOpenNode(node.name) },
-                  ...(about && source ? [{ id: "source", label: `Open ${about.node}`, onClick: () => workbench.onOpen(about.node) }] : []),
-                ]}
-              />
-            </>
-          )}
+          <HStack gap={1} vAlign="center">
+            <IconButton size="sm" variant="ghost" label="History" tooltip="Every save, and who made it" icon={<IconHistory />} onClick={() => setHistory({ key: null })} />
+            {workbench && (
+              <>
+                <DownloadMenu small title={`Download ${node.name} as it was last applied`} groups={outputGroups(node as GraphNode)} />
+                <MoreMenu
+                  size="sm"
+                  label="More for this table"
+                  alignment="end"
+                  items={[
+                    { id: "query", label: "Query this table", onClick: workbench.onQuery },
+                    { id: "graph", label: "Show in graph", onClick: () => workbench.onOpenNode(node.name) },
+                    ...(about && source ? [{ id: "source", label: `Open ${about.node}`, onClick: () => workbench.onOpen(about.node) }] : []),
+                  ]}
+                />
+              </>
+            )}
+          </HStack>
         </div>
         {facts && (
           <Text type="supporting" color="secondary" maxLines={2}>
@@ -936,6 +939,8 @@ const styles = stylex.create({
   },
   titleRow: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: spacingVars["--spacing-2"], minWidth: 0 },
   title: { minWidth: 0 },
+  // As wide as what it says from day to day, so that the rows below stay put as that changes.
+  status: { minWidth: "124px" },
   grow: { flexGrow: 1 },
   cell: { minWidth: 0 },
   tick: { display: "flex", flexShrink: 0, color: colorVars["--color-success"] },

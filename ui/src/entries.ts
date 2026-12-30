@@ -74,7 +74,7 @@ export function savedWords(state: TableState, apply: "auto" | "manual"): { dot: 
   if (state.status === "waiting" && apply === "manual") return { dot: "stale", text: "Saved, not applied yet" };
   if (state.status !== "applied" || state.updating) return { dot: "running", text: "Saved. Updating…" };
   if (state.behind) return { dot: "failed", text: "Saved, but something that uses it couldn't update" };
-  return { dot: "fresh", text: state.revision ? "Saved. Up to date" : "Nothing entered yet" };
+  return { dot: "fresh", text: state.revision ? "Saved. Up to date" : "Nothing entered" };
 }
 
 /** Whether it is worth asking again soon: something is on its way. */

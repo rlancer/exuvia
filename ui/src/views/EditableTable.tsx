@@ -43,7 +43,7 @@ const CSS = `
 .exv-et{color:var(--text);font:13px/1.45 var(--sans);display:flex;flex-direction:column;gap:8px;min-width:0}
 .exv-et-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .exv-et-grow{flex:1}
-.exv-et-state{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.exv-et-state{min-width:128px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
 .exv-et-state i{width:7px;height:7px;border-radius:50%;background:var(--dot)}
 .exv-et button,.exv-et input,.exv-et select,.exv-et textarea{font:inherit;color:inherit}
 .exv-et-b{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
@@ -69,7 +69,8 @@ const CSS = `
 .exv-et-x{background:none;border:0;color:var(--muted);cursor:pointer;padding:3px 6px;border-radius:5px}
 .exv-et-x:hover{background:var(--panel-2);color:var(--text)}
 .exv-et .exv-et-link{background:none;border:0;padding:2px 6px;border-radius:5px;color:var(--accent);cursor:pointer}
-.exv-et-link:hover{background:var(--panel-2)}
+.exv-et-link:hover:not(:disabled){background:var(--panel-2)}
+.exv-et .exv-et-link:disabled{color:var(--faint);cursor:default}
 .exv-et-tick{color:var(--fresh);flex:none}
 .exv-et-bad{color:var(--failed);font-size:12px}
 .exv-et-note{border:1px solid var(--line);border-left:3px solid var(--stale);border-radius:6px;padding:8px 12px;background:var(--panel);display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -204,7 +205,7 @@ export function createEditableTable(useEditable: (table: string, options?: Edita
               <i style={{ "--dot": `var(--${dot})` } as CSSProperties} />
               {said}
             </span>
-            {last && <button type="button" className="exv-et-link" title={`Take back your last change, to ${madeText(last)} (Ctrl+Z)`} onClick={() => void undo()}>Undo</button>}
+            {t.canEdit && <button type="button" className="exv-et-link" disabled={!last} title={last ? `Take back your last change, to ${madeText(last)} (Ctrl+Z)` : undefined} onClick={() => void undo()}>Undo</button>}
             <span className="exv-et-grow" />
             {toApply && <button type="button" className="exv-et-b" data-main onClick={() => void t.applyNow()}>{state.status === "failed" ? "Try again" : "Apply"}</button>}
             {t.canEdit && <button type="button" className="exv-et-b" aria-expanded={panel === "add"} onClick={() => setPanel(panel === "add" ? null : "add")}>Add a row</button>}

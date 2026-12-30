@@ -186,7 +186,7 @@ describe("taking a change back", () => {
 it("says an edit is up to date only once what uses it is", () => {
   const st = (over: object) => ({ status: "applied", revision: 3, published: 3, published_at: 1, error: null, refused: false, ...over }) as Parameters<typeof savedWords>[0];
   expect([st({}), st({ updating: true }), st({ behind: true }), st({ status: "waiting" }), st({ status: "publishing" }), st({ status: "failed" }), st({ revision: 0 })].map((s) => savedWords(s, "auto").text)).toEqual([
-    "Saved. Up to date", "Saved. Updating…", "Saved, but something that uses it couldn't update", "Saved. Updating…", "Saved. Updating…", "Saved, but not in use yet", "Nothing entered yet",
+    "Saved. Up to date", "Saved. Updating…", "Saved, but something that uses it couldn't update", "Saved. Updating…", "Saved. Updating…", "Saved, but not in use yet", "Nothing entered",
   ]);
   expect(savedWords(st({ status: "waiting" }), "manual").text).toBe("Saved, not applied yet");
   expect([underWay(st({ status: "waiting" }), "manual"), underWay(st({ status: "waiting" }), "auto"), underWay(st({ updating: true }), "manual")]).toEqual([false, true, true]);
