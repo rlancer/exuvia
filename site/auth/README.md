@@ -2,9 +2,13 @@
 
 exuvia's agent signs in to outside MCP servers with OAuth. A hub is its own
 OAuth client, with a client document at its own address, and needs nothing
-here. Some providers accept only clients they have approved, and can't approve
-every self-hosted hub: for those, listed in `PROVIDERS` in `public/signin.js`,
-there is this one client that every hub can share.
+here. This one client, which every hub can share, is for what that leaves out,
+with the providers listed in `PROVIDERS` in `public/signin.js`:
+
+- a provider that accepts only clients it has approved, and can't approve
+  every self-hosted hub (Alpaca);
+- an exuvia on your own computer, whose document a provider can't read
+  (Kalshi).
 
 | Address | What it is |
 | --- | --- |

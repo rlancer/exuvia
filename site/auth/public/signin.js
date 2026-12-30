@@ -18,6 +18,17 @@ export const PROVIDERS = new Map([
     "alpaca-live",
     { ...ALPACA, name: "Alpaca", account: "live trading", resource: "https://api.alpaca.markets/mcp", warning: "This is live trading, with real money." },
   ],
+  [
+    "kalshi",
+    {
+      issuer: "https://api.elections.kalshi.com",
+      authorize: "https://kalshi.com/oauth/authorize",
+      name: "Kalshi",
+      account: "portfolio and price alerts",
+      resource: "https://api.elections.kalshi.com/mcp",
+      scope: "read::mcp_portfolio read::mcp_alerts write::mcp_alerts",
+    },
+  ],
 ]);
 
 const STATE = /^[A-Za-z0-9_-]{32,256}$/;
@@ -76,6 +87,7 @@ export function authorizeUrl({ provider, state, challenge }) {
     code_challenge: challenge,
     code_challenge_method: "S256",
     resource: provider.resource,
+    ...(provider.scope && { scope: provider.scope }),
   }).toString();
   return url.href;
 }

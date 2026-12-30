@@ -48,7 +48,8 @@ import { GITHUB } from "../../lib/project";
     or use those logs to identify visitors.
   </p>
   <p>
-    <code>auth.exuvia.run</code> is for signing an exuvia in to a provider that accepts only approved apps. It has no
+    <code>auth.exuvia.run</code> is for signing an exuvia in to a provider that can't read a client document from the exuvia itself, or accepts only
+    approved apps. It has no
     analytics. When you confirm a sign-in, your browser keeps the address of your exuvia for that sign-in: it is
     removed when you come back, or, if you don't, the next time you use the page after 10 minutes. The provider's
     one-time code passes through the page's address on its way to your exuvia; your tokens never do.

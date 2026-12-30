@@ -60,6 +60,13 @@ describe("the start link", () => {
     });
   });
 
+  test("asks Kalshi for the tools' scopes, on Kalshi's own page", () => {
+    const url = new URL(authorizeUrl(parseStart(link({ provider: "kalshi", hub: "http://localhost:7420" }))));
+    expect(url.origin + url.pathname).toBe("https://kalshi.com/oauth/authorize");
+    expect(url.searchParams.get("resource")).toBe("https://api.elections.kalshi.com/mcp");
+    expect(url.searchParams.get("scope")).toBe("read::mcp_portfolio read::mcp_alerts write::mcp_alerts");
+  });
+
   test.each([
     { provider: "other" }, { provider: "constructor" }, { state: "short" }, { state: STATE + "&" },
     { code_challenge: "" }, { code_challenge: "x" }, { hub: "http://hub.example.com" },
