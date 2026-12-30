@@ -255,6 +255,34 @@ It is an alpha whose commands may change, and exuvia's image does not include
 it, so use the Python helper in nodes. Its bars are unadjusted unless you pass
 `--adjustment all`, which the helper does by default.
 
+## Kalshi
+
+Nodes read your Kalshi account with an API key. There is no app to register
+and nothing for a hub's admin to install.
+
+1. In [Kalshi's account settings](https://kalshi.com/account/profile), under
+   **API Keys**, create a key with read access only, unless a node has to
+   trade. Kalshi shows the private key once and downloads it as a file.
+2. In the project, open **Settings → Manage variables** and add
+   `KALSHI_API_KEY_ID` (the Key ID) and `KALSHI_PRIVATE_KEY` (load it from the
+   file), both as secrets. For a key that several of a hub's projects share, an
+   admin adds the two under **Admin → Secrets** instead
+   ([Project grants](hub.md#project-grants-for-secrets-and-databases)).
+
+Kalshi has each request signed with the private key, so a node reads both from
+its environment and signs as
+[Kalshi's docs](https://docs.kalshi.com/getting_started/api_keys) show.
+`cryptography`, which their Python sample uses, comes with exuvia. Ask your
+agent for what you want and point it there:
+
+```text
+Add a node with my Kalshi fills. The API key is in KALSHI_API_KEY_ID and
+KALSHI_PRIVATE_KEY; see https://docs.kalshi.com/getting_started/api_keys
+for how to sign requests.
+```
+
+Every node in the project can read the key. Market data needs none.
+
 ## Charles Schwab
 
 1. On a hub, open **Admin → Integrations** and choose **Set up** beside
