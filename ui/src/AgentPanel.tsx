@@ -399,7 +399,7 @@ export function SidePanel({
           onClick={onCollapse}
         />
       </div>
-      {mcpOpen && <AgentMcpDialog onClose={() => setMcpOpen(false)} />}
+      {mcpOpen && <AgentMcpDialog hub={!!HUB_PROJECT} onClose={() => setMcpOpen(false)} />}
       {tab === "files" && files}
       {tab === "history" && history}
       {/* The chat stays mounted under the other tabs, so a reply keeps streaming. */}

@@ -17,11 +17,12 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { HUB_PROJECT, usersApi, type UserRow } from "./api";
+import { AgentMcpDialog } from "./AgentMcp";
 import { ConnectDialog } from "./Connect";
 import { DataKeysDialog } from "./DataKeys";
 import { ago } from "./util";
 import { AppDialog } from "./ui/AppDialog";
-import { IconCode, IconKey, IconLink, IconSignOut, IconSliders, IconSpark, IconUser } from "./icons";
+import { IconCode, IconKey, IconLink, IconPlug, IconSignOut, IconSliders, IconSpark, IconUser } from "./icons";
 import { MirrorDialog } from "./Mirror";
 import { useMe } from "./useMe";
 import { useNarrowSection } from "./narrowSection";
@@ -31,14 +32,14 @@ import { canSignOut, signOut } from "./signOut";
  * The signed-in person's account menu (EXUVIA_AUTH=headers or oidc), at the end of
  * the top bar: a profile icon that opens who they are and what they can do
  * from here. Connect an agent (on a hub: their own agent token, with the MCP
- * setup around it), Data API keys (on a hub: read-only keys for their apps), Mirror my code (on a hub: their projects pushed to a repository of theirs), host-provided account links (`EXUVIA_ACCOUNT_LINKS`) and, for an admin, the hub's admin page (`/admin`), or
+ * setup around it), MCP servers (the outside tools their chats with the built-in agent have, in every project), Data API keys (on a hub: read-only keys for their apps), Mirror my code (on a hub: their projects pushed to a repository of theirs), host-provided account links (`EXUVIA_ACCOUNT_LINKS`) and, for an admin, the hub's admin page (`/admin`), or
  * Users, which manages the user list, on a server with no hub. Sign out, last, where exuvia signed them in itself (oidc).
  * `hub`: this page is one of the hub's own; a hub project's workbench is one too.
  */
 export function SignedInAs(props: { hub?: boolean }) {
   const me = useMe();
   const who = me?.user ?? null;
-  const [dialog, setDialog] = useState<"users" | "connect" | "data" | "mirror" | null>(null);
+  const [dialog, setDialog] = useState<"users" | "connect" | "mcp" | "data" | "mirror" | null>(null);
   // Their own code mirror (mirrors.py): signed in, on a hub that has them.
   const canMirror = !!who && (props.hub || !!HUB_PROJECT) && who.method !== "token" && !!me?.mirrors;
   // The hub's page with #mirror (a host's own page links there) opens it.
@@ -52,6 +53,8 @@ export function SignedInAs(props: { hub?: boolean }) {
   // The connect setup is for a whole hub; someone in by agent token is an agent.
   // EXUVIA_TOKENS=off: nobody makes agent tokens or data keys here.
   const canConnect = (props.hub || !!HUB_PROJECT) && who.method !== "token" && me?.tokens !== false;
+  // Their own MCP servers (agent_mcp.py): an agent token can't change them, and a share link has none.
+  const canMcp = !!who.uid && who.method !== "token" && who.method !== "link" && !!me?.agent_mcp;
   const email = who.email && who.email !== who.id ? who.email : null;
   const hostLinks: DropdownMenuOption[] = (me?.host?.account_links ?? []).map((link) => ({
     label: link.label,
@@ -65,6 +68,9 @@ export function SignedInAs(props: { hub?: boolean }) {
           { label: "Connect an agent…", description: "Your agent token and the MCP setup", icon: <IconSpark />, onClick: () => setDialog("connect") },
           { label: "Data API keys…", description: "Read-only access for apps of your own", icon: <IconKey />, onClick: () => setDialog("data") },
         ]
+      : []),
+    ...(canMcp
+      ? [{ label: "MCP servers…", description: "Outside tools for your chats with the agent", icon: <IconPlug />, onClick: () => setDialog("mcp") }]
       : []),
     ...(canMirror
       ? [{ label: "Mirror my code…", description: "Push your projects to a git repository of yours", icon: <IconCode />, onClick: () => setDialog("mirror") }]
@@ -84,6 +90,8 @@ export function SignedInAs(props: { hub?: boolean }) {
       <DropdownMenu
         alignment="end"
         menuWidth={260}
+        // Tall enough for every entry: at the default 300px, Admin and Sign out were cut off with nothing to say so.
+        menuMaxHeight={640}
         items={items}
         renderTrigger={(trigger) => (
           <IconButton {...trigger} variant="ghost" label="Account" tooltip={email ? `${who.id} · ${email}` : who.id} icon={<IconUser size={16} />} />
@@ -112,6 +120,7 @@ export function SignedInAs(props: { hub?: boolean }) {
       />
       {dialog === "users" && <UsersDialog self={who.uid} onClose={() => setDialog(null)} />}
       {dialog === "connect" && <ConnectDialog onClose={() => setDialog(null)} />}
+      {dialog === "mcp" && <AgentMcpDialog hub={!!props.hub || !!HUB_PROJECT} onClose={() => setDialog(null)} />}
       {dialog === "data" && <DataKeysDialog onClose={() => setDialog(null)} />}
       {dialog === "mirror" && <MirrorDialog onClose={() => setDialog(null)} />}
     </>

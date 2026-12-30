@@ -47,8 +47,9 @@ interface HeaderRow {
  * GitHub, your own, or any of them behind Portkey's MCP gateway. Each has a
  * URL and the headers that sign it in; the values go to the server and never
  * come back, so a row shows a header's name and the end of its value.
+ * `hub`: the server is a hub, where the one list is used in every project.
  */
-export function AgentMcpDialog(props: { onClose: () => void }) {
+export function AgentMcpDialog(props: { hub: boolean; onClose: () => void }) {
   const [data, setData] = useState<AgentMcpList | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [editing, setEditing] = useState<AgentMcpServer | "new" | null>(null);
@@ -193,7 +194,11 @@ export function AgentMcpDialog(props: { onClose: () => void }) {
   return (
     <AppDialog
       title="MCP servers for the agent"
-      subtitle={data?.shared ? "Everyone who can open this server shares this list." : "Only your chats with the agent use them."}
+      subtitle={
+        data?.shared
+          ? `Everyone who can open this server shares this list${props.hub ? ", in every project" : ""}.`
+          : `Only your chats with the agent use them${props.hub ? ", in every project" : ""}.`
+      }
       width={640}
       onClose={props.onClose}
       footer={
@@ -500,8 +505,8 @@ export function McpPresetsPanel() {
     <VStack gap={4}>
       <HStack gap={3} vAlign="start">
         <Text color="secondary" xstyle={styles.grow}>
-          Outside tools, such as a tracker or docs, that anyone here can connect to the built-in agent. Each person finds these in
-          the agent's MCP servers menu and presses Connect, typing their own key if the server asks for one, or signing in with
+          Outside tools, such as a tracker or docs, that anyone here can connect to the built-in agent. Each person finds these under
+          MCP servers in their account menu and presses Connect, typing their own key if the server asks for one, or signing in with
           OAuth. Changing one, or taking it off offer, leaves the copies people already connected as they are.
         </Text>
         <Button variant="primary" label="Offer a server" icon={<IconPlus />} onClick={() => setEditing("new")} />

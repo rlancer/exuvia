@@ -303,9 +303,11 @@ def _common_auth_routes() -> list[Any]:
         server identifies people: ``headers``, ``oidc``, ``token`` or ``none``.
         ``tokens``: whether people can make agent tokens and data keys here
         (/api/me/tokens, /api/data-keys); ``mirrors``: whether each person
-        can mirror their code (/api/mirror). ``host``: what an app hosting
-        this server adds (hosting.py): a ``home`` link, project ``actions``
-        and whether ``project_ids`` are ``chosen`` or ``generated``."""
+        can mirror their code (/api/mirror); ``agent_mcp``: whether the
+        built-in agent takes people's own MCP servers (/api/me/mcp).
+        ``host``: what an app hosting this server adds (hosting.py): a
+        ``home`` link, project ``actions`` and whether ``project_ids`` are
+        ``chosen`` or ``generated``."""
         rt = _rt()
         ident = auth.current()
         return {
@@ -313,6 +315,7 @@ def _common_auth_routes() -> list[Any]:
             "user": ident.as_dict() if ident else None,
             "tokens": rt.tokens,
             "mirrors": rt.mirrors,
+            "agent_mcp": agent_mcp.enabled(),
             "host": hosting.described(hub_mode=rt.command == "hub"),
             "run_identity": rt.run_identity_issuer.describe() if rt.run_identity_issuer is not None else {"enabled": False},
         }
