@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { EditorView } from "@uiw/react-codemirror";
 import * as stylex from "@stylexjs/stylex";
 import { borderVars, colorVars, radiusVars, spacingVars, typeScaleVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
@@ -13,8 +13,9 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { api, type NpmState, type PackagesState } from "./api";
+import { api, type ManifestPath, type NpmState, type PackagesState } from "./api";
 import { IconTrash } from "./icons";
+import { language } from "./lang";
 import { AppDialog } from "./ui/AppDialog";
 import { CodeEditor } from "./ui/CodeEditor";
 import { CopyButton } from "./ui/CopyButton";
@@ -90,7 +91,7 @@ const styles = stylex.create({
   wrong: { borderColor: colorVars["--color-border-error"] },
 });
 
-type Kind = "python" | "npm";
+export type Kind = "python" | "npm";
 
 /** The project's packages, in two tabs: Python packages for nodes (pyproject.toml)
  * and npm packages for views (package.json). */
@@ -136,6 +137,42 @@ export function PackagesDialog(props: {
       <VStack gap={4} id={panel} role="tabpanel" aria-label={python ? "Python, for nodes" : "npm, for views"} paddingBlock={3}>
         {python ? <PythonPackages state={state} onChange={props.onChange} /> : <NpmPackages state={npm} onChange={setNpm} loadError={npmErr} />}
       </VStack>
+    </AppDialog>
+  );
+}
+
+/** A package list as it is, for someone who can't change it: the file's text, read-only. */
+export function ManifestDialog({ path, onClose }: { path: ManifestPath; onClose: () => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [dark] = useColorMode();
+  const extensions = useMemo(() => [...language(path), EditorView.contentAttributes.of({ "aria-label": path })], [path]);
+  useEffect(() => {
+    const read: Promise<{ manifest: string | null }> = path === "pyproject.toml" ? api.packages() : api.npm();
+    read.then((s) => setText(s.manifest ?? ""), (e: Error) => setErr(e.message));
+  }, [path]);
+  return (
+    <AppDialog
+      title={path}
+      subtitle={path === "pyproject.toml" ? "The packages the nodes import beyond those exuvia comes with." : "The npm packages the views import beyond those every view has."}
+      width={640}
+      onClose={onClose}
+      footerNote={
+        <Text type="supporting" color="secondary">
+          Read-only
+        </Text>
+      }
+      footer={<Button label="Done" onClick={onClose} />}
+    >
+      {err !== null ? (
+        <Banner status="error" title={err} />
+      ) : text === null ? (
+        <Text color="secondary">Loading…</Text>
+      ) : (
+        <div {...stylex.props(styles.editor)}>
+          <CodeEditor value={text} editable={false} readOnly dark={dark} extensions={extensions} />
+        </div>
+      )}
     </AppDialog>
   );
 }

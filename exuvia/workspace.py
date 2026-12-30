@@ -77,8 +77,8 @@ from .pool import WarmPool, kill as kill_proc, node_environ
 from .notify import failure_webhook, payload, reports, send
 from .node_outputs import NodeOutputsMixin
 from .publishing import PublishMixin
-from .npm import Npm
-from .packages import Packages, missing_package
+from .npm import PACKAGE_JSON, Npm
+from .packages import PYPROJECT, Packages, missing_package
 from .keys import KeyViolation
 from .locks import Lock
 from .partitioned import PartitionError, sort_values
@@ -1097,6 +1097,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             "views": [self._view_dict(v, st) for v in self.graph.views.values()],
             "actions": [a.to_dict() for a in self.graph.actions.values()],
             "stages": [g.to_dict() for g in self.graph.stages.values()],
+            # The files its packages are listed in, those there are.
+            "manifests": [f for f in (PYPROJECT, PACKAGE_JSON) if (self.project.root / f).is_file()],
         }
 
     def shared_snapshot(self, params: dict[str, Any] | None = None) -> dict[str, Any]:

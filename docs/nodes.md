@@ -340,11 +340,15 @@ The workbench's side panel has three tabs: **Agent**, **Code**
 and **History**. (The project's packages, data sources, environment,
 schedule and storage are on its **Settings** page, `#settings`: the gear in
 the top bar.) **Code** shows those files as one tree: `nodes/`, `lib/` and
-each view's folder under `views/`, with each node's and view's state. It only
+each view's folder under `views/`, with each node's and view's state, below
+the README and the project's lists of packages (`pyproject.toml` and
+`package.json`, where it has them). It only
 finds files; picking one opens it where it is edited. A node file selects the
 node on the graph and opens the inspector's Code tab, a view file opens that
 view's Code tab, and a helper opens in an editor in place of the graph, with
-the nodes that import it and its saved versions. A helper's address is
-`#files/lib/stats.py`, and `#files/<path>` opens any of these files from a
-link. The chat keeps running while another tab is showing; a dot on the
+the nodes that import it and its saved versions. A list of packages opens the
+**Packages** dialog (see "Packages"), or its text for someone who can't edit
+the project. A helper's address is
+`#files/lib/stats.py`, and `#files/<path>` opens a node's, a view's or a
+helper's file, or a document, from a link. The chat keeps running while another tab is showing; a dot on the
 Agent tab means it has something new.
