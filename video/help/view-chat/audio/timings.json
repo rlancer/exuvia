@@ -1,0 +1,41 @@
+{
+ "intro": {
+  "duration": 5.486
+ },
+ "app": {
+  "duration": 8.516
+ },
+ "ask": {
+  "duration": 5.068
+ },
+ "work": {
+  "duration": 3.605
+ },
+ "answer": {
+  "duration": 5.46
+ },
+ "code": {
+  "duration": 12.46
+ },
+ "change": {
+  "duration": 6.217
+ },
+ "refused": {
+  "duration": 2.534
+ },
+ "ben": {
+  "duration": 8.385
+ },
+ "share": {
+  "duration": 3.683
+ },
+ "open": {
+  "duration": 2.638
+ },
+ "bens": {
+  "duration": 3.814
+ },
+ "outro": {
+  "duration": 2.299
+ }
+}

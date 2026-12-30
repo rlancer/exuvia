@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent, AgentMessage as Asking, ShownRows } from "../api";
-import { markdownBlocks } from "./AgentAnswer";
+import { chartSpec, markdownBlocks } from "./AgentAnswer";
 import { ViewAgent } from "./agentChat";
 import type { AgentNews } from "./protocol";
 import { ask, internal, resetAgent, stopAgent } from "./sdk";
@@ -135,6 +135,19 @@ describe("ask() in a view", () => {
     const left = ask("hi");
     await resetAgent();
     expect((await left).status).toBe("stopped");
+  });
+});
+
+describe("a chart in an answer", () => {
+  it("is drawn over its rows in the view's colours, its categories in those the view gives", () => {
+    vi.stubGlobal("getComputedStyle", () => ({ fontFamily: "Inter", getPropertyValue: (name: string) => ` ${name}` }));
+    const figure = { id: "f", title: "T", sql: "", chart: { mark: "line" }, columns: [], rows: [{ n: 1 }], truncated: false, error: null };
+    const spec = chartSpec(figure, null as never);
+    expect(spec).toMatchObject({ mark: "line", width: "container", data: { values: [{ n: 1 }] }, config: { mark: { color: "--accent" }, axis: { gridColor: "--line" } } });
+    expect(spec.config).not.toHaveProperty("range");
+    expect(chartSpec(figure, null as never, ["#e58a5b", "#f4e9dd"]).config).toMatchObject({ range: { category: ["#e58a5b", "#f4e9dd"] } });
+    expect(chartSpec({ ...figure, chart: { hconcat: [] } }, null as never)).not.toHaveProperty("width");
+    vi.unstubAllGlobals();
   });
 });
 

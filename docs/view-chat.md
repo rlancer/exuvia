@@ -64,7 +64,7 @@ answer, for a view that wants no conversation on screen:
 | `ask(text)` | asks, and resolves with the agent's message once it is whole. Also a plain function: `import { ask } from "exuvia"` |
 | `stop()`, `reset()` | stop the answer, keeping what came; begin a new conversation. Plain functions: `stopAgent()`, `resetAgent()` |
 | `request`, `requested` | for a viewer the project's owner has not let chat: `request()` opens exuvia's own dialog, where they can ask the owner for it, and is null where there is nothing to ask for; `requested` is true once they have |
-| `<AgentAnswer message={m} />` | a message in the view's colours: its Markdown, charts and tables. `tableRows` (20) is how many rows of a table show at first; it takes `className` and `style` |
+| `<AgentAnswer message={m} />` | a message in the view's colours: its Markdown, charts and tables. `tableRows` (20) is how many rows of a table show at first, and `colors` the colours of a chart's categories; it takes `className` and `style` |
 
 A message is `{id, role, text, parts, status, error}`:
 
@@ -77,6 +77,14 @@ A message is `{id, role, text, parts, status, error}`:
   not be asked is a `failed` message too, with the reason in `error`, so one
   place shows both. `ask` itself throws only for an empty question, or while
   another is being answered.
+
+An answer's text, tables and charts take their colours from the page's theme
+variables. A view with colours of its own sets those on the element around
+it, and passes `colors` for charts of several things:
+
+```css
+.page { --accent: #e58a5b; --panel: #281d18; --panel-2: #35271f; --line: #46342a; --text: #f4e9dd; --muted: #b9a38f; }
+```
 
 The agent is told which view it is in, the run parameters the view shows and
 what [`useAgentContext`](views.md#rendering-a-view) says. What it should know

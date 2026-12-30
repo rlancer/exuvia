@@ -1,0 +1,23 @@
+{
+  "title": "An assistant in your app",
+  "docs": "view-chat",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, who narrates the films too. The figures are the ones ask-why/orders.mjs makes, and video.mjs stops a take whose answer has others.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "An app that answers", "pad": 0.5, "text": "You built an app, and it looks just right. Now, what if people could ask it things?"},
+    {"id": "app", "pad": 0.5, "text": "This is a small shop's sales page, made with exuvia. And this is Clay, who answers questions about it, right there in the page."},
+    {"id": "ask", "pad": 0.3, "text": "Pick the South, and ask why sales went up. Clay knows which region you mean."},
+    {"id": "work", "pad": 0.3, "text": "It goes back to the shop's orders, and works out what changed."},
+    {"id": "answer", "pad": 0.8, "text": "It's espresso sets. And the chart is drawn right here, in the shop's own colors."},
+    {"id": "code", "chapter": "How to add one", "pad": 0.6, "text": "So what does it take? The view's settings say that it can ask. Then, one hook gives you the chat, and one component draws an answer. The teapot, the words and the colors are yours."},
+    {"id": "change", "chapter": "It only reads", "pad": 0.3, "text": "And Clay can't break anything. Ana owns this project, but even Ana can't change it from here."},
+    {"id": "refused", "pad": 0.8, "text": "It only reads, whoever is asking."},
+    {"id": "ben", "chapter": "Who can ask", "pad": 0.5, "text": "Now, Ben. Ben can look at this project, and that's all. So Clay isn't open yet, but there's a button to ask for it."},
+    {"id": "share", "pad": 0.5, "text": "Ana finds the request under Share, and lets viewers chat."},
+    {"id": "open", "pad": 0.3, "text": "And when Ben comes back, Clay is there."},
+    {"id": "bens", "pad": 0.8, "text": "Same page, same answers, and nothing Ben can break."},
+    {"id": "outro", "pad": 0.8, "text": "So, what will people ask yours?"}
+  ]
+}
