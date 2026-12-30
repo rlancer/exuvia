@@ -82,7 +82,6 @@ export const catalog: { title: string; entries: Entry[] }[] = [
     title: "APIs and accounts",
     entries: [
       ["Alpaca", "Python connector", "Historical US stock, ETF and crypto bars, with the API keys Alpaca’s CLI and MCP server use.", "data-sources/#alpaca", alpaca],
-      ["Kalshi", "Python connector", "Your balance, positions, fills and settlements, with a Kalshi API key. Reads only.", "data-sources/#kalshi", kalshi],
       ...bundledPlugins,
       ...bundledServers,
       ["OAuth 2.0", "Hub configuration", "Configure a provider or install a plugin so editors connect accounts in Data → Connections & OAuth.", oauthDocs, oauth],
