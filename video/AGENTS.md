@@ -29,8 +29,8 @@ their files end in `_4k`. 1080p is only for `--draft` and for looking at single
 frames. YouTube cannot swap a video's file, so a 1080p upload means a second upload
 and a new address.
 
-For a phone, send a smaller copy as well, still 4K if it fits:
-`ffmpeg -i <name>_4k.mp4 -c:v libx264 -crf 24 -maxrate 14M -bufsize 28M -c:a copy -movflags +faststart <name>_4k-small.mp4`.
+Make only that one file: no smaller copy for a phone. It is the `_4k` file that goes to
+YouTube.
 
 ## Publishing videos to YouTube
 

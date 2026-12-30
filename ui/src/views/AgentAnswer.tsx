@@ -14,6 +14,8 @@ export interface AgentAnswerProps {
   message: AgentMessage;
   /** Rows of a table drawn at first (default 20); the rest are a click away. */
   tableRows?: number;
+  /** The colours of a chart's categories, in order: the view's own instead of Vega's. */
+  colors?: string[];
   className?: string;
   style?: CSSProperties;
 }
@@ -229,8 +231,8 @@ function Rows({ figure: f, most }: { figure: AgentFigure; most: number }) {
   );
 }
 
-/** `chart` over its rows, as wide as the answer and in the view's colours. */
-function chartSpec(f: AgentFigure, el: Element): Record<string, unknown> {
+/** `chart` over its rows, as wide as the answer and in the view's colours. Exported for tests. */
+export function chartSpec(f: AgentFigure, el: Element, colors?: string[]): Record<string, unknown> {
   const css = getComputedStyle(el);
   const color = (name: string) => css.getPropertyValue(name).trim();
   const words = { labelColor: color("--muted"), titleColor: color("--muted"), labelFont: css.fontFamily, titleFont: css.fontFamily };
@@ -250,6 +252,7 @@ function chartSpec(f: AgentFigure, el: Element): Record<string, unknown> {
       axis: { ...words, gridColor: color("--line"), domainColor: color("--line"), tickColor: color("--line") },
       legend: words,
       header: words,
+      ...(colors?.length ? { range: { category: colors } } : {}),
     },
   };
 }
@@ -258,16 +261,17 @@ function chartSpec(f: AgentFigure, el: Element): Record<string, unknown> {
 
 /** Make the component over the runtime's `vega-embed` and its theme. */
 export function createAgentAnswer({ draw, useDark }: { draw: DrawChart; useDark: () => boolean }) {
-  function Chart({ figure }: { figure: AgentFigure }) {
+  function Chart({ figure, colors }: { figure: AgentFigure; colors?: string[] }) {
     const ref = useRef<HTMLDivElement>(null);
     const dark = useDark();
     const [error, setError] = useState<string | null>(null);
+    const palette = colors?.join(";"); // a list written in the view's JSX is another one each time it draws
     useEffect(() => {
       const el = ref.current!;
       let gone = false;
       let done: (() => void) | undefined;
       setError(null);
-      draw(el, chartSpec(figure, el)).then(
+      draw(el, chartSpec(figure, el, colors)).then(
         (r) => (gone ? r.finalize?.() : (done = r.finalize)),
         (e: unknown) => !gone && setError(e instanceof Error ? e.message : String(e)),
       );
@@ -275,7 +279,7 @@ export function createAgentAnswer({ draw, useDark }: { draw: DrawChart; useDark:
         gone = true;
         done?.();
       };
-    }, [figure, dark]);
+    }, [figure, dark, palette]);
     return (
       <>
         <div ref={ref} style={{ width: "100%" }} role="img" aria-label={figure.title} />
@@ -288,7 +292,7 @@ export function createAgentAnswer({ draw, useDark }: { draw: DrawChart; useDark:
     return <Blocks blocks={useMemo(() => markdownBlocks(text), [text])} />;
   }
 
-  return function AgentAnswer({ message, tableRows = 20, className, style }: AgentAnswerProps) {
+  return function AgentAnswer({ message, tableRows = 20, colors, className, style }: AgentAnswerProps) {
     return (
       <div className={className ? `exv-aa ${className}` : "exv-aa"} style={style}>
         <style>{CSS}</style>
@@ -302,7 +306,7 @@ export function createAgentAnswer({ draw, useDark }: { draw: DrawChart; useDark:
               {p.figure.error ? (
                 <div className="exv-aa-bad" role="alert">{`Its figures couldn't be read: ${p.figure.error}`}</div>
               ) : p.figure.chart ? (
-                <Chart figure={p.figure} />
+                <Chart figure={p.figure} colors={colors} />
               ) : (
                 <Rows figure={p.figure} most={tableRows} />
               )}

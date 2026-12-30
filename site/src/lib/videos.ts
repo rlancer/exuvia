@@ -100,6 +100,13 @@ export const VIDEOS = {
     summary: "A number jumps out, so you ask why. The agent knows which view you are on and what you picked in it, and answers with a chart you can check, in the workbench or beside an app.",
     docs: "agent",
   },
+  "view-chat": {
+    id: "dh526n1PxCM",
+    title: "An assistant in your app",
+    length: "1:20",
+    summary: "A shop's page with an assistant of its own, in the shop's colours. It answers with a chart and can't change a thing, it takes one hook and one component, and a viewer asks the owner to be let in.",
+    docs: "view-chat",
+  },
   "project-docs": {
     id: "pz9sH3OY2Ms",
     title: "Project documents",
@@ -213,8 +220,8 @@ export function videoList(): [VideoName, Video][] {
 /** What a walkthrough's poster says, and the part of a screenshot in src/assets/shots/ it shows.
  * tutorial-app.png is the app the agent made in the take of getting-started that is on YouTube, and
  * deploy-free-app.png that app online (examples/quakes), with its address as deploy-free shows it.
- * view-app.png is likewise the view in the take of views that is on YouTube, and ask-why.png and
- * editable-tables.png a frame of their videos. */
+ * view-app.png is likewise the view in the take of views that is on YouTube, and ask-why.png,
+ * editable-tables.png and view-chat.png a frame of their videos. */
 export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
   "getting-started": { title: "Getting started", shot: "tutorial-app.png", crop: [40, 10, 700, 525] },
   "own-agent": { title: "Build with your own agent", shot: "own-agent-graph.png", crop: [84, 200, 600, 450] },
@@ -222,6 +229,7 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   "editable-tables": { title: "Editable tables", shot: "editable-tables.png", crop: [308, 88, 620, 465] },
   views: { title: "Building a view", shot: "view-app.png", crop: [96, 14, 560, 420] },
   "ask-why": { title: "Ask your dashboard why", shot: "ask-why.png", crop: [848, 44, 432, 324] },
+  "view-chat": { title: "An assistant in your app", shot: "view-chat.png", crop: [808, 20, 472, 354] },
   "project-docs": { title: "Project documents", shot: "project-docs-readme.png", crop: [0, 0, 960, 720] },
   timeline: { title: "The timeline", shot: "timeline-posts.png", crop: [296, 85, 840, 630] },
   schedules: { title: "Schedules and backfills", shot: "schedules-replay.png", crop: [402, 184, 472, 354] },

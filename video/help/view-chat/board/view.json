@@ -1,0 +1,8 @@
+{
+  "title": "Homeware sales",
+  "description": "How the shop is doing, by region, with an assistant.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["monthly_sales"],
+  "actions": ["ask"]
+}
