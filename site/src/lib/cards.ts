@@ -109,18 +109,14 @@ export async function getCards(): Promise<Card[]> {
       picture: { image: audit, crop: ENTERPRISE.crop },
       alt: `${ENTERPRISE.alt}.`,
     },
-    ...gallery.flatMap((item): Card[] =>
-      item.live && item.image
-        ? [{
-            name: `example-${item.id}`,
-            look: "app",
-            page: `/examples/${item.id}/`,
-            label: item.title,
-            picture: { image: item.image },
-            alt: `${item.imageAlt ?? item.title}.`,
-          }]
-        : [],
-    ),
+    ...gallery.map((item): Card => ({
+      name: `example-${item.id}`,
+      look: "app",
+      page: `/examples/${item.id}/`,
+      label: item.title,
+      picture: { image: item.image },
+      alt: `${item.imageAlt}.`,
+    })),
     {
       name: "docs",
       look: "docs",
