@@ -395,6 +395,23 @@ The render stops when a winner is no longer in `awards.json`. The figures, spoke
 | `deploy-free` | a terminal, and `EXUVIA_QUAKES_URL` | no | yes | yes |
 | `deploy-hub`, `team`, `data-api` | Docker with Compose | no | yes | no: it has no Docker |
 
+### A film of an analysis: `inflation-forecast`
+
+`help/inflation-forecast` shows no app. It scores banks' forecasts of US inflation
+against the prediction market Kalshi, drawn on one canvas by `film/film.ts` from
+`film/data.json`: the forecasts in MNI's CPI previews, the first-released figures and
+Kalshi's implied number the evening before each of 20 reports. The film stops with an
+error when a spoken number no longer matches that file. The file was written once, by
+an analysis that is not in this repo.
+
+It shows real Kalshi data by the owner's decision, for this film only: `kalshi`
+stays on invented data.
+
+```bash
+python tools/audio.py --script help/inflation-forecast/script.json
+node tools/render.mjs --film inflation-forecast --workers 4 --poster
+```
+
 ### Recording in a container
 
 On Windows, the videos that film a terminal record in a Linux container:

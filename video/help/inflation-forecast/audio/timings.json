@@ -1,0 +1,29 @@
+{
+ "hook": {
+  "duration": 11.886
+ },
+ "question": {
+  "duration": 7.784
+ },
+ "odds": {
+  "duration": 11.076
+ },
+ "race": {
+  "duration": 11.729
+ },
+ "core": {
+  "duration": 11.598
+ },
+ "headline": {
+  "duration": 4.833
+ },
+ "luck": {
+  "duration": 12.121
+ },
+ "verdict": {
+  "duration": 10.031
+ },
+ "end": {
+  "duration": 5.695
+ }
+}

@@ -1,0 +1,38 @@
+{
+  "title": "Who's best at forecasting inflation: Wall Street or Kalshi?",
+  "voice": "The narration, one segment per scene of film/film.ts, in order. film.ts takes its numbers from film/data.json and stops when a spoken one no longer matches.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "one_take": true,
+  "lead": 0.4,
+  "music": "Underscore for a short, curious documentary about a forecasting contest: muted felt piano, a quiet ticking pulse, soft plucked synth and light upright bass. 100 BPM, A minor resolving to C major, 4/4. One four-chord progression repeated throughout with a small five-note motif that returns unchanged. Starts with sparse piano and one low held note; the pulse joins softly at about 12 seconds; bass from 30 seconds; thins to piano and pulse at 62 seconds; warm and settled from 75 seconds; ends on one held chord. Calm, even dynamics. No drums, no risers, no vocals.",
+  "music_at": 0.6,
+  "youtube": {
+    "title": "Who's best at forecasting inflation: Wall Street or Kalshi? | exuvia",
+    "description": "In March 2025, eighteen banks predicted US core inflation, and every one was too high. So who is best at this? We scored nearly 400 bank forecasts against the prediction market Kalshi, over 20 inflation reports from August 2024 to September 2026.\n\nHow it was scored: the forecast for the change in prices over the month, against the first-released figure. Kalshi's number is the average of the tenths its prices implied at 8pm New York time the evening before the report. Banks are compared with Kalshi on the same reports; some are missing one to three. October and November 2025 are left out, because the government shutdown cancelled a report. With only 20 reports, no bank's lead over Kalshi is larger than chance could explain.\n\nSources: bank forecasts from MNI's CPI previews, plus Wells Fargo's own note for one month and FinancialJuice's quote of Morgan Stanley for another. Market prices from Kalshi. First-release figures from the Cleveland Fed's nowcasting data (originally BLS).\n\nNot affiliated with Kalshi, MNI or any bank. Not investment advice.\n\nMade by the people behind exuvia: https://exuvia.run/",
+    "tags": [
+      "inflation",
+      "cpi",
+      "core cpi",
+      "kalshi",
+      "prediction markets",
+      "goldman sachs",
+      "jpmorgan",
+      "ubs",
+      "economic forecasts",
+      "wall street",
+      "data visualization",
+      "exuvia"
+    ]
+  },
+  "segments": [
+    {"id": "hook", "est": 11, "lead": 0.5, "pad": 0.9, "chapter": "Everyone was wrong", "text": "In March twenty twenty-five, eighteen banks predicted US core inflation. Here are their forecasts. And here's what actually happened. Every single one was too high."},
+    {"id": "question", "est": 10, "pad": 0.6, "chapter": "Banks against bettors", "text": "So who's best at this? We put the banks up against Kalshi, a prediction market, where people bet real money on the number."},
+    {"id": "odds", "est": 12, "pad": 0.7, "text": "A bank gives you one number. Kalshi gives you odds for each answer. Average those odds, the evening before the report, and you have one number too. Now it's a fair fight."},
+    {"id": "race", "est": 19, "pad": 1.0, "chapter": "Twenty reports", "text": "Twenty inflation reports. Nearly four hundred bank forecasts. Mostly, the pack moves together. And in five of the twenty, every bank missed on the same side. So did Kalshi."},
+    {"id": "core", "est": 15, "pad": 0.8, "chapter": "The ranking", "text": "Now score them. On core inflation, Goldman Sachs comes first, just ahead of Kalshi. Of these eleven banks, six did worse than the market. JPMorgan did worst."},
+    {"id": "headline", "est": 7, "pad": 0.7, "text": "Add food and energy back in, and the winner changes. Now it's UBS."},
+    {"id": "luck", "est": 17, "pad": 1.0, "chapter": "Skill or luck?", "text": "But is that skill, or luck? Draw twenty reports again at random, and see who wins. Do it six thousand times. Goldman comes first only a third of the time. So does Citi."},
+    {"id": "verdict", "est": 15, "pad": 1.0, "chapter": "The verdict", "text": "So no bank has proved it can beat the market. And Kalshi was closer than the consensus on core inflation. Against the middle bank's exact number, it was a tie."},
+    {"id": "end", "est": 7, "pad": 3.2, "text": "The next report is January thirteenth. Place your bets. Or better yet, keep score."}
+  ]
+}
