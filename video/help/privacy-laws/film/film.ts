@@ -3,7 +3,12 @@ import script from "../script.json";
 import timings from "../audio/timings.json";
 import marks from "../audio/marks.json";
 import data from "./data.json";
-import shots from "../shots/app/states.json";
+import running from "../shots/run/states.json";
+import quotes from "../shots/quotes/states.json";
+import corrected from "../shots/correct/states.json";
+import stopped from "../shots/stop/states.json";
+import log from "../shots/log/states.json";
+import clicks from "../shots/page/states.json";
 import { TILES } from "../../../../examples/privacy_laws/views/state_privacy_laws/tiles";
 
 const W = 1920, H = 1080;
@@ -172,53 +177,68 @@ function drawTurn(t: number) {
 }
 
 // ---- 5. the graph, filmed
-const SHOTS = "/video/help/privacy-laws/shots/app";
+const SHOTS = "/video/help/privacy-laws/shots";
 const pictures = new Map<string, Promise<HTMLImageElement>>();
 function picture(name: string) {
-  if (!pictures.has(name)) { const img = new Image(); img.src = `${SHOTS}/${name}.png`; pictures.set(name, img.decode().then(() => img)); }
+  if (!pictures.has(name)) { const img = new Image(); img.src = `${SHOTS}/${name}`; pictures.set(name, img.decode().then(() => img)); }
   return pictures.get(name)!;
 }
-/** A piece of a picture, in the window's own pixels, in a rounded pane. */
-function pane(img: HTMLImageElement, from: number[], to: number[], a = 1) {
+/** A piece of a picture, in the window's own pixels (`per` of the picture's to one), in a rounded pane. */
+function pane(img: HTMLImageElement, from: number[], to: number[], a = 1, per = 3) {
   const [x, y, w, h] = to;
   if (a <= 0) return;
   g.save(); alpha(a); g.beginPath(); g.roundRect(x, y, w, h, 14); g.clip();
-  g.drawImage(img, from[0] * 3, from[1] * 3, from[2] * 3, from[3] * 3, x, y, w, h); g.restore();
+  g.drawImage(img, from[0] * per, from[1] * per, from[2] * per, from[3] * per, x, y, w, h); g.restore();
 }
-const spots = shots as unknown as Record<string, number[] | null>;
+type Spots = Record<string, number[]>;
+const spots = corrected as unknown as Spots;
+type Frame = [number, string, string];
+/** The frame of a filmed run at `k`, from 0 to 1, of its frames. */
+const frame = (all: Frame[], k: number) => all[Math.min(all.length - 1, Math.floor(clamp(k) * all.length))][1];
+/** A window that moves from one piece of a picture to another. */
+const glide = (a: number[], b: number[], k: number) => a.map((v, i) => mix(v, b[i], k));
 async function drawGraph(t: number) {
   const s = scenes.graph, box_ = said("graph", "Every box"), one = said("graph", "One sends"), each = said("graph", "each answer");
   title("The same questions, as a graph", t, s.start);
-  const f = spots["node:findings"]!, k = ease((t - one + 0.3) / 1.0);
-  // The whole graph, then the file that sends the agents out.
-  const w = mix(560, 230, k), h = (w * 820) / 860, cx = mix(580, f[0] + f[2] / 2, k), cy = mix(395, f[1] + f[3] / 2, k);
-  pane(await picture("graph"), [cx - w / 2, cy - h / 2, w, h], [90, 180, 860, 820], at(t, s.start + 0.1));
+  const run = running as unknown as { frames: Frame[] } & Spots, a = at(t, s.start + 0.1);
+  // The real run, from new to fresh, while the camera comes down to the file that sends the agents out.
+  const k = ease((t - one + 0.5) / 0.9), f = run.findings, whole = [0, 0, 400, 400], near = [f[0] - 60, f[1] - 40, 260, 260];
+  const from = glide(glide(whole, [0, 205, 400, 400], ease((t - box_) / 1.8)), near, k);
+  const code = at(t, one + 0.9);
+  pane(await picture(`run/${frame(run.frames, (t - s.start - 0.8) / (one - s.start - 1.4))}`), from, [150, 175, 820, 820], a * (1 - code), 6);
   const names: [string, string][] = [["states", "what to cover"], ["findings", "an agent for each state"], ["judged", "try to prove it wrong"], ["corrections", "what a person knows"], ["matrix", "every answer, and how far to trust it"], ["changes", "what is new"]];
   names.forEach(([n, what], i) => {
-    const a = at(t, box_ + i * 0.13) * (1 - at(t, one - 0.3, 0.3));
-    text(n, 1020, 270 + i * 118, 42, { f: MONO, w: 650, al: "left", c: C.law, a }); text(what, 1020, 316 + i * 118, 30, { al: "left", c: C.soft, a });
+    const b = at(t, box_ + i * 0.13) * (1 - at(t, one - 0.3, 0.3));
+    text(n, 1050, 260 + i * 122, 42, { f: MONO, w: 650, al: "left", c: C.law, a: b }); text(what, 1050, 306 + i * 122, 30, { al: "left", c: C.soft, a: b });
   });
+  // The file itself, and what it does.
+  if (code > 0) pane(await picture("quotes/code-top.png"), [757, 84, 483, 484], [150, 175, 820, 820], code);
   const m = at(t, one);
-  map(1010, 215, 72, (name) => { const i = TILES.findIndex(([n]) => n === name), q = out((t - one - 0.3 - (i % 13) * 0.05) / 0.4); return { k: q }; }, m);
-  text("50 agents, each with one state", 1406, 880, 34, { c: C.soft, a: m * (1 - at(t, each - 0.2, 0.2)) });
-  text("value + sentence + page", 1406, 880, 42, { f: MONO, w: 650, c: C.mark, a: at(t, each) });
+  map(1050, 225, 66, (name) => { const i = TILES.findIndex(([n]) => n === name), q = out((t - one - 0.3 - (i % 13) * 0.05) / 0.4); return { k: q }; }, m);
+  text("50 agents, each with one state", 1413, 850, 34, { c: C.soft, a: m * (1 - at(t, each - 0.2, 0.2)) });
+  text("value + sentence + page", 1413, 850, 42, { f: MONO, w: 650, c: C.mark, a: at(t, each) });
 }
 
 // ---- 6. the quote
-const NJ = states.Utah.cure_days;
-function drawQuote(t: number) {
+const UTAH = states.Utah.cure_days;
+async function drawQuote(t: number) {
   const s = scenes.quote, code = said("quote", "looks for"), not = said("quote", "If it isn't"), again = said("quote", "the agent has");
+  const first = 1 - at(t, code - 0.35, 0.3), second = at(t, code, 0.3) * (1 - at(t, not - 0.4, 0.3)), third = at(t, not - 0.1, 0.3);
   title("Is the sentence on the page?", t, s.start);
-  const quote = NJ.quote.length > 260 ? `${NJ.quote.slice(0, NJ.quote.lastIndexOf(" ", 255))} …` : NJ.quote;
-  const h = sheet(150, 210, 1000, new URL(NJ.url).hostname.replace(/^www\./, ""), quote, { a: at(t, s.start + 0.1), lit: clamp((t - code) / 1.2) });
-  const a = at(t, code + 1.2);
-  text("✓ found, word for word", 150, 210 + h + 60, 40, { al: "left", w: 650, c: C.good, a });
-  text("checked by code", 1230, 300, 34, { al: "left", c: C.muted, a: at(t, code) });
-  text("150 of 150", 1230, 390, 92, { al: "left", w: 700, a }); text("quotes on their page", 1230, 468, 34, { al: "left", c: C.soft, a });
-  const n = at(t, not);
-  edge(1230, 600, 540, 210, C.bad, n, 14); text("✕ not on the page", 1270, 660, 38, { al: "left", w: 650, c: C.bad, a: n });
-  text("↺ back to the agent", 1270, 740, 38, { al: "left", w: 650, a: at(t, again) });
-  source("A quote that still isn't there after two tries is kept, and marked.", n);
+  sheet(360, 330, 1200, new URL(UTAH.url).hostname.replace(/^www\./, ""), UTAH.quote, { a: at(t, s.start + 0.1) * first, lit: clamp((t - s.start - 0.5) / 1.0), size: 46 });
+  // The table: the states whose law gives days to fix a violation, and the check of each quote.
+  if (second > 0) {
+    pane(await picture("quotes/table.png"), glide([270, 362, 960, 330], [545, 362, 695, 239], ease((t - code - 0.7) / 1.1)), [150, 210, 1620, 557], second);
+    text("150 of 150 quotes on their page", 960, 860, 40, { w: 650, c: C.good, a: second * at(t, code + 0.6) });
+  }
+  if (third > 0) {
+    const c = (quotes as unknown as Spots).check, k = 1100 / 483, y0 = c[1] - 100, h = 330;
+    pane(await picture("quotes/code-check.png"), [757, y0, 483, h], [150, 200, 1100, h * k], third);
+    // The lines that look for the quote, and send the agent back.
+    edge(150 + (788 - 757) * k, 200 + (c[1] - 3 - y0) * k, 446 * k, 102 * k, C.bad, at(t, not + 0.3), 10, 5);
+    text("not on the page?", 1300, 440, 40, { al: "left", w: 650, c: C.bad, a: third }); text("↺ try again", 1300, 510, 40, { al: "left", w: 650, a: at(t, again) });
+  }
+  source("After two tries, a quote that still isn't there is kept, and marked.", third);
 }
 
 // ---- 7. the reviewer: Oregon's rule, planted
@@ -231,8 +251,11 @@ async function drawJudge(t: number) {
   text("Oregon", 150, 260, 44, { al: "left", c: C.muted, a }); text("Days a business gets to fix a violation", 150, 318, 36, { al: "left", c: C.soft, a });
   text("30", 150, 430, 130, { al: "left", w: 700, c: c > 0.5 ? C.bad : C.text, a });
   text("planted by us: this rule ended in 2026", 340, 446, 32, { al: "left", c: C.mark, a });
-  // What the page really shows for it.
-  pane(await picture("form"), [711, 0, 545, 78], [150, 590, 1620, 232], c);
+  // The reviewer's own table: the planted row, and its reason.
+  if (c > 0) {
+    pane(await picture("verdicts/table.png"), [270, 362, 970, 240], [150, 540, 1620, 401], c);
+    edge(154, 540 + (411 - 362) * 1.67, 1612, 36, C.bad, c, 6, 5);
+  }
   source("We planted two old values. It caught this one. On Montana's it ran out of turns, so the state was marked “not judged”, never “checked”.", c);
 }
 
@@ -246,31 +269,43 @@ function pointer(x: number, y: number, press: number, a = 1) {
 }
 async function drawCorrect(t: number) {
   const s = scenes.correct, type = said("correct", "type it in"), stands = said("correct", "Your answer"), later = said("correct", "every later"), tells = said("correct", "When an answer");
-  title("If you know better", t, s.start);
+  title("If you know better", t, s.start, 1 - at(t, said("correct", "When an answer") - 0.25, 0.25));
+  title("When an answer changes", t, said("correct", "When an answer") - 0.05);
   const typed = type + 0.35, saved = Math.min(stands, typed + 1.0) + 0.1;
   const name = t < typed ? "form" : t < saved ? "filled" : "corrected";
   const X = 150, Y = 175, w = 545, h = 480, k = 835 / h;
-  pane(await picture(name), [711, 0, w, h], [X, Y, w * k, 835], at(t, s.start + 0.1));
-  const f = spots.form!, v = spots.filled!, m1 = ease((t - typed + 0.9) / 0.8), m2 = ease((t - saved + 0.6) / 0.5);
+  const tl = at(t, tells - 0.25, 0.3);
+  pane(await picture(`correct/${name}.png`), [711, 0, w, h], [X, Y, w * k, 835], at(t, s.start + 0.1) * (1 - tl));
+  const f = spots.form, v = spots.filled, m1 = ease((t - typed + 0.9) / 0.8), m2 = ease((t - saved + 0.6) / 0.5);
   const px = mix(mix(1000, f[0] + 60, m1), v[0] + v[2] / 2, m2), py = mix(mix(330, f[1] + 18, m1), v[1] + v[3] / 2, m2);
   pointer(X + (px - 711) * k, Y + py * k, t >= saved ? (t - saved) / 0.45 : t >= typed ? (t - typed) / 0.45 : -1, at(t, s.start + 0.4) * (1 - at(t, saved + 1.2)));
-  const a = at(t, later - 0.2), y = 330;
+  const a = at(t, later - 0.2) * (1 - tl), y = 330;
   ["January", "February", "March"].forEach((mo, i) => { const b = a * at(t, later - 0.2 + i * 0.2); text(mo, 1260, y + i * 92, 34, { al: "left", c: C.muted, a: b }); text("None", 1500, y + i * 92, 40, { al: "left", w: 700, c: C.law, a: b }); });
-  const c = at(t, tells);
-  edge(1250, 640, 500, 190, C.mark, c, 14); text("1 answer changed", 1285, 694, 34, { al: "left", w: 650, c: C.mark, a: c }); text("posted, with its source", 1285, 760, 28, { al: "left", c: C.soft, a: c });
-  source("The rule we planted, corrected on the real page. The months are an illustration.", at(t, later));
+  // What the project posts by itself when an answer is no longer what it was.
+  if (tl > 0) pane(await picture("post/post.png"), glide([318, 95, 860, 440], [318, 95, 520, 266], ease((t - tells) / 1.2)), [150, 175, 1620, 829], tl);
+  source(tl > 0.5 ? "A real post by the project. Oregon's rule did end in 2026; the older answer was put back for this film." : "The rule we planted, corrected on the real page. The months are an illustration.", at(t, later));
 }
 
-// ---- 9. stopped halfway
-function drawStop(t: number) {
-  const s = scenes.stop, half = said("stop", "halfway"), keeps = said("stop", "it keeps"), next = said("stop", "The next run");
+// ---- 9. stopped halfway, filmed
+async function drawStop(t: number) {
+  const s = scenes.stop, half = said("stop", "halfway"), keeps = said("stop", "it keeps"), next = said("stop", "The next run"), rest = said("stop", "does the rest");
   title("Stopped halfway", t, s.start);
-  const a = clamp((t - s.start - 0.2) / Math.max(0.4, half + 0.2 - s.start - 0.2)) * 26, b = clamp((t - next) / 1.3) * 24, order = [...TILES].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([n]) => n);
-  map(MX, MY, SIZE, (name) => { const i = order.indexOf(name); return { k: i < 26 ? out(a - i) : out(b - (i - 26)), c: i < 26 ? C.law : C.good }; }, at(t, s.start));
-  text("run stopped", 960, 965, 44, { w: 700, c: C.bad, a: at(t, half + 0.2, 0.2) * (1 - at(t, keeps - 0.15, 0.2)) });
-  text("26 states kept", 960, 965, 44, { w: 700, c: C.law, a: at(t, keeps) * (1 - at(t, next - 0.2, 0.2)) });
-  text("+ the other 24", 960, 965, 44, { w: 700, c: C.good, a: at(t, next) });
-  source("We did stop one, with 26 states done. Which states is an illustration.", at(t, keeps));
+  const f = stopped as unknown as { first: Frame[]; second: Frame[]; stop: number[]; run: number[] };
+  const click1 = half + 0.25, click2 = next - 0.15, end = s.start + s.dur;
+  const name = t < click1 ? frame(f.first, (t - s.start - 0.3) / (click1 - s.start - 0.5)) : t < click2 ? "stopped.png" : frame(f.second, (t - click2 - 0.2) / (end - 0.9 - click2));
+  const k = 1320 / 483, X = 300, Y = 185;
+  const read = at(t, keeps - 0.15, 0.25) * (1 - at(t, click2 - 0.95, 0.25));
+  pane(await picture(`stop/${name}`), [0, 0, 483, 300], [X, Y, 1320, 300 * k], at(t, s.start + 0.1));
+  const [b1, b2] = [f.stop, f.run].map((b) => [X + (b[0] + b[2] / 2) * k, Y + (b[1] + b[3] / 2) * k]);
+  const m = ease((t - click2 + 0.7) / 0.6), n = ease((t - s.start - 0.3) / Math.max(0.4, click1 - s.start - 0.5));
+  pointer(mix(mix(1100, b1[0], n), b2[0], m), mix(mix(800, b1[1], n), b2[1], m), t >= click2 ? (t - click2) / 0.45 : (t - click1) / 0.45, at(t, s.start + 0.2) * (1 - at(t, rest)) * (1 - read));
+  // Its own words: what it kept.
+  if (read > 0) {
+    const l = (log as unknown as Spots).kept, top = l[1] + l[3] + 14 - 300;
+    pane(await picture("log/log.png"), [757, top, 483, 300], [X, Y, 1320, 300 * k], read);
+    edge(X + (l[0] - 757 - 6) * k, Y + (l[1] - top - 4) * k, (l[2] + 12) * k, (l[3] + 8) * k, "#c98a12", read * at(t, keeps + 0.1, 0.3), 10, 6);
+  }
+  source("A real run of the review with ten states, stopped and started again. The waiting is cut.", at(t, s.start + 0.5));
 }
 
 // ---- 10. the score
@@ -323,9 +358,16 @@ const mark = new Image(); mark.src = "/video/assets/exuvia-mark.svg";
 async function drawEnd(t: number) {
   const s = scenes.end, link = said("end", "The link's"), go = said("end", "go to exuvia");
   const a = at(t, s.start + 0.1) * (1 - at(t, go - 0.5, 0.4));
-  map(150, 230, 78, (name) => ({ k: kind(name) === "force" ? 1 : 0, ring: name === "Maryland" ? C.mark : undefined }), a);
-  sheet(1070, 240, 720, "Maryland · oag.maryland.gov", states.Maryland.effective_date.quote, { a, lit: clamp((t - s.start - 0.6) / 1.2), size: 38 });
-  text("exuvia.run/demos/privacy-laws", 1430, 700, 40, { f: MONO, w: 650, c: C.mark, a: a * at(t, link) });
+  // The live page: a state is picked, then another.
+  const spot = clicks as unknown as Spots, order = ["MD", "VA", "TX"], times = [0, said("end", "on the page") + 0.1, link + 0.3];
+  const now = times.findLastIndex((x) => t >= x), k = 1480 / 1280, X = 220, Y = 70;
+  if (a > 0) {
+    pane(await picture(`page/${order[now]}.png`), [0, 0, 1280, 720], [X, Y, 1480, 720 * k], a);
+    let [px, py] = [900, 640];
+    for (let i = 1; i < 3; i++) { const b = spot[order[i]], m = ease((t - times[i] + 0.7) / 0.6); px = mix(px, b[0] + b[2] * 0.6, m); py = mix(py, b[1] + b[3] * 0.6, m); }
+    pointer(X + px * k, Y + py * k, now ? (t - times[now]) / 0.45 : -1, a);
+    text("exuvia.run/demos/privacy-laws", 960, 960, 44, { f: MONO, w: 650, c: C.mark, a: a * at(t, link) });
+  }
   const b = at(t, go - 0.1, 0.5);
   alpha(b); if (b > 0) g.drawImage(mark, 372, 380, 180, 180);
   text("exuvia.run", 596, 472, 168, { al: "left", w: 750, f: MONO, a: b });
@@ -343,7 +385,7 @@ async function seek(t: number) {
 }
 const w = window as any;
 w.FILM = { total: clock, scenes, poster: scenes.rule.start + scenes.rule.dur - 0.6 }; w.seek = seek;
-Promise.all([document.fonts.load(`400 40px "Page"`).then((f) => { if (!f.length) throw new Error("The font P052 is missing: apt install fonts-urw-base35"); }), document.fonts.load(`700 40px ${MONO}`), document.fonts.load(`500 40px ${SANS}`), mark.decode(), ...["graph", "oregon", "form", "filled", "corrected"].map(picture)]).then(() => {
+Promise.all([document.fonts.load(`400 40px "Page"`).then((f) => { if (!f.length) throw new Error("The font P052 is missing: apt install fonts-urw-base35"); }), document.fonts.load(`700 40px ${MONO}`), document.fonts.load(`500 40px ${SANS}`), mark.decode()]).then(() => {
   w.READY = true;
   const q = new URLSearchParams(location.search);
   if (q.has("render")) return;

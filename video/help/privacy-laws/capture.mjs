@@ -1,47 +1,203 @@
 /**
- * The project behind the film, filmed: its graph, and its page while somebody corrects an answer.
- * Writes shots/app (not in git), which film/film.ts reads.
+ * The project behind the film, filmed: the workbench and the page. Each part writes shots/<part> (not in git),
+ * pictures and a states.json with where things were, which film/film.ts reads. README.md says how to make the projects.
  *
- *   node help/privacy-laws/capture.mjs http://127.0.0.1:7471
- *
- * Serve a copy of examples/privacy_laws in which the reviewer has disputed a rule planted for Oregon (README.md).
+ *   node help/privacy-laws/capture.mjs run <url>        a copy that has not run yet: its graph, running
+ *   node help/privacy-laws/capture.mjs quotes <url>     the first copy again: the code that checks a quote, and the quotes it checked
+ *   node help/privacy-laws/capture.mjs verdicts <url>   the copy with the planted rule: what the reviewer said
+ *   node help/privacy-laws/capture.mjs correct <url>    the same copy: somebody corrects the planted rule (it can be done once)
+ *   node help/privacy-laws/capture.mjs post <url>       a copy whose answer for Oregon changed: the post on its timeline
+ *   node help/privacy-laws/capture.mjs stop <url>       a copy with ten states and a key: the review, stopped and run again. IT PAYS FOR MODEL CALLS
+ *   node help/privacy-laws/capture.mjs log <url>        the same copy after it: the end of the stopped run's log. Free
+ *   node help/privacy-laws/capture.mjs page <address>   the published page
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch } from "../../tools/browser.mjs";
 
-const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "shots", "app");
-const [source] = process.argv.slice(2);
-if (!source) {
-  console.error("usage: node help/privacy-laws/capture.mjs <exuvia url>");
+const PARTS = ["run", "quotes", "verdicts", "correct", "post", "stop", "log", "page"];
+const [part, address] = process.argv.slice(2);
+if (!PARTS.includes(part) || !address) {
+  console.error(`usage: node help/privacy-laws/capture.mjs ${PARTS.join("|")} <address>`);
   process.exit(2);
 }
+const source = address.replace(/\/$/, "");
+const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "shots", part);
 fs.rmSync(dir, { recursive: true, force: true });
 fs.mkdirSync(dir, { recursive: true });
 // The whole browser is told the scale: the page is in a frame, which otherwise lays itself out at a third of the width.
-const browser = await launch({ args: ["--force-device-scale-factor=3"] });
-const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 3, colorScheme: "light", locale: "en-US" });
+const SCALE = part === "run" ? 6 : 3;
+const browser = await launch({ args: [`--force-device-scale-factor=${SCALE}`] });
+const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: SCALE, colorScheme: "light", locale: "en-US" });
 await context.addInitScript(() => localStorage.setItem("exuvia-theme", "light"));
 const page = await context.newPage();
 const states = {};
+const press = (name) => page.getByRole("button", { name, exact: true }).first().click();
+const node = (id) => page.locator(`.react-flow__node[data-id="${id}"]`);
+/** A picture each time what `text` returns has changed, until `done`. */
+async function watch(name, clip, text, done, limit = 600000) {
+  const frames = [], begun = Date.now();
+  let last = null;
+  for (;;) {
+    const end = await done(), now = await text();
+    if (now !== last || end) {
+      last = now;
+      const file = `${name}-${String(frames.length).padStart(3, "0")}.jpg`;
+      await page.screenshot({ path: path.join(dir, file), type: "jpeg", quality: 93, clip });
+      frames.push([+((Date.now() - begun) / 1000).toFixed(2), file, now.slice(0, 200)]);
+    }
+    if (end) return frames;
+    if (Date.now() - begun > limit) throw new Error(`${name} took too long`);
+    await page.waitForTimeout(60);
+  }
+}
+/** The panel at the right, where a node's code and runs are. */
+const PANEL = { x: 757, y: 84, width: 483, height: 300 };
 
-// The graph, as large as the window lets it be.
-await page.goto(source);
-await page.locator('.react-flow__node[data-id="matrix"]').waitFor();
-for (const name of ["Collapse the side panel", "Collapse the inspector", "Fit View"]) {
-  await page.getByRole("button", { name, exact: true }).click().catch(() => {});
+if (part === "run") {
+  await page.goto(source);
+  await node("matrix").waitFor();
+  for (const name of ["Collapse the side panel", "Collapse the inspector", "Fit View"]) {
+    await press(name);
+    await page.waitForTimeout(500);
+  }
+  await page.waitForTimeout(800);
+  const clip = { x: 400, y: 85, width: 400, height: 610 };
+  await page.getByRole("button", { name: /Run stale/ }).first().click();
+  const activity = page.getByRole("button", { name: "Close Activity" });
+  states.frames = await watch("run", clip, () => page.locator(".react-flow__node").evaluateAll((all) => all.map((n) => `${n.dataset.id} ${/running|queued|fresh|new|stale/.exec(n.innerText.toLowerCase().split("\n").slice(-3).join(" "))?.[0]}`).join("|")),
+    async () => {
+      if (await activity.isVisible().catch(() => false)) await activity.click();
+      return page.getByText("6 fresh").isVisible();
+    });
+  for (const n of await page.locator(".react-flow__node").all()) {
+    const b = await n.boundingBox();
+    states[await n.getAttribute("data-id")] = [b.x - clip.x, b.y - clip.y, b.width, b.height];
+  }
+}
+
+if (part === "quotes") {
+  await page.goto(source);
+  await node("findings").waitFor();
+  await press("Collapse the side panel");
+  await node("findings").click();
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: path.join(dir, "code-top.png") });
+  // On to where a quote is checked.
+  const line = page.getByText("reader.check(x.url", { exact: false }).first();
+  await page.mouse.move(980, 480);
+  for (let i = 0; i < 80; i++) {
+    const b = (await line.count()) ? await line.boundingBox({ timeout: 500 }).catch(() => null) : null;
+    if (b && b.y < 430) break;
+    await page.mouse.wheel(0, 60);
+    await page.waitForTimeout(40);
+  }
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(dir, "code-check.png") });
+  const at = await line.boundingBox();
+  states.check = at && [at.x, at.y, at.width, at.height];
+}
+
+const QUERIES = {
+  quotes: "select state, value, quote, quote_check\nfrom findings\nwhere field = 'cure_days' and value not in ('none', 'no law')\norder by state",
+  verdicts: "select state, value, verdict, better_value, why\nfrom judged\nwhere field = 'cure_days' and value <> 'no law' and verdict <> 'cannot tell'\norder by verdict = 'wrong' desc, state",
+};
+if (QUERIES[part]) {
+  await page.goto(`${source}/#data/findings`);
+  await page.reload();
+  await page.waitForTimeout(1500);
+  await press("Collapse the side panel").catch(() => {});
+  await page.getByRole("button", { name: "Query this table" }).click();
+  await page.waitForTimeout(700);
+  await page.locator(".cm-content, .monaco-editor textarea, [role=textbox]").last().click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText(QUERIES[part]);
+  await page.keyboard.press("Escape");
+  await press("Run query");
+  await page.waitForTimeout(1800);
+  await page.mouse.move(640, 700);
+  await page.screenshot({ path: path.join(dir, "table.png") });
+}
+
+if (part === "post") {
+  await page.goto(`${source}/#timeline`);
+  await page.waitForTimeout(1500);
+  await press("Collapse the side panel");
+  await page.getByText("Include runs people started").click();
+  await page.getByText("1 answer changed").waitFor();
+  await page.waitForTimeout(2500);
+  await page.screenshot({ path: path.join(dir, "post.png") });
+}
+
+if (part === "stop") {
+  await page.goto(source);
+  await node("judged").waitFor();
+  await press("Collapse the side panel");
+  await node("judged").click();
+  await page.getByText("Runs", { exact: true }).first().click();
+  await page.waitForTimeout(700);
+  // The panel's own words, without the seconds that count up in it.
+  const text = () => page.locator("body").evaluate((b) => b.innerText.split("\n").filter((l) => /states|kept the|cancelled|success|running ·|failed ·/.test(l)).join("|").replace(/[\d.]+m?s( ago)?|just now/g, ""));
+  await press("Run");
+  await page.getByText(/of 10 states/).first().waitFor({ timeout: 120000 });
+  states.first = await watch("first", PANEL, text, () => page.getByText(/[4-9] of 10 states/).first().isVisible());
+  const b = await page.getByRole("button", { name: "Stop", exact: true }).first().boundingBox();
+  states.stop = [b.x - PANEL.x, b.y - PANEL.y, b.width, b.height];
+  await press("Stop");
+  await page.getByText(/kept the \d+ rows/).waitFor({ timeout: 60000 });
   await page.waitForTimeout(500);
-}
-await page.waitForTimeout(900);
-await page.screenshot({ path: path.join(dir, "graph.png") });
-for (const node of await page.locator(".react-flow__node").all()) {
-  const box = await node.boundingBox(), id = await node.getAttribute("data-id");
-  if (box) states[`node:${id}`] = [box.x, box.y, box.width, box.height];
+  await page.screenshot({ path: path.join(dir, "stopped.png"), clip: PANEL });
+  states.kept = await page.getByText(/kept the \d+ rows/).first().innerText();
+  const r = await page.getByRole("button", { name: "Run", exact: true }).first().boundingBox();
+  states.run = [r.x - PANEL.x, r.y - PANEL.y, r.width, r.height];
+  await press("Run");
+  await page.getByText(/of \d+ states/).first().waitFor({ timeout: 120000 });
+  states.second = await watch("second", PANEL, text, () => page.getByText(/^success/).first().isVisible());
 }
 
+if (part === "log") {
+  await page.goto(source);
+  await node("judged").waitFor();
+  await press("Collapse the side panel");
+  await node("judged").click();
+  await page.getByText("Runs", { exact: true }).first().click();
+  await page.waitForTimeout(700);
+  await page.getByText("cancelled").first().click();
+  const line = page.getByText(/kept the \d+ rows/).first();
+  await line.waitFor();
+  await line.evaluate((e) => { for (let p = e; p; p = p.parentElement) p.scrollTop = p.scrollHeight; });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(dir, "log.png") });
+  const range = await line.evaluate((e) => {
+    const text = [...e.childNodes].find((n) => n.nodeType === 3 && n.data.includes("kept the")) ?? e.firstChild, r = document.createRange(), i = text.data?.indexOf("exuvia: kept") ?? 0;
+    r.setStart(text, i); r.setEnd(text, text.data.trimEnd().length);
+    const b = r.getBoundingClientRect();
+    return [b.x, b.y, b.width, b.height];
+  });
+  states.kept = range;
+}
+
+if (part === "page") {
+  await page.goto(`${source}/`);
+  const at = (code) => page.locator(".map button", { hasText: code });
+  await at("VA").waitFor();
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(dir, "top.png") });
+  await page.evaluate(() => document.querySelector(".top").scrollIntoView());
+  for (const code of ["MD", "VA", "TX", "CA"]) {
+    const b = await at(code).boundingBox();
+    states[code] = [b.x, b.y, b.width, b.height];
+    await at(code).click();
+    await page.mouse.move(640, 5);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(dir, `${code}.png`) });
+  }
+}
+
+if (part === "correct") {
 // The page, in a window of its own.
-await page.goto(`${source}/?app=state_privacy_laws`.replace("//?", "/?"));
+await page.goto(`${source}/?app=state_privacy_laws`);
 const frame = () => page.frames().find((f) => f !== page.mainFrame() && f.url().startsWith("about:")) ?? page.mainFrame();
 await page.waitForTimeout(4000);
 const view = frame();
@@ -72,6 +228,8 @@ await cure.getByText("It stands over").waitFor({ timeout: 60000 });
 await page.waitForTimeout(800);
 await cure.evaluate((e) => e.scrollIntoView());
 await keep("corrected", cure.locator(".value"));
+}
+
 fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
-console.log(JSON.stringify(states));
+console.log(JSON.stringify(states).slice(0, 3000));
 await browser.close();
