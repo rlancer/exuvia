@@ -10,7 +10,7 @@
 import { getImage } from "astro:assets";
 import still from "../assets/clouds/still.webp";
 import facts from "../assets/clouds/clouds.json";
-import AgentPrompt from "./AgentPrompt.astro";
+import GetStarted from "./GetStarted.astro";
 import { url } from "../lib/paths";
 
 const picture = await getImage({ src: still, format: "webp", quality: 80 });
@@ -62,7 +62,7 @@ const apps = [
         <span data-means="data apps" data-on>shares the apps with your team</span> and{" "}
         <span data-means="reports">emails the reports</span>, all on your own infrastructure.
       </p>
-      <div class="start"><AgentPrompt /></div>
+      <div class="start"><GetStarted id="hero" /></div>
       <p class="license">
         <a href="#film">
           <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.5 14 8 3 14.5Z" fill="currentColor" /></svg>

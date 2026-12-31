@@ -1,7 +1,7 @@
 ---
 import type { ImageMetadata } from "astro";
 import { Image } from "astro:assets";
-import AgentPrompt from "../../components/AgentPrompt.astro";
+import GetStarted from "../../components/GetStarted.astro";
 import DocsMap from "../../components/DocsMap.astro";
 import Docs from "../../layouts/Docs.astro";
 import { getDocs } from "../../lib/docs";
@@ -35,7 +35,7 @@ const goals = [
     </button>
   </Fragment>
 
-  <div class="setup"><AgentPrompt /></div>
+  <div class="setup"><GetStarted /></div>
 
   <div class="begin">
     <a class="first" href={url(`/docs/${start.slug}/`)}>

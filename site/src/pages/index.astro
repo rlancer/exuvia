@@ -1,6 +1,6 @@
 ---
 import Base from "../layouts/Base.astro";
-import AgentPrompt from "../components/AgentPrompt.astro";
+import GetStarted from "../components/GetStarted.astro";
 import Hero from "../components/Hero.astro";
 import Story from "../components/Story.astro";
 import { url } from "../lib/paths";
@@ -36,7 +36,7 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
   <section class="wrap build" id="get-started">
     <h2>Start your first project</h2>
     <div class="ways">
-      <AgentPrompt full />
+      <GetStarted />
       <ul>
         <li><a href={url("/docs/getting-started/")}>Follow the tutorial</a> to build a small graph yourself.</li>
         <li><a href={url("/get-started/#server")}>Hand your agent a server</a> to run a hub for your team.</li>

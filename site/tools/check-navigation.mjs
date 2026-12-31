@@ -66,14 +66,24 @@ try {
   await page.goto(base + "/get-started/#server");
   await page.locator("#handoff-server").waitFor();
 
-  // The call to action copies the whole prompt, not the two lines it shows.
+  // The call to action copies the whole prompt, not the lines of it that show.
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(base).origin });
   for (const path of ["/", "/get-started/", "/docs/", "/product/"]) {
     await page.goto(base + path);
-    const button = page.locator(".agent-prompt button").first();
+    const button = page.locator("[data-code]:visible .copy").first();
     await button.click();
-    await page.locator('.agent-prompt button[data-state="copied"]').waitFor();
+    await page.locator('.copy[data-state="copied"]').waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Set up exuvia for me\.[^]*agent\/setup\.txt[^]*this setup\.$/);
+  }
+  // Its other tabs copy commands to run by hand.
+  await page.goto(base + "/");
+  const starter = page.locator(".get-started").first();
+  for (const [tab, command] of [["uv", /^uvx exuvia init/], ["pip", /^pip install exuvia\n/], ["Team hub", /^curl -O [^]*docker compose up/]]) {
+    await starter.getByRole("tab", { name: tab, exact: true }).click();
+    assert.equal(await starter.locator(".copy:visible").count(), 1);
+    await starter.locator(".copy:visible").click();
+    await starter.locator('.copy[data-state="copied"]:visible').waitFor();
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), command);
   }
   assert.deepEqual(errors, []);
   console.log("Site navigation, connector filtering, agent setup and the prompt to copy passed.");
