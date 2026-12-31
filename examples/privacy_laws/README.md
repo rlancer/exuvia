@@ -96,8 +96,14 @@ its law counts.
   says what changed, and corrections that last.
 - **The days to cure are not scored**: the trackers don't agree on them. The two
   single agents disagreed with each other on Maryland and Montana.
-- **The reviewer refuted nothing** in this run, and is most of the cost. It
-  earned its place on an earlier version, where the question was less precise.
+- **The reviewer refuted nothing** in this run, and is most of the cost. But it
+  was not at full strength: its web search ran out of credit partway. In at least
+  47 of the 150 answers, in 28 states, its own note says a search failed, and it
+  went by the pages it could open. 46 of those still count as `checked`. Their
+  quotes are on their pages, but a later amendment may have been missed. The
+  other is one of New Hampshire's two `not confirmed`. Read the note under
+  *Reasoning* before you rely on an answer. The reviewer earned its place on an
+  earlier version, where the question was less precise.
   Delete `judged`, and its lines in `matrix.sql` and `corrections.py`, if you
   would rather check by hand.
 - **The graph's figures come from several runs**, December 31, 2026. The run whose
@@ -106,8 +112,6 @@ its law counts.
   reads a conversation's earlier turns from the provider's cache, and in a later
   run 23 states cost $1.85. That run ran out of credit before it finished, so no
   full run has been measured with the cache on.
-- Two answers on New Hampshire are `not confirmed` for the same reason: the
-  reviewer's searches had stopped working.
 - One question, one day and one pair of models: it is a test, not a benchmark.
 
 ## Use it for your own question
