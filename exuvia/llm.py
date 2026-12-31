@@ -470,7 +470,7 @@ class OpenAICompatProvider:
     stream_usage_off = False  # set once a 400 refuses stream_options
 
     def __init__(self, name: str, model: str, base_url: str, api_key: str, headers: dict[str, str] | None = None):
-        from openai import AsyncOpenAI
+        AsyncOpenAI = openai_sdk().AsyncOpenAI
 
         self.name = name
         self.model = model
@@ -519,7 +519,7 @@ class OpenAICompatProvider:
         return [{"role": "system", "content": full_sys}, *history]
 
     async def turn(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> AsyncIterator[dict[str, Any]]:
-        import openai
+        openai = openai_sdk()
 
         text = ""
         reasoning = ""
@@ -816,6 +816,15 @@ def resolve_provider() -> Provider | None:
 
 
 # -- one-shot completions for node code ---------------------------------------------
+def openai_sdk() -> Any:
+    """The ``openai`` package, with ``httpx`` loaded before it. It takes a look at ``httpx`` if anything has begun
+    to load it, so a thread that is only halfway through (``web.fetch`` loads it) made another one's call fail (#1006)."""
+    import httpx  # noqa: F401
+    import openai
+
+    return openai
+
+
 class LLMError(RuntimeError):
     """The model could not be reached or returned no text."""
 
@@ -1088,7 +1097,7 @@ def complete(
         text = "".join(block.text for block in message.content if block.type == "text")
         cut_off = message.stop_reason == "max_tokens"
     else:
-        import openai
+        openai = openai_sdk()
 
         client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url,
                                default_headers={**endpoint.headers, **call_headers(endpoint.provider)} or None)
@@ -1375,7 +1384,7 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
 
 def _openai_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeout: float | None) -> Any:
     """``_anthropic_chat`` for an OpenAI-compatible endpoint."""
-    import openai
+    openai = openai_sdk()
 
     client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url,
                            default_headers={**endpoint.headers, **call_headers(endpoint.provider)} or None)
