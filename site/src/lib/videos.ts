@@ -43,6 +43,13 @@ export const VIDEOS = {
     length: "2:10",
     summary: "Nearly 400 bank forecasts of US inflation against the prediction market Kalshi, over twenty reports, and how much of the winner's lead is luck. Then the project behind it: ten Python and SQL files, and an app.",
   },
+  "privacy-laws": {
+    id: "Ffewpr4bDCU",
+    title: "Deep research you can check: one AI agent, or a graph?",
+    length: "2:02",
+    summary: "The same questions about fifty states put to one agent and to a graph. They were equally accurate, and the agent was far cheaper. What the graph adds is a checked quote behind each answer, corrections that last, and runs that go on where they stopped.",
+    docs: "deep-research",
+  },
   "getting-started": {
     id: "qojcQ0HxkF8",
     title: "Getting started with exuvia",

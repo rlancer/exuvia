@@ -64,6 +64,10 @@
 
 .privacy .made { margin-top: 56px; padding-top: 32px; border-top: 1px solid var(--line); scroll-margin-top: 0; }
 .privacy .made > * { max-width: 760px; }
+.privacy .film { position: relative; display: block; width: 100%; max-width: 560px; aspect-ratio: 16 / 9; margin: 16px 0; border: 0; border-radius: 6px; overflow: hidden; background: #000; }
+.privacy .film img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.privacy .film span { position: absolute; left: 12px; bottom: 12px; padding: 7px 13px; border-radius: 6px; background: #000c; color: #fff; font-size: 14px; font-weight: 600; }
+.privacy .film i { margin-left: 6px; font-style: normal; font-weight: 400; }
 .privacy .made h3 { margin: 28px 0 6px; font-size: 17px; font-weight: 600; color: var(--text); }
 .privacy .made ol { margin: 16px 0 0; padding: 0; list-style: none; }
 .privacy .made li { padding: 7px 0; border-top: 1px solid var(--line); }

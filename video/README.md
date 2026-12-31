@@ -421,6 +421,38 @@ python tools/audio.py --script help/inflation-forecast/script.json
 node tools/render.mjs --film inflation-forecast --workers 4 --poster
 ```
 
+### One agent or a graph: `privacy-laws`
+
+`help/privacy-laws` asks when deep research should be a graph, with `examples/privacy_laws`. It is one
+canvas like the film above, and about a third of it is the real workbench and page. `data.py` takes the answers from the
+example, and the film stops with an error when a spoken number no longer matches. The figures of the comparison are the
+README's of the example: check them there. It needs the font P052 (`apt install fonts-urw-base35`).
+
+Each part is filmed from a copy of the project, so make four. What was prepared for the camera is said on screen:
+
+- **clean**: a copy that has not run. `run` films its first run, then `quotes` its code and table.
+- **planted**: in `data/findings.parquet`, Oregon's `cure_days` is `30` with the repealed sentence as its quote, and Oregon
+  is taken out of `data/judged.parquet`. Run it with a key: the reviewer has to dispute it (about $0.15).
+- **changed**: a copy that has run, in which the state of the node `changes` says `30` for `Oregon cure_days`. Run `changes`
+  again and it writes the post.
+- **ten**: ten states in `nodes/states.py` and in `data/findings.parquet`, no rows in `data/judged.parquet`, a key, and in
+  `nodes/judged.py` `AT_ONCE = 2`, `retries=0` and a low `SPEND`. Run `findings` first. `stop` pays for model calls (about $0.55).
+
+```bash
+uv run python video/help/privacy-laws/data.py
+# in video/, each copy served by `exuvia serve`
+node help/privacy-laws/capture.mjs run <clean>
+node help/privacy-laws/capture.mjs quotes <clean>
+node help/privacy-laws/capture.mjs verdicts <planted>
+node help/privacy-laws/capture.mjs correct <planted>     # once: it saves the correction
+node help/privacy-laws/capture.mjs post <changed>
+node help/privacy-laws/capture.mjs stop <ten>
+node help/privacy-laws/capture.mjs log <ten>
+node help/privacy-laws/capture.mjs page https://exuvia.run/demos/privacy-laws
+python tools/audio.py --script help/privacy-laws/script.json
+node tools/render.mjs --film privacy-laws --workers 4 --poster
+```
+
 ### Recording in a container
 
 On Windows, the videos that film a terminal record in a Linux container:
