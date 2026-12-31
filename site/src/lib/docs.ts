@@ -510,6 +510,9 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   mcp: [
     { video: "own-agent", caption: "Claude Code sets exuvia up from one prompt, builds with its tools, and has them again in the next session." },
   ],
+  "deep-research": [
+    { video: "privacy-laws", caption: "Answers about fifty states that you can check, correct and run again, filmed in the workbench, and when one agent is enough. exuvia runs both." },
+  ],
   "data-sources": [
     { video: "nyc-taxi", caption: "New York's public taxi records, read by seventeen SQL and Python files and drawn as a city with no map under it." },
     { video: "climate-warming", caption: "NOAA's temperature record since 1850, fetched by eleven Python and SQL files and drawn as a globe on a page with no server." },
