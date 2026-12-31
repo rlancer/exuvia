@@ -7,7 +7,10 @@ queries:
 - **Public data** (`Data → Public data`) holds zero-credential data catalogs
   ready to browse and query immediately: **Public S3 & Open Data**
   (`public_s3`), **Hugging Face Datasets** (`huggingface`), and any custom
-  declarative JSON catalog with `"auth": "none"`.
+  declarative JSON catalog with `"auth": "none"`. Three live apps run on such data:
+  [New York's taxi rides](https://exuvia.run/demos/nyc-taxi/),
+  [everything in orbit](https://exuvia.run/demos/satellites/) and
+  [every soccer international](https://exuvia.run/demos/world-soccer/).
 - **Connections & OAuth** (`Data → Connections & OAuth`) holds authenticated
   cloud catalogs (**BigQuery Public Data**, **Google Sheets**, **Iceberg REST Catalog**,
   **ClickHouse**) and

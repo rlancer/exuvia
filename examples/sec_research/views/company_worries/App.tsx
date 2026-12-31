@@ -1,6 +1,7 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { rows, useTable } from "exuvia";
 import { Search } from "./Search";
+import { Film, IN_WORKBENCH, Site, SOURCE, WORKBENCH } from "./Exuvia";
 import "./styles.css";
 
 interface Filing {
@@ -28,11 +29,6 @@ interface Mention {
   quote: string;
 }
 
-const IN_WORKBENCH = typeof location !== "undefined" && location.protocol === "about:";
-const WORKBENCH =
-  typeof location !== "undefined" && /^\/demos\/sec-research(\/|$)/.test(location.pathname)
-    ? "./workbench/"
-    : "https://exuvia.run/demos/sec-research/workbench/";
 const SAID = ["Not mentioned", "Mentioned in passing", "Discussed as a real risk", "Has a risk section of its own"];
 
 export default function App() {
@@ -48,10 +44,7 @@ export default function App() {
 
   return (
     <main className="worries">
-      <nav>
-        <a href="https://exuvia.run/">exuvia</a>
-        {!IN_WORKBENCH && <a href={WORKBENCH}>Open the workbench</a>}
-      </nav>
+      <Site />
       <header>
         <h1>What could go wrong</h1>
         <p>
@@ -62,8 +55,9 @@ export default function App() {
       {error && <p className="error">{error}</p>}
       {ready && <Themes filings={filings} trends={trends} mentions={mentions} />}
       {ready && <Search />}
-      <footer>
-        <h2>How this was made</h2>
+      <footer id="made">
+        <h2>How it was made</h2>
+        <Film id="U6KtvDqFpbA" title="Watch how it was made" length="2:49" />
         <p>
           The reports are 10-K filings from the SEC, {filings.length || "144"} of them. A language model read the risk
           factors in each one, sorted them into twelve themes and picked a sentence for each. Code then checked that the
@@ -74,9 +68,16 @@ export default function App() {
           a change of one or two companies between years may be nothing. A year here is the year a report was filed.
           This is not investment advice.
         </p>
+        <p>
+          It is an exuvia project: Python and SQL files in one graph. Every Monday a free GitHub Action runs them and publishes the page as static
+          files, with no server. The search above runs in your browser.
+        </p>
         <p className="links">
-          {!IN_WORKBENCH && <a href={WORKBENCH}>See the code and data in the workbench</a>}
-          <a href="https://github.com/rlancer/exuvia/tree/main/examples/sec_research">Source on GitHub</a>
+          {!IN_WORKBENCH && <a href={WORKBENCH}>Open the workbench</a>}
+          <a href="https://exuvia.run/docs/document-search/">Search your own documents</a>
+          <a href="https://exuvia.run/docs/partitioned-nodes/">Fetch only what is new</a>
+          <a href="https://exuvia.run/docs/deploy-free/">Publish one like it</a>
+          <a href={SOURCE}>Read the source</a>
           <a href="https://www.sec.gov/search-filings">SEC filings</a>
         </p>
       </footer>

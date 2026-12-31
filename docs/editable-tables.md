@@ -4,7 +4,8 @@ Labels, review status, notes, corrections to a model's numbers: small tables
 that people keep by hand and the rest of the graph reads. Declare the columns
 in a node, and the workbench gives it an editor. What is entered is that
 node's output, so SQL, Python and views read it by name, each run keeps the
-version it read, and what is built on it runs again when it changes.
+version it read, and what is built on it runs again when it changes. The project behind
+[the state privacy laws](https://exuvia.run/demos/privacy-laws/) corrects a model's answers this way.
 
 ```python
 # nodes/theme_notes.py
