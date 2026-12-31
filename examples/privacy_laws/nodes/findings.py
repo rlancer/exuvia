@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
 import exuvia
+import httpx  # noqa: F401 - here, once: two threads that load it at the same time can fail
 import pandas as pd
 from exuvia import llm, web
 
@@ -49,8 +50,8 @@ def findings(states):
     def research(state):
         try:
             return state, *ask(state, rules, FIELDS), None
-        except llm.LLMError as e:  # one state's trouble is not the others'
-            return state, None, None, str(e)
+        except Exception as e:  # noqa: BLE001 - one state's trouble is not the others', which are paid for
+            return state, None, None, f"{type(e).__name__}: {e}"
 
     failed = {}
     with ThreadPoolExecutor(AT_ONCE) as pool:
