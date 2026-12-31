@@ -188,13 +188,13 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     live: {
       view: "state_privacy_laws",
       facts: [
-        ["Data", "Statutes, attorneys general and law firms' pages, read by two models"],
+        ["Data", "Statutes, attorneys general and law firms' pages, read and reviewed by models"],
         ["Size", "150 answers on 50 states, each with a quote found on its page"],
         ["Refresh", "When the models are asked again"],
         ["Download", "About 100 KiB"],
         ["Hosting", "Static files, no server"],
       ],
-      needs: "It publishes the answers in the repository. To have the models read the web again, about $5 for all 50 states, run it with your own OpenRouter key, then tools/keep_answers.py. Change the questions in lib/questions.py for research of your own.",
+      needs: "It publishes the answers in the repository. To have the models read the web again, about $4 for all 50 states, run it with your own OpenRouter key, then tools/keep_answers.py. Change the questions in lib/questions.py for research of your own.",
     },
     image: privacyLawsShot,
     imageAlt: "A tile map of the US states with a privacy law, 19 in force and 4 passed, beside Maryland's three answers, each with the sentence it comes from and a link to the page",

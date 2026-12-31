@@ -99,7 +99,12 @@ amended. Say which day it is, and what counts, before you look for a better mode
 
 **5. Try to refute it.** Give the answers to another model than the one that found
 them, and mark what it disputes. It can cost more than the research did, so
-measure what it catches, and judge again only what changed.
+judge again only what changed. Three things we got wrong at first:
+
+- Ask for the reason before the verdict. A model that decides first argues for what it said.
+- Don't count a verdict whose web search failed: `run.calls` says which calls did.
+- Plant a few wrong answers and see whether it finds them. One that agrees with
+  everything looks just as good until you do.
 
 **6. Let people correct it.** An [editable table](editable-tables.md) with an
 `override` column stands over what the models find, in every later run.
