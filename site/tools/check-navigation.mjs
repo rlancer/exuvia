@@ -66,14 +66,14 @@ try {
   await page.goto(base + "/get-started/#server");
   await page.locator("#handoff-server").waitFor();
 
-  // The call to action copies the whole prompt, not the lines of it that show.
+  // The call to action copies the prompt.
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(base).origin });
   for (const path of ["/", "/get-started/", "/docs/", "/product/"]) {
     await page.goto(base + path);
     const button = page.locator("[data-code]:visible .copy").first();
     await button.click();
     await page.locator('.copy[data-state="copied"]').waitFor();
-    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Set up exuvia for me\.[^]*agent\/setup\.txt[^]*this setup\.$/);
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Fetch https:\/\/exuvia\.run\/agents\.md and set up exuvia for me\.$/);
   }
   // Its other tabs copy commands to run by hand.
   await page.goto(base + "/");

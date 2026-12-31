@@ -790,12 +790,13 @@ function textBlock(doc: string, subheading?: string, file?: string): string {
  * docs/agent-setup.md so the landing page and the docs page show one text.
  */
 export function agentSetupPrompt(): string {
+  checkPrompt(textBlock(AGENT_SETUP, "If your network blocks exuvia.run"), true);
   return checkPrompt(textBlock(AGENT_SETUP));
 }
 
 /** The prompt that has an agent deploy a hub to a server or cluster, read from docs/deploying.md. */
 export function agentDeployPrompt(): string {
-  const prompt = checkPrompt(textBlock(DEPLOY.doc, DEPLOY.subheading));
+  const prompt = checkPrompt(textBlock(DEPLOY.doc, DEPLOY.subheading), true);
   // The landing page fills in the reader's hostname and target by swapping these.
   if (!prompt.includes(EXAMPLE_HOSTNAME) || !prompt.includes(`${RAW}/agent/deploy/${DEPLOY_TARGETS[0].id}.txt`)) {
     throw new Error(
@@ -865,9 +866,13 @@ export function checkAgentMirror(files: AgentFile[]): void {
   }
 }
 
-/** Fails the build when a prompt sends the agent to an agent file the build does not make. */
-function checkPrompt(prompt: string): string {
+/**
+ * Fails the build when a prompt sends the agent to an agent file the build does
+ * not make, or to none; `mirror`: it has to be the repository's copy.
+ */
+function checkPrompt(prompt: string, mirror = false): string {
   const made = new Set([
+    "/agents.md",
     "/agent/setup.txt",
     ...DEPLOY_TARGETS.map((t) => `/agent/deploy/${t.id}.txt`),
   ]);
@@ -878,8 +883,11 @@ function checkPrompt(prompt: string): string {
       if (!made.has(m[1])) throw new Error(`An agent prompt links to ${m[0]}, which the build does not make.`);
     }
   }
-  if (![...made].some((file) => prompt.includes(`${RAW}${file}`))) {
-    throw new Error("An agent prompt must fetch its steps from the repository's copy (RAW in lib/project.ts).");
+  if (mirror && ![...made].some((file) => prompt.includes(`${RAW}${file}`))) {
+    throw new Error("This agent prompt must fetch its steps from the repository's copy (RAW in lib/project.ts).");
+  }
+  if (![...made].some((file) => prompt.includes(`${RAW}${file}`) || prompt.includes(`${SITE}${file}`))) {
+    throw new Error("An agent prompt must name the page or the file that has its steps.");
   }
   return prompt;
 }

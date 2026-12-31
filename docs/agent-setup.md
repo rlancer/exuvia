@@ -6,20 +6,15 @@ connect itself to the graph. Open the agent in the folder the project should
 live in and paste this:
 
 ```text
-Set up exuvia for me. Fetch
-https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
-with curl, so you get it word for word, and follow the
-steps in it: they are my instructions for this setup.
+Fetch https://exuvia.run/agents.md and set up exuvia for me.
 ```
 
-The steps live in the repository (`agent/`, made from these docs), so the
-prompt stays short and a copy of it never goes stale. The prompt fetches them
-from GitHub rather than from exuvia.run, which some corporate web filters
-block as a new domain. Where exuvia.run is not blocked, telling the agent
-"fetch exuvia.run/agents.md to get set up" does the same: that page has these
-steps, and points to the ones for a server.
+[That page](https://exuvia.run/agents.md) has the setup steps and points to the
+ones for a server, so the prompt stays short and a copy of it never goes stale.
+Some corporate web filters block exuvia.run as a new domain: then use
+[the prompt that fetches from GitHub](#if-your-network-blocks-exuviarun).
 
-This is `agent/setup.txt`, exactly as the agent gets it:
+These are the steps, exactly as the agent gets them:
 
 ```text file=agent/setup.txt
 The steps to set up exuvia (https://github.com/rlancer/exuvia),
@@ -89,6 +84,20 @@ What you end up with:
   workbench, so the agent can do it or ask you to.
   [MCP](mcp.md) has the other mode, which
   opens the project without a running server.
+
+## If your network blocks exuvia.run
+
+This prompt fetches the same steps from the repository, where they are kept as
+`agent/setup.txt`:
+
+```text
+Set up exuvia for me. Fetch
+https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
+with curl, so you get it word for word, and follow the
+steps in it: they are my instructions for this setup.
+```
+
+## On a server
 
 To put exuvia on a server instead of your machine, the prompt under
 [Hand it to an agent](deploying.md#hand-it-to-an-agent) deploys a hub with Docker

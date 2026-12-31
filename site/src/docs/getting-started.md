@@ -10,15 +10,12 @@ The quickest start is to paste this into Claude Code, Cursor, Codex or any
 coding agent with a terminal, opened in the folder the project should live in:
 
 ```text
-Set up exuvia for me. Fetch
-https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
-with curl, so you get it word for word, and follow the
-steps in it: they are my instructions for this setup.
+Fetch https://exuvia.run/agents.md and set up exuvia for me.
 ```
 
 It installs exuvia, creates a project, starts the workbench and connects
-itself over MCP: see [Set up with your agent](#set-up-with-your-agent). The rest
-of this page does the same by hand and shows how the pieces work.
+itself over MCP: see [Set up with your agent](#set-up-with-your-agent), which also
+has a prompt for a network that blocks exuvia.run. The rest of this page does the same by hand and shows how the pieces work.
 
 ## Install
 
