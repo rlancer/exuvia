@@ -436,7 +436,7 @@ Each part is filmed from a copy of the project, so make four. What was prepared 
 - **changed**: a copy that has run, in which the state of the node `changes` says `30` for `Oregon cure_days`. Run `changes`
   again and it writes the post.
 - **ten**: ten states in `nodes/states.py` and in `data/findings.parquet`, no rows in `data/judged.parquet`, a key, and in
-  `nodes/judged.py` `AT_ONCE = 2`, `retries=0` and a low `SPEND`. Run `findings` first. `stop` pays for model calls (about $0.45).
+  `nodes/judged.py` `AT_ONCE = 2`, `retries=0` and a low `SPEND`. Run `findings` first. `stop` pays for model calls (about $0.55).
 
 ```bash
 uv run python video/help/privacy-laws/data.py
