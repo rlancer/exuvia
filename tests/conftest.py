@@ -151,3 +151,25 @@ def pytest_terminal_summary(terminalreporter):
             terminalreporter.write_line(text)
         if len(shown) > 20:
             terminalreporter.write_line(f"... and {len(shown) - 20} more")
+
+
+import pytest  # noqa: E402 - strip ambient EXUVIA_* before importing pytest/exuvia
+
+
+@pytest.fixture(scope="session")
+def _shared_chrome():
+    """One headless Chrome per pytest worker across all browser test modules.
+
+    Every ``render._Page`` creates its own isolated incognito browser context
+    (``Target.createBrowserContext`` with ``disposeOnDetach=True``), so sharing
+    the browser process across modules avoids ~10-15 redundant Chrome launches
+    per worker without leaking state between tests.
+    """
+    exe = os.environ.get("EXUVIA_TEST_CHROME", "")
+    exe = shutil.which(exe) or exe if exe else ""
+    if not exe or not Path(exe).exists():
+        pytest.skip("no Chrome to drive: EXUVIA_TEST_CHROME names one")
+    from tests.test_render import running
+
+    with running([exe]) as url:
+        yield url

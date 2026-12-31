@@ -94,13 +94,19 @@ jobs:
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: uv
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/exuvia/publish-view
           key: publish-view-${{ runner.os }}-${{ hashFiles('exuvia/view_publish.py') }}
           restore-keys: publish-view-${{ runner.os }}-
+
+      # Sync the Python env in the background while clouds.py and Astro build run.
+      - name: Sync Python env (in the background)
+        working-directory: .
+        run: .github/scripts/bg.sh start uv-sync uv sync --locked --no-dev --python 3.12
 
       # The dots of the home page's hero, from the data the live apps published
       # last. An app that changed shape, or a moment without the site, leaves
@@ -134,6 +140,7 @@ jobs:
       # Reuse finished demo node outputs (.exuvia/) across site/docs/UI pushes
       # during the same ISO week so pushes do not re-fetch CloudFront/NOAA (#734).
       # Weekly Monday schedules and manual dispatches bypass restore to fetch fresh data.
+      # Only main saves the cache so feature branch previews never duplicate ~500 MB entries.
       - name: Compute demo cache key
         id: demo-cache
         env:
@@ -148,8 +155,18 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Cache demo pipeline outputs
-        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/exuvia/demo-runs
+          key: ${{ steps.demo-cache.outputs.key }}
+          restore-keys: |
+            ${{ steps.demo-cache.outputs.exact_prefix }}
+            ${{ steps.demo-cache.outputs.week_prefix }}
+
+      - name: Restore demo pipeline outputs (preview)
+        if: github.ref != 'refs/heads/main' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/exuvia/demo-runs
           key: ${{ steps.demo-cache.outputs.key }}
@@ -174,38 +191,70 @@ jobs:
           # The SEC asks a program that downloads filings for an address to write to.
           SEC_CONTACT: hello@exuvia.run
         run: |
+          .github/scripts/bg.sh wait uv-sync 300
           # Run a copy of an example. Its data is on someone else's server, and a
           # moment without it is waited out: a run after the first computes only
           # what is still missing. The waits are in seconds. With
           # nodes set, it runs only those and what they need, not the whole project.
           nodes=()
+          demo_pids=()
+          demo_names=()
           run_example() {
             local project="$RUNNER_TEMP/$1" wait
             shift
             for wait in "$@" 0; do
-              uv run --locked --no-dev exuvia run "$project" "${nodes[@]}" && return 0
+              uv run --no-sync --locked --no-dev exuvia run "$project" "${nodes[@]}" && return 0
               [ "$wait" = 0 ] && return 1
               echo "$project: trying again in ${wait}s"
               sleep "$wait"
             done
           }
           DEMO_STATE="$HOME/.cache/exuvia/demo-runs"
-          mkdir -p "$DEMO_STATE"
+          DEMO_LOGS="$RUNNER_TEMP/demo-logs"
+          mkdir -p "$DEMO_STATE" "$DEMO_LOGS"
+          # privacy_laws and slopdex always run fresh from repo inputs so new answers
+          # and opt-outs take effect immediately; purge any older cached copies too.
+          rm -rf "$DEMO_STATE/privacy_laws" "$DEMO_STATE/slopdex"
           rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi" "$RUNNER_TEMP/sec_research" "$RUNNER_TEMP/inflation_forecast" "$RUNNER_TEMP/privacy_laws" "$RUNNER_TEMP/slopdex"
           publish_demo() {
             local project="$1" view="$2"
             shift 2
-            cp -r "examples/$project" "$RUNNER_TEMP/$project"
-            if [ -d "$DEMO_STATE/$project/.exuvia" ]; then
-              cp -r "$DEMO_STATE/$project/.exuvia" "$RUNNER_TEMP/$project/.exuvia"
-            fi
-            run_example "$project" "$@"
-            rm -rf "${DEMO_STATE:?}/${project:?}"
-            mkdir -p "$DEMO_STATE/$project"
-            cp -r "$RUNNER_TEMP/$project/.exuvia" "$DEMO_STATE/$project/.exuvia"
-            uv run --locked --no-dev python scripts/publish_demo.py \
-              "$RUNNER_TEMP/$project" "$view" "site/dist/demos/${project//_/-}"
+            local my_nodes=("${nodes[@]}")
+            while [ "$(jobs -rp | wc -l)" -ge 4 ]; do
+              sleep 0.2
+            done
+            (
+              nodes=("${my_nodes[@]}")
+              cp -r "examples/$project" "$RUNNER_TEMP/$project"
+              if [ -d "$DEMO_STATE/$project/.exuvia" ]; then
+                cp -r "$DEMO_STATE/$project/.exuvia" "$RUNNER_TEMP/$project/.exuvia"
+              fi
+              run_example "$project" "$@"
+              if [ "$project" != "privacy_laws" ] && [ "$project" != "slopdex" ]; then
+                rm -rf "${DEMO_STATE:?}/${project:?}"
+                mkdir -p "$DEMO_STATE/$project"
+                cp -r "$RUNNER_TEMP/$project/.exuvia" "$DEMO_STATE/$project/.exuvia"
+              fi
+              uv run --no-sync --locked --no-dev python scripts/publish_demo.py \
+                "$RUNNER_TEMP/$project" "$view" "site/dist/demos/${project//_/-}"
+              if [ "$project" = "slopdex" ]; then
+                # The pages and pictures for links to single projects, and the README badges.
+                uv run --no-sync --locked --no-dev --with pillow==13.0.0 python examples/slopdex/tools/pages.py \
+                  "$RUNNER_TEMP/slopdex" site/dist/demos/slopdex "${SITE_URL:+$SLOP_URL/}"
+              fi
+            ) >"$DEMO_LOGS/$project.log" 2>&1 &
+            demo_pids+=("$!")
+            demo_names+=("$project")
           }
+          # Launch slopdex first (12 nodes + pages.py) so it overlaps with the other 7 demos.
+          nodes=(arrivals first_month star_race fast_starts recompiled language_shift fakes suspect_list specimens star_curves platform_coverage)
+          publish_demo slopdex this_year_in_slop 30 90
+          # Without its search index, which needs a model. The readings of the
+          # reports are in the repository; one filed since is left out until
+          # tools/keep_readings.py has added it.
+          nodes=(newest_reports reports_read theme_trends new_topics)
+          publish_demo sec_research company_worries 30 90
+          nodes=()
           publish_demo climate_warming living_planet 30 90
           publish_demo world_soccer every_match 30 90
           publish_demo satellites since_sputnik 30 90
@@ -213,25 +262,21 @@ jobs:
           publish_demo nyc_taxi drawn_by_cabs 30 90
           # Kalshi limits requests without a key: about four minutes when nothing is cached.
           publish_demo inflation_forecast scoreboard 30 90
-          # The answers in the repository: without a key no model is called. Never from the
-          # cache, whose answers would stand over newer ones (tools/keep_answers.py).
-          rm -rf "$DEMO_STATE/privacy_laws"
+          # The answers in the repository: without a key no model is called.
           publish_demo privacy_laws state_privacy_laws 30 90
-          # Without its search index, which needs a model. The readings of the
-          # reports are in the repository; one filed since is left out until
-          # tools/keep_readings.py has added it.
-          nodes=(newest_reports reports_read theme_trends new_topics)
-          publish_demo sec_research company_worries 30 90
-          # Only what the page reads: not the candidates for the awards,
-          # nor the pilot, which needs a token. Never from the cache, so that a
-          # project left out (data/opt_out.txt) is gone with the next deploy.
-          rm -rf "$DEMO_STATE/slopdex"
-          nodes=(arrivals first_month star_race fast_starts recompiled language_shift fakes suspect_list specimens star_curves platform_coverage)
-          publish_demo slopdex this_year_in_slop 30 90
-          # The pages and pictures for links to single projects, and the README badges.
-          uv run --locked --no-dev --with pillow==13.0.0 python examples/slopdex/tools/pages.py \
-            "$RUNNER_TEMP/slopdex" site/dist/demos/slopdex "${SITE_URL:+$SLOP_URL/}"
-          nodes=()
+          failed=0
+          for i in "${!demo_pids[@]}"; do
+            status=0
+            wait "${demo_pids[$i]}" || status=$?
+            echo "::group::demo: ${demo_names[$i]} (exit $status)"
+            cat "$DEMO_LOGS/${demo_names[$i]}.log"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::demo '${demo_names[$i]}' failed with exit status $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       # Add the first-party cookieless beacon to the site's live demos (and
       # The Sloppies before it moves to slop/dist), keeping exuvia/view_publish.py
@@ -246,16 +291,20 @@ jobs:
         if: github.ref == 'refs/heads/main'
         working-directory: .
         run: |
-          uv run --locked --no-dev python scripts/publish_demo.py --carry-forward \
+          uv run --no-sync --locked --no-dev python scripts/publish_demo.py --carry-forward \
             site/dist/demos "$PRODUCTION_URL" \
             climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast privacy-laws slopdex
 
       # The Sloppies have an address of their own (slop/wrangler.jsonc). A
       # preview keeps them under /demos/ instead. They go first, so that the
-      # site never forwards to an address that is not there yet.
+      # site never forwards to an address that is not there yet. Redirect and
+      # auth are independent Workers, so they deploy in the background alongside
+      # Sloppies and the main site.
       - name: Deploy the Sloppies
         if: github.ref == 'refs/heads/main'
         run: |
+          ../.github/scripts/bg.sh start deploy-redirect bun run wrangler deploy --config redirect/wrangler.jsonc --message "exuvia redirect ${GITHUB_SHA::7}"
+          ../.github/scripts/bg.sh start deploy-auth     bun run wrangler deploy --config auth/wrangler.jsonc --message "exuvia auth ${GITHUB_SHA::7}"
           rm -rf slop/dist
           mv dist/demos/slopdex slop/dist
           printf '%s\n' "/demos/slopdex $SLOP_URL/ 301" "/demos/slopdex/* $SLOP_URL/:splat 301" >> dist/_redirects
@@ -265,23 +314,31 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: bun run wrangler deploy --message "exuvia site ${GITHUB_SHA::7}"
 
-      - name: Deploy the old address's redirect
+      - name: Wait for redirect and shared sign-in client deploys
         if: github.ref == 'refs/heads/main'
-        run: bun run wrangler deploy --config redirect/wrangler.jsonc --message "exuvia redirect ${GITHUB_SHA::7}"
-
-      - name: Deploy the shared sign-in client
-        if: github.ref == 'refs/heads/main'
-        run: bun run wrangler deploy --config auth/wrangler.jsonc --message "exuvia auth ${GITHUB_SHA::7}"
+        run: |
+          failed=0
+          ../.github/scripts/bg.sh wait deploy-redirect 180 || failed=1
+          ../.github/scripts/bg.sh wait deploy-auth 180 || failed=1
+          exit "$failed"
 
       # A new custom domain's certificate can take a little while to issue
       # (curl fails the TLS handshake until it does), so retry.
       - name: Check production
         if: github.ref == 'refs/heads/main'
         run: |
+          set -o pipefail
           echo "Deployed: $PRODUCTION_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/satellites/ · $PRODUCTION_URL/demos/nyc-taxi/ · $PRODUCTION_URL/demos/sec-research/ · $PRODUCTION_URL/demos/inflation-forecast/ · $PRODUCTION_URL/demos/privacy-laws/ · $SLOP_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
+          answers() {
+            curl -sf -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$1" || { echo "$1 did not answer 200"; return 1; }
+          }
+          answers_follow() {
+            curl -sfL -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$1" || { echo "$1 did not answer 200"; return 1; }
+          }
+          export -f answers answers_follow
           # An old address is followed to the page it redirects to.
-          for url in \
+          printf '%s\n' \
             "$PRODUCTION_URL/docs/getting-started/" \
             "$PRODUCTION_URL/demos/climate-warming/" \
             "$PRODUCTION_URL/demos/world-soccer/" \
@@ -295,45 +352,31 @@ jobs:
             "https://auth.exuvia.run/start" \
             "https://auth.exuvia.run/oauth/callback" \
             "https://auth.exuvia.run/oauth/client.json" \
-            "https://exuvia.lobster.mp/docs/getting-started/"; do
-            for _ in $(seq 1 24); do
-              code=$(curl -sL -o /dev/null -w '%{http_code}' "$url" || true)
-              [ "$code" = "200" ] && continue 2
-              sleep 5
-            done
-            echo "$url did not answer 200 (last status $code)"; exit 1
-          done
-          answers() {
-            curl -sf -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$1" || { echo "$1 did not answer 200"; return 1; }
-          }
-          export -f answers
+            "https://exuvia.lobster.mp/docs/getting-started/" \
+            | xargs -P 14 -I{} bash -c 'answers_follow "$1"' _ {}
           # Where a demo was built, and where it is served.
           place() {
             if [ "$1" = slopdex ]; then folder=slop/dist address=$SLOP_URL
             else folder=dist/demos/$1 address=$PRODUCTION_URL/demos/$1; fi
           }
           # A demo's page can be there a moment before the files it names.
-          # Check both newly-built and carried-forward hashed assets.
-          for demo in climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast privacy-laws slopdex; do
-            place "$demo"
-            files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "$folder/index.html" "$folder/manifest.json" | sort -u)
-            [ -n "$files" ] || { echo "$demo names no files"; exit 1; }
-            {
-              printf '%s\n' "$files"
-              (cd "$folder" && find assets data -type f 2>/dev/null || true)
-            } | sort -u \
-              | sed "s|^|$address/|" \
-              | xargs -P 16 -I{} bash -c "answers {}"
-          done
-          # The same for the workbenches, which name some hundreds of files each.
-          for demo in climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast privacy-laws slopdex; do
-            place "$demo"
-            echo "Workbench: $address/workbench/" | tee -a "$GITHUB_STEP_SUMMARY"
-            (cd "$folder/workbench" && find . -type f ! -name index.html -printf '%P\n') \
-              | sed "s|^|$address/workbench/|" \
-              | { echo "$address/workbench/"; cat; } \
-              | xargs -P 16 -I{} bash -c "answers {}"
-          done
+          # Check both newly-built and carried-forward hashed assets across all
+          # demos and their workbenches in parallel.
+          {
+            for demo in climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast privacy-laws slopdex; do
+              place "$demo"
+              files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "$folder/index.html" "$folder/manifest.json" | sort -u)
+              [ -n "$files" ] || { echo "$demo names no files" >&2; exit 1; }
+              {
+                printf '%s\n' "$files"
+                (cd "$folder" && find assets data -type f 2>/dev/null || true)
+              } | sort -u | sed "s|^|$address/|"
+              echo "Workbench: $address/workbench/" >> "$GITHUB_STEP_SUMMARY"
+              echo "$address/workbench/"
+              (cd "$folder/workbench" && find . -type f ! -name index.html -printf '%P\n') \
+                | sed "s|^|$address/workbench/|"
+            done
+          } | sort -u | xargs -P 32 -I{} bash -c 'answers "$1"' _ {}
 
       # The alias is the branch name made DNS-safe, so each branch keeps one
       # stable preview URL across pushes.

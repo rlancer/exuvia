@@ -8,9 +8,7 @@ runner's google-chrome), and the chart script the UI build writes
 
 import contextlib
 import http.server
-import os
 import re
-import shutil
 import struct
 import subprocess
 import sys
@@ -172,15 +170,10 @@ def running(cmd: list[str], start: float = START, load: float = START):
             proc.wait(10)
 
 
-@pytest.fixture(scope="module")
-def chrome():
+@pytest.fixture(scope="session")
+def chrome(_shared_chrome):
     """A headless Chrome with its DevTools on a free port, as EXUVIA_RENDER_URL."""
-    exe = os.environ.get("EXUVIA_TEST_CHROME", "")
-    exe = shutil.which(exe) or exe if exe else ""
-    if not exe or not Path(exe).exists():
-        pytest.skip("no Chrome to drive: EXUVIA_TEST_CHROME names one")
-    with running([exe]) as url:
-        yield url
+    return _shared_chrome
 
 
 @pytest.mark.parametrize(("does", "waits", "message"), [
@@ -199,13 +192,18 @@ def test_a_browser_that_does_not_work_is_named(does, waits, message):
 
 
 def test_ci_gives_a_browser_to_every_test_that_drives_one():
-    """One left out of ci.yml's step is only skipped there, and nobody sees it."""
-    ci = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    step = ci.partition("EXUVIA_TEST_CHROME: google-chrome")[2].partition("- name:")[0]
+    """One left out of ci.yml's or platform-tests.yml's step is only skipped there, and nobody sees it."""
+    workflows = Path(__file__).parents[1] / ".github" / "workflows"
     drive = {p.name for p in Path(__file__).parent.glob("test_*.py")
              if re.search(r"^def \w+\((?:.*, )?(?:chrome|browser)\b", p.read_text(encoding="utf-8"), re.M)}
     assert {"test_render.py", "test_view_publish.py"} <= drive
-    assert drive == set(re.findall(r"tests/(test_\w+\.py)", step))
+    for filename, marker in (
+        ("ci.yml", "EXUVIA_TEST_CHROME: google-chrome"),
+        ("platform-tests.yml", "EXUVIA_TEST_CHROME: ${{ matrix.platform.chrome }}"),
+    ):
+        text = (workflows / filename).read_text(encoding="utf-8")
+        step = text.partition(marker)[2].partition("- name:")[0]
+        assert drive == set(re.findall(r"tests/(test_\w+\.py)", step)), filename
 
 
 @pytest.fixture

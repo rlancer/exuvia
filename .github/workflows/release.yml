@@ -140,12 +140,35 @@ jobs:
             exit 0
           fi
 
-          git tag "$tag" "$SHA"
-          git push origin "refs/tags/${tag}"
+          target="$SHA"
+          git tag "$tag" "$target"
+          if ! git push origin "refs/tags/${tag}"; then
+            # If a deploy-site.yml or docs/site-only commit landed on main while CI ran,
+            # GitHub refuses pushing a tag to the older commit when its workflow differs
+            # from main's (#978). When everything since $SHA is in CI-ignored paths, tag
+            # origin/main instead so the already-tested package change still releases.
+            git fetch origin main
+            main_sha=$(git rev-parse origin/main)
+            if [ "$main_sha" != "$SHA" ] && git merge-base --is-ancestor "$SHA" "$main_sha"; then
+              delta_mode=$(python3 scripts/ci_scope.py classify --git-range "${SHA}..${main_sha}" | sed -n 's/^mode=//p' | head -1)
+              if [ "$delta_mode" = "docs" ]; then
+                echo "Tag push to ${SHA} was rejected while main moved ahead on docs/site/video/deploy-site only; tagging origin/main (${main_sha}) instead."
+                target="$main_sha"
+                git tag -f "$tag" "$target"
+                git push origin "refs/tags/${tag}"
+              else
+                echo "Could not push tag ${tag} to ${SHA} (main moved to ${main_sha} with mode=${delta_mode}). Run Release manually on main if needed." | tee -a "$GITHUB_STEP_SUMMARY"
+                exit 1
+              fi
+            else
+              echo "Could not push tag ${tag} to ${SHA}. Run Release manually from Actions -> Release -> Run workflow." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          fi
           gh workflow run publish.yml --ref "$tag"
           gh workflow run image.yml --ref "$tag"
           {
-            echo "Tagged \`${tag}\` at ${SHA} (${why}) and started its release:"
+            echo "Tagged \`${tag}\` at ${target} (${why}) and started its release:"
             echo "- [Publish](${GITHUB_SERVER_URL}/${REPO}/actions/workflows/publish.yml) → PyPI"
             echo "- [Image](${GITHUB_SERVER_URL}/${REPO}/actions/workflows/image.yml) → ghcr.io/${REPO}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
