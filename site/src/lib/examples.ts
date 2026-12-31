@@ -2,6 +2,7 @@ import type { ImageMetadata } from "astro";
 import climateWarmingShot from "../assets/shots/climate-warming.png";
 import nycTaxiShot from "../assets/shots/nyc-taxi.jpg";
 import secResearchShot from "../assets/shots/sec-research.png";
+import inflationForecastShot from "../assets/shots/inflation-forecast.png";
 import slopdexShot from "../assets/shots/slopdex.png";
 import satellitesShot from "../assets/shots/satellites.jpg";
 import worldSoccerShot from "../assets/shots/world-soccer.jpg";
@@ -151,6 +152,32 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       ["Publish to the edge", "Bundle the React view with exuvia publish-view and serve it as static files. The search of the newest reports runs in the browser.", "deploy-free"],
     ],
     prompt: "Open examples/sec_research in this checkout. Ask me for the email address to give the SEC and have me set SEC_CONTACT with exuvia env set. Run the nodes newest_reports, reports_read, theme_trends and new_topics, which need no model, and open the What could go wrong view. Then run exuvia publish-view examples/sec_research company_worries --chrome none --out dist to build a standalone static bundle.",
+  },
+  "inflation-forecast": {
+    summary: "Who forecasts US inflation best: eleven banks, or the prediction market Kalshi? See who came closest over 20 reports, and how much of the lead is luck.",
+    video: "inflation-forecast",
+    repoPath: "examples/inflation_forecast",
+    liveUrl: "/demos/inflation-forecast/",
+    glow: "47 158 107",
+    live: {
+      view: "scoreboard",
+      facts: [
+        ["Data", "Banks' forecasts as MNI printed them, Kalshi and the Cleveland Fed"],
+        ["Size", "20 inflation reports, August 2024 to September 2026"],
+        ["Refresh", "When a report's forecasts are added"],
+        ["Download", "About 90 KiB"],
+        ["Hosting", "Static files, no server"],
+      ],
+      needs: "Kalshi's Developer Agreement limits sharing its API data, and your workbench would publish every price this project reads. Ask Kalshi before you publish a copy.",
+    },
+    image: inflationForecastShot,
+    imageAlt: "Eleven banks ranked by how much closer to US inflation they came than Kalshi, Goldman Sachs first, beside a chart of every forecast and what was reported",
+    steps: [
+      ["Read the forecasts", "The banks' forecasts are a CSV file with a link for each. Python nodes read Kalshi's public prices from the evening before each report, with no key.", "data-sources"],
+      ["Score them", "Python turns the odds into one number. SQL compares each bank with Kalshi on the reports it forecast, and a last node draws the reports again 6,000 times.", "nodes"],
+      ["Publish to the edge", "Bundle the React view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/inflation_forecast in this checkout. Run the graph, which takes a few minutes because Kalshi limits requests without a key, open the Wall Street or Kalshi? view and tell me who came closest on core and on headline inflation, and how sure that is. Then run exuvia publish-view examples/inflation_forecast scoreboard --chrome none --out dist to build a standalone static bundle.",
   },
   slopdex: {
     summary: "See how far AI has come. Discover the year's most wonderful projects by independent makers and their AI agents, judged by a pig: planes on your ceiling, old Amazon Echoes with a second life, the whole Earth to drive across. Then explore thousands more.",

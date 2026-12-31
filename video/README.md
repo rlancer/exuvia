@@ -404,8 +404,8 @@ market Kalshi, drawn on one canvas by `film/film.ts`, then shows the project tha
 one no longer matches. `capture.mjs` films the real run and the published view. The code
 on screen is read from the project's files, so a change to it is in the next render.
 
-It shows real Kalshi data by the owner's decision, for this film only: `kalshi`
-stays on invented data.
+It shows real Kalshi data by the owner's decision, for this film and its live demo only:
+`kalshi` stays on invented data.
 
 ```bash
 # in the repo root: a clean copy of the project, served

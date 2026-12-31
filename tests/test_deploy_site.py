@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import http.server
 import json
 import re
@@ -9,13 +10,14 @@ import threading
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 import pytest
 import yaml
 
 from exuvia import catalogs
 from exuvia.project import Project
 from exuvia.view_publish import _render_index_html
-from scripts.publish_demo import _valid_asset_rel, carry_forward_assets
+from scripts.publish_demo import LEFT_OUT, WITHHELD, _valid_asset_rel, carry_forward_assets, withhold
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -419,3 +421,26 @@ def test_deploy_site_workflow_serialization_cache_and_carry_forward() -> None:
     assert "schedule" in refresh_step["if"] and "workflow_dispatch" in refresh_step["if"]
     assert "restore-keys" not in refresh_step["with"]
     assert "github.run_id" in refresh_step["with"]["key"]
+
+
+def test_kalshis_prices_are_left_out_of_the_published_workbench(tmp_path: Path) -> None:
+    nodes = WITHHELD["inflation-forecast"]
+    assert set(nodes) <= set(Project(REPO / "examples" / "inflation_forecast").load().nodes)
+    (tmp_path / "data").mkdir()
+    keys = [f"/nodes/{n}{what}" for n in (*nodes, "kalshi_number") for what in ("", "/data", "/stats", "/runs")]
+    entries = {key: {"file": f"data/{i}.json"} for i, key in enumerate(keys)}
+    entries["/nodes/kalshi_number/stats"] = entries[f"/nodes/{nodes[0]}/stats"]  # The same content is one file.
+    for entry in entries.values():
+        (tmp_path / entry["file"]).write_text("{}", encoding="utf-8")
+    (tmp_path / "snapshot.json").write_text(json.dumps({"runs": {}, "entries": entries}), encoding="utf-8")
+
+    withhold(tmp_path, nodes)
+
+    left = json.loads((tmp_path / "snapshot.json").read_text(encoding="utf-8"))["entries"]
+    assert set(entries) - set(left) == {f"/nodes/{n}/stats" for n in nodes}
+    assert {e["file"] for e in left.values()} == {f"data/{p.name}" for p in (tmp_path / "data").iterdir()}
+    for node in nodes:
+        stream = gzip.decompress((tmp_path / left[f"/nodes/{node}/data"]["file"]).read_bytes())
+        assert pa.ipc.open_stream(stream).read_all().to_pylist() == [{"left_out": LEFT_OUT}]
+    with pytest.raises(ValueError, match="kalshi_absent"):
+        withhold(tmp_path, ("kalshi_absent",))

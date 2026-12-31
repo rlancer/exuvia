@@ -1,9 +1,24 @@
+import { useEffect, useState } from "react";
+
 export interface Miss { month: string; measure: string; who: string; kind: string; forecast: number; actual: number }
 
-const W = 820, H = 300, LEFT = 46, TOP = 12, BOTTOM = 30;
+const H = 300, LEFT = 46, TOP = 12, BOTTOM = 30;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+const PHONE = "(max-width: 560px)";
+/** Fewer units across on a phone, so that the words stay as large as on the page. */
+function usePhone() {
+  const [phone, setPhone] = useState(() => matchMedia(PHONE).matches);
+  useEffect(() => {
+    const query = matchMedia(PHONE), change = () => setPhone(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  return phone;
+}
+
 export function Reports({ misses, who }: { misses: Miss[]; who: string }) {
+  const phone = usePhone(), W = phone ? 360 : 820, half = phone ? 6 : 14, every = phone ? 4 : 2;
   const months = [...new Set(misses.map(m => m.month))].sort();
   const values = misses.flatMap(m => [m.forecast, m.actual]);
   const low = Math.floor(Math.min(0, ...values) * 10) / 10, high = Math.ceil(Math.max(...values) * 10) / 10;
@@ -21,23 +36,28 @@ export function Reports({ misses, who }: { misses: Miss[]; who: string }) {
           </g>
         ))}
         {misses.filter(m => m.kind === "bank").map(m => (
-          <circle key={m.month + m.who} className={m.who === who ? "bank picked" : "bank"} cx={x(m.month)} cy={y(m.forecast)} r={m.who === who ? 5.5 : 3}>
+          <circle key={m.month + m.who} className={m.who === who ? "bank picked" : "bank"} cx={x(m.month)} cy={y(m.forecast)} r={(m.who === who ? 5.5 : 3) * (phone ? 0.8 : 1)}>
             <title>{`${m.who}, ${m.month}: ${m.forecast}%`}</title>
           </circle>
         ))}
         {misses.filter(m => m.who === "Kalshi").map(m => (
           <g key={m.month}>
-            <line className="actual" x1={x(m.month) - 14} x2={x(m.month) + 14} y1={y(m.actual)} y2={y(m.actual)} />
-            <rect className="kalshi" x={-4.5} y={-4.5} width={9} height={9} transform={`translate(${x(m.month)} ${y(m.forecast)}) rotate(45)`}>
+            <line className="actual" x1={x(m.month) - half} x2={x(m.month) + half} y1={y(m.actual)} y2={y(m.actual)} />
+            <rect className="kalshi" x={-4.5} y={-4.5} width={9} height={9} transform={`translate(${x(m.month)} ${y(m.forecast)}) rotate(45) scale(${phone ? 0.8 : 1})`}>
               <title>{`Kalshi, ${m.month}: ${m.forecast.toFixed(2)}%. Reported: ${m.actual.toFixed(2)}%`}</title>
             </rect>
           </g>
         ))}
-        {months.map((m, i) => (i % 2 ? null : (
+        {months.map((m, i) => (i % every ? null : (
           <text key={m} x={x(m)} y={H - 8} textAnchor="middle">{MONTHS[+m.slice(5) - 1]} {m.slice(2, 4)}</text>
         )))}
       </svg>
-      <figcaption><i className="k-bank" /> {who} <i className="k-other" /> other banks <i className="k-kalshi" /> Kalshi <i className="k-actual" /> first reported</figcaption>
+      <figcaption>
+        <span><i className="k-bank" />{who}</span>
+        <span><i className="k-other" />other banks</span>
+        <span><i className="k-kalshi" />Kalshi</span>
+        <span><i className="k-actual" />first reported</span>
+      </figcaption>
     </figure>
   );
 }

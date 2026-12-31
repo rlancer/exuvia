@@ -1,6 +1,8 @@
 """Build one Cloudflare demo and its read-only workbench from a finished run."""
 
 from collections import deque
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -10,6 +12,7 @@ from pathlib import Path
 
 import exuvia_rolldown
 import httpx
+import pyarrow as pa
 
 from exuvia.project import is_asset
 from exuvia.view_bundle import RUNTIME_BUILTINS
@@ -48,6 +51,12 @@ def compile_demo(folder: Path, entry: str, files: list[str]) -> str:
 
 # Demos the site serves at an address of their own (site/slop/wrangler.jsonc).
 OWN_ADDRESS = {"slopdex": "https://slop.exuvia.run"}
+
+
+# Outputs a demo's workbench shows no table of. Kalshi's Developer Agreement limits
+# sharing its API data: its market list and prices stay out, and the page reads neither.
+WITHHELD = {"inflation-forecast": ("kalshi_markets", "kalshi_prices")}
+LEFT_OUT = "Kalshi limits sharing its market data, so this table is not published. Run the project to see it."
 
 
 def address(slug: str, site: str) -> str:
@@ -178,9 +187,34 @@ def carry_forward_assets(
     return result
 
 
+def withhold(workbench: Path, nodes: tuple[str, ...]) -> None:
+    """Take these nodes' tables and their statistics out of a published workbench: each table is one row that says why."""
+    path = workbench / "snapshot.json"
+    snapshot = json.loads(path.read_text(encoding="utf-8"))
+    entries = snapshot["entries"]
+    if missing := [n for n in nodes if f"/nodes/{n}/data" not in entries]:
+        raise ValueError(f"No published output to withhold: {', '.join(missing)}")
+    table = pa.table({"left_out": [LEFT_OUT]})
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    note = gzip.compress(sink.getvalue().to_pybytes(), mtime=0)
+    file = f"data/{hashlib.sha256(note).hexdigest()[:16]}.bin"
+    (workbench / file).write_bytes(note)
+    gone = set()
+    for node in nodes:
+        gone |= {entries.pop(key)["file"] for key in [f"/nodes/{node}/data", f"/nodes/{node}/stats"] if key in entries}
+        entries[f"/nodes/{node}/data"] = {"file": file, "arrow": True}
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    for name in gone - {entry["file"] for entry in entries.values()}:
+        (workbench / name).unlink()
+
+
 def publish(root: Path, name: str, out: Path) -> None:
     workbench = out / "workbench"
     publish_workbench(root, workbench)
+    if nodes := WITHHELD.get(out.name):
+        withhold(workbench, nodes)
     entries = json.loads((workbench / "snapshot.json").read_text(encoding="utf-8"))["entries"]
     ws = Workspace(root)
     for view_name in ws.graph.views:

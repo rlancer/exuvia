@@ -1,5 +1,7 @@
 # Wall Street or Kalshi?
 
+> **Live demo:** **[exuvia.run/demos/inflation-forecast/](https://exuvia.run/demos/inflation-forecast/)**, built on GitHub Actions with `exuvia publish-view` and served as static files with no backend ([how it works](https://exuvia.run/docs/deploy-free/)).
+
 Who forecasts US inflation best: the banks, or the prediction market Kalshi? This
 project scores both on 20 inflation reports, from August 2024 to September 2026. It is
 the project behind the film [Who's best at forecasting inflation](https://exuvia.run/docs/videos/).
@@ -37,7 +39,8 @@ open the **scoreboard** view.
 - First-released figures: the Cleveland Fed's nowcasting data.
 - Prices: Kalshi's public market data. Its
   [Developer Agreement](https://kalshi.com/developer-agreement) limits sharing its API
-  data, so ask before you publish this project's outputs.
+  data, so ask before you publish this project's outputs. The live demo's workbench leaves out
+  the two tables of market prices (`WITHHELD` in `scripts/publish_demo.py`).
 
 To score a new report, add the banks' forecasts to the two files and run the project.
 Nothing here is investment advice.

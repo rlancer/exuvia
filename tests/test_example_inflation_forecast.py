@@ -69,5 +69,5 @@ def test_every_forecast_has_a_source_and_came_before_its_report():
 
 def test_the_scoreboard_compiles():
     folder = EXAMPLE / "views" / "scoreboard"
-    files = {p.name: p.read_text(encoding="utf-8") for p in folder.iterdir() if p.name != "view.json"}
+    files = {p.name: p.read_text(encoding="utf-8") for p in folder.iterdir() if p.suffix in (".tsx", ".css")}
     assert not bundle_view_sources("App.tsx", files).get("error")

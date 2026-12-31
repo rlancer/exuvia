@@ -7,6 +7,12 @@ type Measure = "core" | "headline";
 interface Rank { measure: Measure; who: string; kind: string; reports: number; miss: number; against_kalshi: number; closer: number; further: number }
 interface Draw { measure: Measure; bank: string; first: number }
 
+const REPO = "https://github.com/rlancer/exuvia/tree/main/examples/inflation_forecast";
+const IN_WORKBENCH = typeof location !== "undefined" && location.protocol === "about:";
+const WORKBENCH =
+  typeof location !== "undefined" && /^\/demos\/inflation-forecast(\/|$)/.test(location.pathname)
+    ? "./workbench/"
+    : "https://exuvia.run/demos/inflation-forecast/workbench/";
 const NAMES: Record<Measure, string> = { core: "Core", headline: "Headline" };
 const signed = (v: number) => (Math.abs(v) < 0.0005 ? "tie" : `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(3)}`);
 
@@ -27,6 +33,7 @@ export default function App() {
   const kalshi = all.find(r => r.who === "Kalshi");
   if (!banks.length || !kalshi) return <p>No forecasts to score yet.</p>;
   const best = banks[0], who = picked && first.has(picked) ? picked : best.who;
+  const closer = banks.filter(b => b.against_kalshi < 0).length;
   const widest = Math.max(...banks.map(b => Math.abs(b.against_kalshi)));
 
   return (
@@ -34,7 +41,9 @@ export default function App() {
       <header>
         <h1>{best.against_kalshi < 0 ? `${best.who} comes first. Is it skill?` : "No bank was closer than Kalshi"}</h1>
         <p>
-          {NAMES[measure]} inflation over {Number(kalshi.reports)} reports. Draw them again at random, and {best.who} comes
+          Before each US inflation report, banks publish a forecast and traders on Kalshi, a prediction market, bet on the
+          number. Over {Number(kalshi.reports)} reports, {closer} of {banks.length} banks were closer than Kalshi on{" "}
+          {NAMES[measure].toLowerCase()} inflation. Draw the reports again at random, and {best.who} comes
           first {Math.round((first.get(best.who) ?? 0) * 100)}% of the time.
         </p>
       </header>
@@ -47,7 +56,8 @@ export default function App() {
 
       <div className="boards">
         <section className="ranking" aria-label="Average miss against Kalshi's">
-          <p className="sides"><span>closer than Kalshi</span><span>further off</span></p>
+          <h2>Average miss, against Kalshi’s</h2>
+          <p className="sides"><span>closer</span><span>further off</span><span>first</span></p>
           {banks.map(b => (
             <button key={b.who} className="row" aria-pressed={b.who === who} onClick={() => setPicked(b.who)}
               title={`${b.who}: closer ${b.closer} times, further off ${b.further}, on ${b.reports} reports`}>
@@ -71,6 +81,28 @@ export default function App() {
           <Reports misses={rows<Miss>(misses.data).filter(m => m.measure === measure)} who={who} />
         </section>
       </div>
+
+      <footer>
+        <h2>How it is scored</h2>
+        <p>
+          Every number is the change in prices over one month, seasonally adjusted, against the figure as first reported.
+          Kalshi’s forecast is worked out from its markets’ prices at 8pm New York time the evening before. A bank is
+          compared with Kalshi only on the reports it forecast. Core inflation leaves out food and energy.
+        </p>
+        <p>
+          Twenty or so reports are too few to prove that anyone is better: no bank’s lead here is larger than chance could
+          explain. The banks’ forecasts are as printed in MNI’s previews, and the ranking leaves out banks that
+          gave a single decimal or missed too many reports. This is not investment
+          advice, and neither Kalshi nor any bank had a part in it.
+        </p>
+        <p className="links">
+          {!IN_WORKBENCH && <a href={WORKBENCH}>See the code in the workbench</a>}
+          <a href={REPO}>Source on GitHub</a>
+          <a href="https://youtu.be/tdXf_jkmRy0">Watch the film</a>
+          <a href="https://kalshi.com">Kalshi</a>
+          <a href="https://www.bls.gov/cpi/">The inflation report</a>
+        </p>
+      </footer>
     </main>
   );
 }
