@@ -86,7 +86,7 @@ def search(
 def _openrouter_search(
     endpoint: llm.Endpoint, query: str, results: int, sites: list[str], timeout: float, meter: Any
 ) -> list[dict[str, str]]:
-    import openai
+    openai = llm.openai_sdk()
 
     plugin: dict[str, Any] = {"id": "web", "engine": "exa", "max_results": results}
     if sites:
