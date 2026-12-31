@@ -44,7 +44,8 @@ def run_tools(prompt, *, tools, finish, **kw):
     if finish == "submit" and me.get("down"):
         raise llm.LLMError("no answer")
     if finish == "verdicts":
-        args = {"verdicts": [{"field": f, "verdict": me["verdicts"].get(f, "supported"), "why": "w"} for f in me["answers"]]}
+        said = {f: me["verdicts"].get(f, "supported") for f in me["answers"]}
+        args = {"verdicts": [{"field": f, "why": "w", "verdict": v, "better_value": "none" if v == "wrong" else ""} for f, v in said.items()]}
     else:
         args = {"findings": [{"field": f, "value": v, "quote": q, "url": state} for f, (v, q) in me["answers"].items()]}
     calls = []
@@ -56,6 +57,8 @@ def run_tools(prompt, *, tools, finish, **kw):
         except ValueError as e:
             calls.append((finish, args, str(e), False))
             continue
+        if finish == "verdicts" and me.get("no_search"):
+            calls.append(("search", {}, "out of credits", False))
         calls.append((finish, args, "", True))
         return llm.ToolRun(answer=args, calls=calls)
     return llm.ToolRun(calls=calls, stopped="refused")
@@ -198,6 +201,15 @@ def test_a_refresh_asks_again_marks_what_is_in_doubt_and_says_what_changed(small
     assert [(c["state"], c["field"], c["before"], c["after"]) for c in changes] == [("Aland", "threshold", "100000", "50000")]
     assert "**Aland**, consumers: 100000 → 50000" in json.dumps(posts, ensure_ascii=False, default=str)
     assert asked(small) == ["submit Aland", "submit Bland", "verdicts Aland"]  # Bland's answers are the ones already judged
+
+
+def test_a_reviewer_whose_searches_fail_has_not_judged(small):
+    world(small, Aland={**LAW, "no_search": True})
+    assert run(small, then=status)["Aland", "threshold"] == ("100000", "not judged")
+    world(small, Aland=LAW)
+    asked(small)
+    assert run(small, force=("judged",), then=status)["Aland", "threshold"] == ("100000", "checked")
+    assert asked(small) == ["verdicts Aland"]
 
 
 def test_a_correction_outlives_the_next_refresh(small):
