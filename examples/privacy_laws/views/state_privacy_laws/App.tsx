@@ -96,7 +96,7 @@ export default function App() {
         <p>
           {laws.length > inForce && <>{laws.length - inForce} more have passed one. </>}Models read the web for all {states.size} states on{" "}
           {said("effective_date", asOf)}, and every answer comes with the sentence it rests on.{" "}
-          {doubted === 0 ? "None" : doubted} of the {answers.length} answers {doubted === 0 || doubted === 1 ? "is" : "are"} in doubt.
+          A second model tried to prove each one wrong{doubted === 0 ? ", and could not." : `: ${doubted} of ${answers.length} are in doubt.`}
         </p>
       </header>
 
@@ -118,7 +118,7 @@ export default function App() {
             <li><i className="force" /> In force</li>
             <li><i className="coming" /> Passed, not yet in force</li>
             <li><i className="none" /> No such law</li>
-            <li><b>?</b> An answer in doubt</li>
+            {doubted > 0 && <li><b>?</b> An answer in doubt</li>}
           </ul>
         </section>
         <section className="state" aria-label={picked} aria-live="polite">
