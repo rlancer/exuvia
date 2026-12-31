@@ -1,5 +1,6 @@
 ---
 import Base from "./Base.astro";
+import AgentPrompt from "../components/AgentPrompt.astro";
 import Lightbox from "../components/Lightbox.astro";
 import { url } from "../lib/paths";
 
@@ -31,10 +32,7 @@ const { title, description, section, parent, figure, card } = Astro.props;
   <slot />
   <div class="wrap next">
     <h2>Build your first data app</h2>
-    <div>
-      <a class="btn btn-primary" href={url("/get-started/")}>Get started</a>
-      <a class="btn btn-quiet" href={url("/docs/")}>Read the docs →</a>
-    </div>
+    <AgentPrompt />
   </div>
   <Lightbox />
 </Base>
@@ -71,17 +69,15 @@ const { title, description, section, parent, figure, card } = Astro.props;
   .split h1 { font-size: clamp(2.6rem, 1rem + 3.4vw, 4.1rem); }
   .intro p { max-width: 34rem; color: var(--soft); line-height: 1.42; margin-top: 1.4rem; font-size: var(--step-1); }
   .next {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 1.5rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 44rem);
+    gap: 1.5rem 3rem;
     margin-top: 3rem;
     padding-top: 2.2rem;
     border-top: 2px solid var(--shelf);
   }
   @media (max-width: 850px) {
-    .split .wrap, .drawn .wrap { grid-template-columns: minmax(0, 1fr); }
+    .split .wrap, .drawn .wrap, .next { grid-template-columns: minmax(0, 1fr); }
     .figure { height: min(62vw, 20rem); margin-block: 0; }
   }
 </style>

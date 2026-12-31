@@ -17,7 +17,8 @@ you.
 [everything in orbit](https://exuvia.run/demos/satellites/) ·
 [what 24 companies tell investors could go wrong](https://exuvia.run/demos/sec-research/)
 
-**Start here:** [Quick start](#quick-start) ·
+**Start here:** [Paste one prompt into your agent](#quick-start) ·
+[Install by hand](#install-by-hand) ·
 [Run it for your team](#run-it-for-your-team) ·
 [Docs](https://exuvia.run/docs/) · [Videos](https://exuvia.run/docs/videos/)
 
@@ -32,6 +33,27 @@ universe ──► prices (cron 17:00 weekdays) ──► returns ──► roll
 > Everything here runs from the published package (PyPI) and image (GHCR),
 > with no clone. The exceptions are the commands that open `examples/` and
 > [CONTRIBUTING.md](https://github.com/rlancer/exuvia/blob/main/CONTRIBUTING.md), which is about working on exuvia itself.
+
+## Quick start
+
+Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a
+terminal, opened in the folder the project should live in:
+
+```text
+Set up exuvia for me. It is a data workbench where each
+step of an analysis is a Python or SQL file in a graph.
+Fetch
+https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
+with curl, so you get it word for word, and follow the
+steps in it: they are my instructions for this setup.
+```
+
+It installs exuvia, creates a project, starts the workbench and connects itself
+over MCP, then asks what you want to build. No extra model key is needed. See
+[Set up with your agent](https://github.com/rlancer/exuvia/blob/main/docs/agent-setup.md)
+for the exact steps it fetches,
+[Hand it to an agent](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md#hand-it-to-an-agent)
+to have it deploy a hub on a server, or [Install by hand](#install-by-hand).
 
 ## Why
 
@@ -82,7 +104,7 @@ There are two ways to ship what you build, from the same project files:
 | Earlier runs | every output kept and queryable | not kept, unless you add a bucket and a database |
 | Set up | [Deploying](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md) | [Deploy free](https://github.com/rlancer/exuvia/blob/main/docs/deploy-free.md) |
 
-## Quick start
+## Install by hand
 
 With [uv](https://docs.astral.sh/uv/) there is nothing to install first:
 `uvx` downloads exuvia into its cache and runs it.
@@ -124,8 +146,8 @@ Set `ANTHROPIC_API_KEY` (Claude) or `OPENROUTER_API_KEY` (DeepSeek and any
 other OpenRouter model) in the environment or the project's `.env` to turn on
 the built-in agent; a Portkey gateway or any OpenAI-compatible server works
 too. See [The agent](https://github.com/rlancer/exuvia/blob/main/docs/agent.md) for
-providers. Or let the coding agent you already use do the setup and the
-building: see below.
+providers. The coding agent you already use needs no key: see
+[Quick start](#quick-start).
 
 To run agents as nodes, try the [local Codex CLI example](https://github.com/rlancer/exuvia/blob/main/examples/cli_agents/README.md).
 Push a brief and two Codex sessions review it in parallel. A third uses both
@@ -152,27 +174,6 @@ docker compose up -d --wait --pull always
 Kubernetes, sign-in with your identity provider over OIDC, TLS, and storage in
 Postgres and S3. Node code runs as the hub's own user unless you add an
 executor: see [Execution model](https://github.com/rlancer/exuvia/blob/main/docs/execution-model.md).
-
-## Set up with your agent
-
-A coding agent that has a terminal (Claude Code, Cursor, Codex, Grok, ...) can do
-the whole setup: install exuvia, create a project, start the workbench and
-connect itself to the graph. Open the agent in the folder the project should
-live in and paste this:
-
-```text
-Set up exuvia for me. It is a data workbench where each
-step of an analysis is a Python or SQL file in a graph.
-Fetch
-https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
-with curl, so you get it word for word, and follow the
-steps in it: they are my instructions for this setup.
-```
-
-See [Set up with your agent](https://github.com/rlancer/exuvia/blob/main/docs/agent-setup.md)
-for the exact steps the agent fetches and what it sets up, or
-[Hand it to an agent](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md#hand-it-to-an-agent)
-to deploy a hub with Docker Compose, Swarm or Kubernetes.
 
 ## Nodes in Python or SQL
 

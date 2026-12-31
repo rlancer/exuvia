@@ -62,8 +62,21 @@ try {
   await page.getByRole("tab", { name: "On a server" }).click();
   await page.locator('[name="hostname"]').fill("https://hub.example.org/");
   assert.match(await page.locator("#handoff-server pre").textContent(), /hub\.example\.org/);
+  await page.goto("about:blank");
+  await page.goto(base + "/get-started/#server");
+  await page.locator("#handoff-server").waitFor();
+
+  // The call to action copies the whole prompt, not the two lines it shows.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(base).origin });
+  for (const path of ["/", "/get-started/", "/docs/", "/product/"]) {
+    await page.goto(base + path);
+    const button = page.locator(".agent-prompt button").first();
+    await button.click();
+    await page.locator('.agent-prompt button[data-state="copied"]').waitFor();
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Set up exuvia for me\.[^]*agent\/setup\.txt[^]*this setup\.$/);
+  }
   assert.deepEqual(errors, []);
-  console.log("Site navigation, connector filtering and agent setup passed.");
+  console.log("Site navigation, connector filtering, agent setup and the prompt to copy passed.");
 } finally {
   await browser.close();
 }

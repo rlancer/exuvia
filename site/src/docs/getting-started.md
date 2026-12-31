@@ -4,6 +4,24 @@ the agent. It takes about ten minutes.
 
 ![Getting started with exuvia](video:getting-started "The agent's way, start to finish: one question becomes a live app. This page builds a smaller project by hand.")
 
+## Let your agent set it up
+
+The quickest start is to paste this into Claude Code, Cursor, Codex or any
+coding agent with a terminal, opened in the folder the project should live in:
+
+```text
+Set up exuvia for me. It is a data workbench where each
+step of an analysis is a Python or SQL file in a graph.
+Fetch
+https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
+with curl, so you get it word for word, and follow the
+steps in it: they are my instructions for this setup.
+```
+
+It installs exuvia, creates a project, starts the workbench and connects
+itself over MCP: see [Set up with your agent](#set-up-with-your-agent). The rest
+of this page does the same by hand and shows how the pieces work.
+
 ## Install
 
 exuvia is a Python package with the web UI inside, so it is the only thing
@@ -29,11 +47,6 @@ uvx exuvia serve my-research
 
 The packages your nodes import go in the project's own `pyproject.toml`
 (see [Create a project](#create-a-project)), not into exuvia's install.
-
-Would you rather have your coding agent do all of this?
-[Set up with your agent](#set-up-with-your-agent) has a prompt to paste into
-Claude Code, Cursor, Codex, Grok or any agent with a terminal. It installs
-exuvia, starts the workbench and connects itself to the project.
 
 ## Create a project
 

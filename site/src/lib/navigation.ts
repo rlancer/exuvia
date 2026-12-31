@@ -51,7 +51,7 @@ export const menus: Menu[] = [
     links: [
       ["Video tutorials", "/docs/videos/"],
       ["Compare exuvia", "/compare/"],
-      ["Set up with an agent", "/get-started/#agent-setup"],
+      ["Set up with your agent", "/get-started/#agent-setup"],
       ["Changelog", "/changelog/"],
       ["About exuvia", "/about/"],
       ["Built on", "/built-on/"],
