@@ -20,7 +20,8 @@ import path from "node:path";
 const DOCS = "exuvia.run/docs/agent-setup";
 const APP = "http://127.0.0.1:7420/";
 
-// The prompt as the README has it, word for word.
+// The prompt that fetches from GitHub, as the narration says: docs/agent-setup.md has it word for
+// word, under "If your network blocks exuvia.run".
 const SETUP = `Set up exuvia for me. Fetch
 https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
 with curl, so you get it word for word, and follow the

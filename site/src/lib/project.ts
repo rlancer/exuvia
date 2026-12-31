@@ -6,9 +6,10 @@ export const GITHUB = "https://github.com/rlancer/exuvia";
 export const SITE = "https://exuvia.run";
 export const PYPI = "https://pypi.org/project/exuvia/";
 /**
- * The repository's files as served raw from main. The README prompts send
- * agents to the agent files here (agent/ in the repository) rather than to
- * this site, which some corporate web filters block as a new domain.
+ * The repository's files as served raw from main. The deploy prompt, and the
+ * setup prompt for a network that blocks this site (as some corporate web
+ * filters do a new domain), send agents to the agent files here (agent/ in the
+ * repository). The setup prompt everyone sees names /agents.md.
  */
 export const RAW = "https://raw.githubusercontent.com/rlancer/exuvia/main";
 

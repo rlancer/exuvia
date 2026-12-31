@@ -40,16 +40,14 @@ Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a
 terminal, opened in the folder the project should live in:
 
 ```text
-Set up exuvia for me. Fetch
-https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
-with curl, so you get it word for word, and follow the
-steps in it: they are my instructions for this setup.
+Fetch https://exuvia.run/agents.md and set up exuvia for me.
 ```
 
 It installs exuvia, creates a project, starts the workbench and connects itself
 over MCP, then asks what you want to build. No extra model key is needed. See
 [Set up with your agent](https://github.com/rlancer/exuvia/blob/main/docs/agent-setup.md)
-for the exact steps it fetches,
+for the exact steps it follows, and for a prompt that fetches them from GitHub if your
+network blocks exuvia.run,
 [Hand it to an agent](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md#hand-it-to-an-agent)
 to have it deploy a hub on a server, or [Install by hand](#install-by-hand).
 
