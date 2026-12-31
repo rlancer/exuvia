@@ -43,6 +43,7 @@ check(data.answers === 150 && data.on_the_page === 150, "every quote on its page
 check(states.Oregon.cure_days.value === "none", "Oregon's rule has expired");
 
 // ---- drawing
+const mark = new Image(); mark.src = "/video/assets/exuvia-mark.svg";
 const canvas = document.getElementById("c") as HTMLCanvasElement, g = canvas.getContext("2d")!;
 const DPR = devicePixelRatio || 1;
 canvas.width = W * DPR; canvas.height = H * DPR;
@@ -308,53 +309,63 @@ async function drawStop(t: number) {
   source("A real run of the review with ten states, stopped and started again. The waiting is cut.", at(t, s.start + 0.5));
 }
 
-// ---- 10. the score
+// ---- 11. what the graph buys
 function drawScore(t: number) {
-  const s = scenes.score, no = said("score", "No."), n98 = said("score", "Ninety-eight"), cost = said("score", "And it cost");
-  title("Was it more accurate?", t, s.start);
-  text("No", 960, 240, 120, { f: SERIF, w: 400, c: C.mark, a: at(t, no, 0.25) });
-  const col = [760, 1160, 1560], y = (i: number) => 420 + i * 125, h = at(t, no + 0.2);
-  ["One agent", "Again", "The graph"].forEach((c, i) => text(c, col[i], 340, 34, { c: i === 2 ? C.law : C.muted, w: 600, a: h }));
-  const table: [string, string[], number][] = [["Right, of 98", ["98", "97", "98"], n98], ["Cost", ["$0.29", "$0.39", "about $5"], cost], ["Quotes checked by code", ["none", "none", "150 of 150"], cost + 1.3], ["Stopped halfway", ["starts over", "starts over", "goes on"], cost + 1.6]];
-  table.forEach(([name, cells, t0], i) => {
-    const a = at(t, t0 - 0.1);
-    box(130, y(i) - 58, 1660, 2, C.line, a, 0); text(name, 150, y(i), 36, { al: "left", c: C.soft, a });
-    cells.forEach((v, j) => text(v, col[j], y(i), v.length > 9 ? 40 : 54, { w: 700, c: j === 2 ? C.law : C.text, a }));
+  const s = scenes.score, score = said("score", "Not a better"), both = said("score", "Both got"), more = said("score", "and the graph cost"), get = said("score", "What you get");
+  const wins = [said("score", "check,"), said("score", "correct,"), said("score", "run again")];
+  title("What does the graph buy you?", t, s.start);
+  // The score and the price first, large; then they make room for what the money is for.
+  const k = ease((t - get + 0.35) / 0.7), y1 = mix(400, 800, k), y2 = mix(590, 905, k), big = mix(76, 46, k), small = mix(40, 32, k);
+  const h = at(t, both - 0.2);
+  text("One agent", 1000, y1 - mix(110, 62, k), 32, { c: C.muted, w: 600, a: h }); text("The graph", 1500, y1 - mix(110, 62, k), 32, { c: C.law, w: 600, a: h });
+  text("Right", 200, y1, small, { al: "left", c: C.soft, a: at(t, score) });
+  text("98 of 98", 1000, y1, big, { w: 700, a: h }); text("98 of 98", 1500, y1, big, { w: 700, a: h });
+  const c = at(t, more);
+  box(200, (y1 + y2) / 2, 1520, 2, C.line, c, 0);
+  text("Cost", 200, y2, small, { al: "left", c: C.soft, a: c }); text("$0.29", 1000, y2, big, { w: 700, a: c }); text("about $5", 1500, y2, big, { w: 700, a: c });
+  const cards = [["Check", "150 of 150 quotes", "found on their page by code"], ["Correct", "What you type in", "stands in every later run"], ["Run again", "It says what changed,", "and goes on if it's stopped"]];
+  cards.forEach(([head, a, b], i) => {
+    const q = out((t - wins[i] + 0.15) / 0.45), x = 130 + i * 567;
+    box(x, 210 + (1 - q) * 30, 527, 420, C.band, q, 18); edge(x, 210 + (1 - q) * 30, 527, 420, C.law, q, 18, 3);
+    text(head, x + 263, 330 + (1 - q) * 30, 76, { f: SERIF, w: 400, c: C.mark, a: q });
+    text(a, x + 263, 460 + (1 - q) * 30, 36, { w: 600, a: q }); text(b, x + 263, 516 + (1 - q) * 30, 32, { c: C.soft, a: q });
   });
-  source("One question, one day: a test, not a benchmark. The graph's figures come from several runs, and two models did its reviewing. December 2026.", at(t, cost));
+  source("A second try with one agent got 97, for $0.39. One question, one day: a test, not a benchmark. The graph's cost comes from several runs. December 2026.", at(t, more));
 }
 
-// ---- 11. the limits
+// ---- 10. the limits
 function drawLimits(t: number) {
-  const s = scenes.limits, old = said("limits", "The page can"), only = said("limits", "And the graph");
-  title("What it doesn't do", t, s.start);
-  const a = at(t, s.start + 0.2), age = at(t, old, 1.0);
-  sheet(150, 230, 760, "a page, some years ago", "The attorney general shall give a business 30 days to fix a violation.", { a, lit: clamp((t - s.start - 0.4) / 1.0), size: 42 });
+  const s = scenes.limits, old = said("limits", "A page can"), only = said("limits", "And the graph");
+  title("What it can't promise", t, s.start);
+  const a = at(t, s.start + 0.1), age = at(t, old + 0.3, 0.6);
+  sheet(150, 230, 760, "a page, some years ago", "The attorney general shall give a business 30 days to fix a violation.", { a, lit: clamp((t - s.start - 0.3) / 0.8), size: 42 });
   text("✓ the sentence is there", 150, 610, 38, { al: "left", w: 650, c: C.good, a });
   text("✕ the law has changed since", 150, 680, 38, { al: "left", w: 650, c: C.bad, a: age });
   const o = at(t, only);
-  ["When did it start?", "Whom does it cover?", "How long to fix a violation?"].forEach((q, i) => { const b = o * at(t, only + 0.1 + i * 0.2); edge(1040, 250 + i * 120, 720, 92, C.law, b, 14); text(q, 1080, 298 + i * 120, 36, { al: "left", a: b }); });
-  const d = at(t, only + 1.4);
+  ["When did it start?", "Whom does it cover?", "How long to fix a violation?"].forEach((q, i) => { const b = o * at(t, only + 0.1 + i * 0.12); edge(1040, 250 + i * 120, 720, 92, C.law, b, 14); text(q, 1080, 298 + i * 120, 36, { al: "left", a: b }); });
+  const d = at(t, only + 0.9);
   g.setLineDash([10, 10]); edge(1040, 610, 720, 92, C.muted, d, 14); g.setLineDash([]); text("Anything you didn't think to ask", 1080, 658, 36, { al: "left", c: C.muted, a: d });
 }
 
 // ---- 12. the rule
 function drawRule(t: number) {
-  const s = scenes.rule, once = said("rule", "Asking once"), one = said("rule", "Use one"), month = said("rule", "Asking every"), who = said("rule", "for people"), build = said("rule", "Build the");
+  const s = scenes.rule, once = said("rule", "one quick"), one = said("rule", "One agent"), keep = said("rule", "Answers you'll"), who = said("rule", "and have to"), build = said("rule", "what the graph"), both = said("rule", "And exuvia");
   title("Which to use", t, s.start);
   const half = (x: number, q: string, sub: string, ans: string, a: number, b: number, c: string, n: number) => {
-    edge(x, 220, 800, 700, C.line, a, 18); text(q, x + 400, 310, 54, { f: SERIF, w: 400, a }); text(sub, x + 400, 384, 32, { c: C.soft, a: n });
-    box(x + 120, 760, 560, 100, c, b, 50); text(ans, x + 400, 811, 46, { w: 700, c: C.bg, a: b });
+    edge(x, 190, 800, 610, C.line, a, 18); text(q, x + 400, 275, 54, { f: SERIF, w: 400, a }); text(sub, x + 400, 348, 32, { c: C.soft, a: n });
+    box(x + 120, 660, 560, 96, c, b, 48); text(ans, x + 400, 709, 46, { w: 700, c: C.bg, a: b });
   };
-  const a = at(t, once - 0.1), b = at(t, month - 0.1);
-  half(130, "Asking once", "a question, an answer", "One agent", a, at(t, one), C.mark, a);
-  half(990, "Asking every month", "for people who'll check", "A graph", b, at(t, build), C.law, at(t, who - 0.1));
-  box(500, 540, 60, 60, C.mark, a, 30);
-  for (let i = 0; i < 12; i++) box(1390 - 165 + (i % 6) * 58, 510 + Math.floor(i / 6) * 58, 40, 40, C.law, b * out((t - month - i * 0.06) / 0.3), 8);
+  const a = at(t, once - 0.1), b = at(t, keep - 0.1);
+  half(130, "One quick answer", "a question, once", "One agent", a, at(t, one), C.mark, a);
+  half(990, "Answers you'll keep", "and have to defend", "A graph", b, at(t, build), C.law, at(t, who - 0.1));
+  box(500, 465, 60, 60, C.mark, a, 30);
+  for (let i = 0; i < 12; i++) box(1390 - 165 + (i % 6) * 58, 440 + Math.floor(i / 6) * 58, 40, 40, C.law, b * out((t - keep - i * 0.06) / 0.3), 8);
+  const e = at(t, both);
+  alpha(e); if (e > 0) g.drawImage(mark, 690, 850, 92, 92);
+  text("exuvia runs both", 806, 898, 56, { al: "left", w: 700, a: e });
 }
 
 // ---- 13. where it is
-const mark = new Image(); mark.src = "/video/assets/exuvia-mark.svg";
 async function drawEnd(t: number) {
   const s = scenes.end, link = said("end", "The link's"), go = said("end", "go to exuvia");
   const a = at(t, s.start + 0.1) * (1 - at(t, go - 0.5, 0.4));

@@ -41,7 +41,7 @@ export function Made() {
   return (
     <section className="made" id="made">
       <h2>How it was made</h2>
-      <Film id="Ffewpr4bDCU" title="Watch: one agent, or a graph?" length="2:02" />
+      <Film id="RysbMaHEcAk" title="Watch: one agent, or a graph?" length="2:11" />
       <p>
         This is deep research as a graph: an exuvia project of six small files. To refresh it, run it again. A run that is stopped halfway keeps
         the states it has finished.
@@ -63,8 +63,8 @@ export function Made() {
         </tbody>
       </table>
       <p>
-        If you ask once, use one agent. The graph is for questions that come back, with somebody who has to stand behind the answers. A checked quote
-        is not proof either: the page itself can be out of date.
+        So for one quick answer, use one agent, which exuvia runs too. The graph is for answers you keep and have to defend: each can be checked
+        and corrected, and the next run says what changed. A checked quote is not proof, though: the page itself can be out of date.
       </p>
       <p className="ways">
         {!IN_WORKBENCH && <a className="first" href={WORKBENCH}>Open the workbench</a>}
