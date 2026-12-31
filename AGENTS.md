@@ -83,26 +83,35 @@ one.
   CI is green, the version it released and whether PyPI and GHCR both have
   it, what you tested and what you did not.
 
-## File an issue for anything you run into
+## Fix what is small, file the rest
 
 Every session that touches exuvia, whether it is changing exuvia or only
 using it (building a project on it, running its CLI, its MCP tools or its
-workbench, deploying it), files what it runs into as an issue on
-`rlancer/exuvia`. A problem that only reaches the session's final report is
-lost when the session ends.
+workbench, deploying it), deals with what it runs into: it fixes what is
+small, and files the rest as an issue on `rlancer/exuvia`. A problem that only
+reaches the session's final report is lost when the session ends.
 
 - **What counts.** Anything wrong with exuvia that is not the task at hand:
   a bug, a crash, a command or tool that fails on valid input, a flaky or
   slow test, a CI or release workflow misbehaving, a doc, error message or
   instruction (this file included) that is wrong, unclear or out of date, a
   rough edge in the UI, a missing feature you needed and worked around.
-  When in doubt, file it.
-- **Don't ask first**, and don't widen your PR to fix it: file it and carry
-  on with your task. A problem you fix inside your own PR needs no issue.
-- **Search before you open one**:
-  `gh api -X GET search/issues -f q='repo:rlancer/exuvia is:issue is:open <terms>'`.
-  If it is already there, add a comment with what you saw instead of a
-  duplicate.
+- **Fix it in this session, without asking first, when it is small**: the
+  cause is clear, the fix is a few lines, and a test or a check shows that it
+  works. A fix you ship needs no issue. If there is one already, name it in the
+  PR ("Fixes #123").
+- **In a PR of its own**, not in your task's, unless it is in lines your task
+  changes anyway. A merge that changes the package is a release: put a
+  session's small fixes to the package in one PR, not one each. Your task
+  comes first: make the fix when it blocks you, or once the task's PR is open.
+- **File an issue, also without asking, for what you can't fix here**, and say
+  in it why: it is large, its cause is not clear, it needs the owner's
+  decision (a product behaviour, a default, anything in the sign-in), or your
+  session can't push to this repo. When in doubt whether it is small, file it.
+- **Search before you do either**, issues and open PRs at once:
+  `gh api -X GET search/issues -f q='repo:rlancer/exuvia is:open <terms>'`.
+  If a PR is already fixing it, leave it to that one. If there is an issue
+  you won't fix, add a comment with what you saw instead of a duplicate.
 - **Open it** with
   `gh api repos/rlancer/exuvia/issues -f title='<the problem>' -f body='<details>'`
   (add `-f 'labels[]=bug'`, `enhancement` or `documentation` where one
@@ -116,12 +125,11 @@ lost when the session ends.
   around the sign-in, a credential that reaches code it should not, a
   hole in the sandbox goes to the owner in your final message, not into an
   issue, a PR description or a commit message.
-- **Report** the issues you opened or commented on, with their links, when
-  you finish.
+- **Report** the fixes you made and the issues you opened or commented on,
+  with their links, when you finish.
 - **In a round of issue fixes** (`/fix-issues`,
-  `.claude/commands/fix-issues.md`) the rule is stricter: what is small is
-  fixed in the round, not filed, and only what was seen to happen and is
-  too large for the round becomes an issue. The round ends with fewer open
+  `.claude/commands/fix-issues.md`) the rule is stricter: only what was
+  seen to happen and is too large for the round becomes an issue. The round ends with fewer open
   issues than it began with.
 
 ## What the owner has decided

@@ -1256,9 +1256,17 @@ section.dark .note {
   .filters {
     grid-template-columns: 1fr 1fr;
   }
-  .site .own,
-  .slop .site button {
+  .site {
+    justify-content: space-between;
+    gap: 4px 8px;
+    font-size: 13px;
+  }
+  .site .brand span,
+  .site .project svg {
     display: none;
+  }
+  .site .project {
+    padding: 4px 9px;
   }
   .slop nav .name {
     gap: 7px;

@@ -4,7 +4,9 @@ Some data arrives a little at a time: a closing price a day, a reading an
 hour. Returning the whole history from every run refetches it and stores a
 new full copy each time; one output per `as_of` stores each day once but
 gives downstream nodes only that day. A **partitioned** node keeps one
-output that each run adds to:
+output that each run adds to. The live
+[What could go wrong](https://exuvia.run/demos/sec-research/) keeps 144 annual reports
+this way, and fetches only the new ones:
 
 ```python
 @exuvia.node(partition_by="date", schedule="0 17 * * 1-5")

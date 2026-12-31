@@ -317,39 +317,41 @@ export default function App() {
       </div>
 
       <header className={away && explore === null && chapter !== "made" ? "away" : undefined}>
-        <div className="site">
-          <a className="brand" href="https://exuvia.run/">
-            <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
-              {MARK.map(([d, tone]) => (
-                <path key={d} d={d} fill={tone} stroke={tone} />
-              ))}
-            </svg>
-            <span>exuvia</span>
-          </a>
-          {!IN_WORKBENCH && (
-            <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                <circle cx="3.5" cy="4.5" r="2" />
-                <circle cx="3.5" cy="11.5" r="2" />
-                <circle cx="12.5" cy="8" r="2" />
-                <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+        {IN_WORKBENCH ? <span /> : (
+          <div className="site">
+            <a className="brand" href="https://exuvia.run/">
+              <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
+                {MARK.map(([d, tone]) => (
+                  <path key={d} d={d} fill={tone} stroke={tone} />
+                ))}
               </svg>
-              Workbench
+              <span>exuvia</span>
             </a>
-          )}
-          {s && explore === null && (
-            <a
-              href="#made"
-              onClick={(e) => {
-                e.preventDefault();
-                document.getElementById("made")?.scrollIntoView();
-              }}
-            >
-              How it was made
-            </a>
-          )}
-          <a href="https://exuvia.run/examples/satellites/">Build your own</a>
-        </div>
+            <div className="leads">
+              <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                  <circle cx="3.5" cy="4.5" r="2" />
+                  <circle cx="3.5" cy="11.5" r="2" />
+                  <circle cx="12.5" cy="8" r="2" />
+                  <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+                </svg>
+                Workbench
+              </a>
+              {s && explore === null && (
+                <a
+                  href="#made"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    document.getElementById("made")?.scrollIntoView();
+                  }}
+                >
+                  How it was made
+                </a>
+              )}
+              <a href="https://exuvia.run/examples/satellites/">Build your own</a>
+            </div>
+          </div>
+        )}
         {engine && (
           <button className="solid" onClick={() => link(explore !== null ? null : FIRST_SHOWN)}>
             {explore !== null ? "Back to the story" : "Explore the sky"}
@@ -490,7 +492,9 @@ export default function App() {
                 </a>
               )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/satellites">Read the source</a>
+              <a href="https://exuvia.run/docs/data-sources/">Connect your own data</a>
               <a href="https://exuvia.run/docs/deploy-free/">Publish one like it</a>
+              <a href="https://exuvia.run/examples/satellites/">Build your own</a>
             </p>
             <h3>What is measured, and what is drawn in</h3>
             <p className="quiet">
