@@ -2,7 +2,9 @@
  * The project behind the film, filmed: the workbench and the page. Each part writes shots/<part> (not in git),
  * pictures and a states.json with where things were, which film/film.ts reads. README.md says how to make the projects.
  *
- *   node help/privacy-laws/capture.mjs run <url>        a copy that has not run yet: its graph, running
+ *   node help/privacy-laws/capture.mjs intro <url> <folder>   a copy of examples/quakes that has not run: what a box is
+ *   node help/privacy-laws/capture.mjs build <url>         a folder with no nodes yet, and a key: the agent is asked, and writes the boxes. IT PAYS FOR MODEL CALLS
+ *   node help/privacy-laws/capture.mjs research <url>   the first copy below, after its run: the list, the researcher's code and its answers
  *   node help/privacy-laws/capture.mjs quotes <url>     the first copy again: the code that checks a quote, and the quotes it checked
  *   node help/privacy-laws/capture.mjs verdicts <url>   the copy with the planted rule: what the reviewer said
  *   node help/privacy-laws/capture.mjs correct <url>    the same copy: somebody corrects the planted rule (it can be done once)
@@ -16,8 +18,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch } from "../../tools/browser.mjs";
 
-const PARTS = ["run", "quotes", "verdicts", "correct", "post", "stop", "log", "page"];
-const [part, address] = process.argv.slice(2);
+const PARTS = ["intro", "build", "research", "quotes", "answers", "verdicts", "correct", "post", "stop", "log", "page"];
+const [part, address, folder] = process.argv.slice(2);
 if (!PARTS.includes(part) || !address) {
   console.error(`usage: node help/privacy-laws/capture.mjs ${PARTS.join("|")} <address>`);
   process.exit(2);
@@ -27,7 +29,7 @@ const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "shots", par
 fs.rmSync(dir, { recursive: true, force: true });
 fs.mkdirSync(dir, { recursive: true });
 // The whole browser is told the scale: the page is in a frame, which otherwise lays itself out at a third of the width.
-const SCALE = part === "run" ? 6 : 3;
+const SCALE = 3;
 const browser = await launch({ args: [`--force-device-scale-factor=${SCALE}`] });
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: SCALE, colorScheme: "light", locale: "en-US" });
 await context.addInitScript(() => localStorage.setItem("exuvia-theme", "light"));
@@ -52,29 +54,123 @@ async function watch(name, clip, text, done, limit = 600000) {
     await page.waitForTimeout(60);
   }
 }
+const tab = (name) => page.getByRole("tablist", { name: /code, data, runs/ }).getByRole("tab", { name: new RegExp(`^${name}`) });
 /** The panel at the right, where a node's code and runs are. */
 const PANEL = { x: 757, y: 84, width: 483, height: 300 };
 
-if (part === "run") {
-  await page.goto(source);
-  await node("matrix").waitFor();
-  for (const name of ["Collapse the side panel", "Collapse the inspector", "Fit View"]) {
-    await press(name);
-    await page.waitForTimeout(500);
-  }
-  await page.waitForTimeout(800);
-  const clip = { x: 400, y: 85, width: 400, height: 610 };
-  await page.getByRole("button", { name: /Run stale/ }).first().click();
-  const activity = page.getByRole("button", { name: "Close Activity" });
-  states.frames = await watch("run", clip, () => page.locator(".react-flow__node").evaluateAll((all) => all.map((n) => `${n.dataset.id} ${/running|queued|fresh|new|stale/.exec(n.innerText.toLowerCase().split("\n").slice(-3).join(" "))?.[0]}`).join("|")),
-    async () => {
-      if (await activity.isVisible().catch(() => false)) await activity.click();
-      return page.getByText("6 fresh").isVisible();
-    });
+const QUESTION = "Research the privacy law of every US state on the web: when does it start, whom does it cover, and how long does a business get to fix a violation? Give each state its own AI researcher, and keep the sentence each answer rests on. Just write the nodes: don't run them yet.";
+/** Whether each box is new, running, stale or fresh. */
+const boxes = () => page.locator(".react-flow__node").evaluateAll((all) => all.map((n) => `${n.dataset.id} ${/running|queued|fresh|new|stale|missing|ready/.exec(n.innerText.toLowerCase().split("\n").slice(-3).join(" "))?.[0]}`).join("|"));
+const CANVAS = { x: 0, y: 84, width: 1240, height: 636 };
+const where = async (clip) => {
   for (const n of await page.locator(".react-flow__node").all()) {
     const b = await n.boundingBox();
     states[await n.getAttribute("data-id")] = [b.x - clip.x, b.y - clip.y, b.width, b.height];
   }
+};
+
+if (part === "intro") {
+  await page.goto(source);
+  await node("strong_quakes").waitFor();
+  for (const name of ["Collapse the side panel", "Collapse the inspector", "Fit View"]) {
+    await press(name);
+    await page.waitForTimeout(500);
+  }
+  await page.waitForTimeout(700);
+  await where(CANVAS);
+  await page.screenshot({ path: path.join(dir, "new.png"), clip: CANVAS });
+  const activity = page.getByRole("button", { name: "Close Activity" });
+  const quiet = async () => { if (await activity.isVisible().catch(() => false)) await activity.click(); };
+  await page.getByRole("button", { name: /Run stale/ }).first().click();
+  states.first = await watch("first", CANVAS, boxes, async () => { await quiet(); return page.getByText("3 fresh").isVisible(); });
+  // One file is changed: only that box, and what is after it, is out of date.
+  const file = path.join(folder, "nodes", "strong_quakes.sql");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("mag >= 5.0", "mag >= 4.5"));
+  await node("strong_quakes").filter({ hasText: "stale" }).waitFor({ timeout: 20000 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(dir, "stale.png"), clip: CANVAS });
+  await page.getByRole("button", { name: /Run stale/ }).first().click();
+  states.second = await watch("second", CANVAS, boxes, async () => { await quiet(); return page.getByText("3 fresh").isVisible(); });
+  await press("Open the inspector");
+  await page.waitForTimeout(600);
+  await node("weekly_earthquakes").click();
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: path.join(dir, "code.png") });
+  await tab("Data").click();
+  await page.waitForTimeout(2000);
+  await page.screenshot({ path: path.join(dir, "data.png") });
+}
+
+if (part === "build") {
+  await page.goto(source);
+  await page.getByRole("heading", { name: "What do you want to build?" }).waitFor();
+  const box = page.getByRole("textbox").first();
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(dir, "ask-000.jpg"), type: "jpeg", quality: 93 });
+  await box.click();
+  const words = QUESTION.split(" ");
+  states.ask = ["ask-000.jpg"];
+  for (let i = 0; i < words.length; i += 2) {
+    await page.keyboard.insertText(`${words.slice(i, i + 2).join(" ")} `);
+    const file = `ask-${String(states.ask.length).padStart(3, "0")}.jpg`;
+    await page.screenshot({ path: path.join(dir, file), type: "jpeg", quality: 93 });
+    states.ask.push(file);
+  }
+  // The agent at work: a picture each time a box appears or changes.
+  await page.keyboard.press("Enter");
+  const stop = page.locator('button[aria-label="Stop"]');
+  await stop.waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1500);
+  states.boxes = [];
+  let last = "", idle = 0;
+  const begun = Date.now();
+  while (idle < 8 && Date.now() - begun < 900000) {
+    idle = (await stop.isVisible().catch(() => false)) ? 0 : idle + 1;
+    const now = await page.locator(".react-flow__node").evaluateAll((all) => all.map((n) => n.dataset.id).sort().join("|")).catch(() => "");
+    if (now !== last) {
+      last = now;
+      await press("Fit View").catch(() => {});
+      await page.waitForTimeout(900);
+      const file = `box-${String(states.boxes.length).padStart(2, "0")}.png`;
+      await page.screenshot({ path: path.join(dir, file) });
+      const spots = {};
+      for (const n of await page.locator(".react-flow__node").all()) { const b = await n.boundingBox(); if (b) spots[await n.getAttribute("data-id")] = [b.x, b.y, b.width, b.height]; }
+      states.boxes.push([+((Date.now() - begun) / 1000).toFixed(1), file, spots]);
+      fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
+    }
+    await page.waitForTimeout(400);
+  }
+  for (const name of ["Collapse the side panel", "Collapse the inspector", "Fit View"]) { await press(name).catch(() => {}); await page.waitForTimeout(500); }
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(dir, "done.png") });
+  states.done = {};
+  for (const n of await page.locator(".react-flow__node").all()) { const b = await n.boundingBox(); if (b) states.done[await n.getAttribute("data-id")] = [b.x, b.y, b.width, b.height]; }
+}
+
+if (part === "research") {
+  await page.goto(source);
+  await node("findings").waitFor();
+  await press("Collapse the side panel");
+  await node("states").click();
+  await page.waitForTimeout(700);
+  await tab("Data").click();
+  await page.waitForTimeout(1800);
+  await page.screenshot({ path: path.join(dir, "list.png") });
+  await node("findings").click();
+  await tab("Code").click();
+  await page.waitForTimeout(900);
+  const line = page.getByText("run = llm.run_tools(", { exact: false }).first();
+  await page.mouse.move(980, 480);
+  for (let i = 0; i < 120; i++) {
+    const b = (await line.count()) ? await line.boundingBox({ timeout: 500 }).catch(() => null) : null;
+    if (b && b.y < 330) break;
+    await page.mouse.wheel(0, 60);
+    await page.waitForTimeout(40);
+  }
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(dir, "code-llm.png") });
+  const at = await line.boundingBox();
+  states.model = [at.x, at.y, at.width, at.height];
 }
 
 if (part === "quotes") {
@@ -100,6 +196,7 @@ if (part === "quotes") {
 }
 
 const QUERIES = {
+  answers: "select state, value as starts, quote\nfrom findings\nwhere field = 'effective_date' and value <> 'no law'\norder by value",
   quotes: "select state, value, quote, quote_check\nfrom findings\nwhere field = 'cure_days' and value not in ('none', 'no law')\norder by state",
   verdicts: "select state, value, verdict, better_value, why\nfrom judged\nwhere field = 'cure_days' and value <> 'no law' and verdict <> 'cannot tell'\norder by verdict = 'wrong' desc, state",
 };

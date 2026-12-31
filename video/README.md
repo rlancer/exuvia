@@ -421,16 +421,19 @@ python tools/audio.py --script help/inflation-forecast/script.json
 node tools/render.mjs --film inflation-forecast --workers 4 --poster
 ```
 
-### One agent or a graph: `privacy-laws`
+### How to do deep research: `privacy-laws`
 
-`help/privacy-laws` asks when deep research should be a graph, with `examples/privacy_laws`. It is one
-canvas like the film above, and about a third of it is the real workbench and page. `data.py` takes the answers from the
-example, and the film stops with an error when a spoken number no longer matches. The figures of the comparison are the
-README's of the example: check them there. It needs the font P052 (`apt install fonts-urw-base35`).
+`help/privacy-laws` says what exuvia is, then how to do deep research with it and when a single agent is enough, with
+`examples/privacy_laws`. It is one canvas like the film above, with the real workbench, agent and page in it. `data.py`
+takes the answers from the example. The costs that are spoken are the example's README's: check them there. It needs the
+font P052 (`apt install fonts-urw-base35`).
 
-Each part is filmed from a copy of the project, so make four. What was prepared for the camera is said on screen:
+Each part is filmed from a project of its own. What was prepared for the camera is said on screen:
 
-- **clean**: a copy that has not run. `run` films its first run, then `quotes` its code and table.
+- **quakes**: a copy of `examples/quakes` that has not run.
+- **empty**: a folder with no nodes, and a key. `build` asks the real agent, which writes the boxes and doesn't run them
+  (about $0.04).
+- **clean**: a copy of `examples/privacy_laws`, after its run.
 - **planted**: in `data/findings.parquet`, Oregon's `cure_days` is `30` with the repealed sentence as its quote, and Oregon
   is taken out of `data/judged.parquet`. Run it with a key: the reviewer has to dispute it (about $0.15).
 - **changed**: a copy that has run, in which the state of the node `changes` says `30` for `Oregon cure_days`. Run `changes`
@@ -440,9 +443,12 @@ Each part is filmed from a copy of the project, so make four. What was prepared 
 
 ```bash
 uv run python video/help/privacy-laws/data.py
-# in video/, each copy served by `exuvia serve`
-node help/privacy-laws/capture.mjs run <clean>
+# in video/, each project served by `exuvia serve`
+node help/privacy-laws/capture.mjs intro <quakes> <its folder>
+node help/privacy-laws/capture.mjs build <empty>
+node help/privacy-laws/capture.mjs research <clean>
 node help/privacy-laws/capture.mjs quotes <clean>
+node help/privacy-laws/capture.mjs answers <clean>
 node help/privacy-laws/capture.mjs verdicts <planted>
 node help/privacy-laws/capture.mjs correct <planted>     # once: it saves the correction
 node help/privacy-laws/capture.mjs post <changed>
@@ -450,7 +456,10 @@ node help/privacy-laws/capture.mjs stop <ten>
 node help/privacy-laws/capture.mjs log <ten>
 node help/privacy-laws/capture.mjs page https://exuvia.run/demos/privacy-laws
 python tools/audio.py --script help/privacy-laws/script.json
-node tools/render.mjs --film privacy-laws --workers 4 --poster
+node tools/render.mjs --film privacy-laws --workers 4
+# the thumbnail is a drawing of its own, not a frame, so no --poster
+node tools/render.mjs --film privacy-laws --stills -1 --dir poster
+ffmpeg -y -i out/help/poster/*.png -vf scale=1280:720 -q:v 2 ../site/src/assets/videos/privacy-laws.jpg
 ```
 
 ### Recording in a container
