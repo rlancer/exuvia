@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import socketserver
 import tempfile
 
@@ -61,6 +62,19 @@ def _fast_serve_forever(self, poll_interval=0.01):
 
 
 socketserver.BaseServer.serve_forever = _fast_serve_forever
+
+# On macOS CI runners, socket.getfqdn() (called by http.server.HTTPServer.server_bind
+# and smtplib.SMTP.__init__) stalls ~35s waiting on reverse DNS for loopback/local host.
+_getfqdn = socket.getfqdn
+
+
+def _fast_getfqdn(name: str = "") -> str:
+    if not name or name in ("0.0.0.0", "127.0.0.1", "localhost", "::", "::1"):
+        return "localhost"
+    return _getfqdn(name)
+
+
+socket.getfqdn = _fast_getfqdn
 
 from exuvia import db as _db  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
 from exuvia import pool  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia

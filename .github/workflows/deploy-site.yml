@@ -338,6 +338,7 @@ jobs:
           }
           export -f answers answers_follow
           # An old address is followed to the page it redirects to.
+          # shellcheck disable=SC2016  # $1 expands in the child bash -c, not here
           printf '%s\n' \
             "$PRODUCTION_URL/docs/getting-started/" \
             "$PRODUCTION_URL/demos/climate-warming/" \
@@ -362,6 +363,7 @@ jobs:
           # A demo's page can be there a moment before the files it names.
           # Check both newly-built and carried-forward hashed assets across all
           # demos and their workbenches in parallel.
+          # shellcheck disable=SC2016  # $1 expands in the child bash -c, not here
           {
             for demo in climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast privacy-laws slopdex; do
               place "$demo"
