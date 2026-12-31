@@ -34,11 +34,9 @@ not draw itself (no vl-convert-python) shows its words (mail.py).
 from __future__ import annotations
 
 import base64
-import contextlib
 import itertools
 import json
 import os
-import threading
 import time
 from importlib import resources
 from typing import Any
@@ -159,6 +157,17 @@ class CDPError(RuntimeError):
     pass
 
 
+def _opening(sock: Any, *args: Any, **kwargs: Any) -> Any:
+    """The connection on ``sock``, whose reads end while it is being opened.
+    websockets gives up on a browser that does not answer, but then waits for
+    its reading thread, and over TLS that one can sit in a read of its own: it
+    would hold the render forever."""
+    from websockets.sync.client import ClientConnection
+
+    sock.settimeout(CONNECT_TIMEOUT)
+    return ClientConnection(sock, *args, **kwargs)
+
+
 class _Browser:
     """One CDP connection, with flat sessions (``sessionId`` on each message)."""
 
@@ -168,26 +177,10 @@ class _Browser:
         from websockets.sync.client import connect
 
         endpoint, addr = _endpoint(url)
-        parts = urlsplit(endpoint)
-        addr = addr or (parts.hostname or "", parts.port or (443 if parts.scheme == "wss" else 80))
-        sock = socket.create_connection(addr, timeout=CONNECT_TIMEOUT)
-        # websockets gives up by itself, but then waits for its reading thread,
-        # and over TLS that one can sit in a read nothing ends: a browser that
-        # did not answer would hold the render forever. So the line is cut.
-        line = sock.dup()
-
-        def cut() -> None:
-            with contextlib.suppress(OSError):  # gone already
-                line.shutdown(socket.SHUT_RDWR)
-
-        timer = threading.Timer(CONNECT_TIMEOUT + 1, cut)
-        timer.daemon = True
-        timer.start()
-        try:
-            self._conn = connect(endpoint, sock=sock, max_size=None, open_timeout=CONNECT_TIMEOUT)
-        finally:
-            timer.cancel()
-            line.close()
+        sock = socket.create_connection(addr, timeout=CONNECT_TIMEOUT) if addr else None
+        self._conn = connect(endpoint, sock=sock, max_size=None, open_timeout=CONNECT_TIMEOUT,
+                             create_connection=_opening, **({} if sock else {"proxy": None}))
+        self._conn.socket.settimeout(None)
         self.ws = self._conn.__enter__()
         self.ids = itertools.count(1)
         self.events: list[dict[str, Any]] = []
