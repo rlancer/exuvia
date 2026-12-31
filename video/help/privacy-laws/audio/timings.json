@@ -1,41 +1,41 @@
 {
  "hook": {
-  "duration": 10.449
+  "duration": 10.58
  },
  "agent": {
-  "duration": 12.434
+  "duration": 12.513
  },
  "again": {
-  "duration": 7.079
+  "duration": 7.158
  },
  "turn": {
-  "duration": 5.669
+  "duration": 5.747
  },
  "graph": {
-  "duration": 10.945
+  "duration": 11.05
  },
  "quote": {
-  "duration": 7.21
+  "duration": 7.131
  },
  "judge": {
-  "duration": 7.68
+  "duration": 7.576
  },
  "correct": {
-  "duration": 7.34
+  "duration": 7.21
  },
  "stop": {
-  "duration": 5.251
- },
- "score": {
-  "duration": 7.445
+  "duration": 5.355
  },
  "limits": {
-  "duration": 7.079
+  "duration": 5.851
+ },
+ "score": {
+  "duration": 14.916
  },
  "rule": {
-  "duration": 7.889
+  "duration": 9.953
  },
  "end": {
-  "duration": 8.124
+  "duration": 7.915
  }
 }
