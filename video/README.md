@@ -402,8 +402,7 @@ market Kalshi, drawn on one canvas by `film/film.ts`, then shows the project tha
 `examples/inflation_forecast`. Every number is that project's (`data.py` writes
 `film/data.json` from a copy that has run), and the film stops with an error when a spoken
 one no longer matches. `capture.mjs` films the real run and the published view. The code
-on screen and the setup prompt at the end are read from their own files, so a change to
-either is in the next render.
+on screen is read from the project's files, so a change to it is in the next render.
 
 It shows real Kalshi data by the owner's decision, for this film only: `kalshi`
 stays on invented data.

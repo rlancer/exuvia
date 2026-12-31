@@ -36,6 +36,6 @@
     {"id": "made", "est": 10, "pad": 0.6, "chapter": "How it was made", "text": "Here's how it was made. We built it in exuvia, with a coding agent. Every box is a small Python or SQL file, and this is the real run."},
     {"id": "code", "est": 10, "pad": 0.7, "text": "This one turns Kalshi's odds into one number. This one scores everybody. Change a file, run it again, and everything after it follows."},
     {"id": "app", "est": 7, "pad": 0.8, "text": "And this is the app on top. Pick a bank, and see every call it made."},
-    {"id": "end", "est": 15, "pad": 3.4, "chapter": "Ask your own question", "text": "Got a question of your own? Copy this prompt. It's at exuvia dot run, and in the description. Paste it into your coding agent. It sets everything up, and then you just ask."}
+    {"id": "end", "est": 15, "pad": 3.4, "chapter": "Ask your own question", "text": "Got a question of your own? Go to exuvia dot run, and copy the prompt. Paste it into your coding agent. It sets everything up, and then you just ask."}
   ]
 }

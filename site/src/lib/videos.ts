@@ -40,7 +40,7 @@ export const VIDEOS = {
   "inflation-forecast": {
     id: "q9RcDAQRSgg",
     title: "Who's best at forecasting inflation: Wall Street or Kalshi?",
-    length: "2:12",
+    length: "2:10",
     summary: "Nearly 400 bank forecasts of US inflation against the prediction market Kalshi, over twenty reports, and how much of the winner's lead is luck. Then the project behind it: ten Python and SQL files, and an app.",
   },
   "getting-started": {
@@ -102,7 +102,7 @@ export const VIDEOS = {
   "ask-why": {
     id: "PGySGUM8OuY",
     title: "Ask your dashboard why",
-    length: "2:12",
+    length: "2:10",
     summary: "A number jumps out, so you ask why. The agent knows which view you are on and what you picked in it, and answers with a chart you can check, in the workbench or beside an app.",
     docs: "agent",
   },
@@ -116,7 +116,7 @@ export const VIDEOS = {
   "project-docs": {
     id: "pz9sH3OY2Ms",
     title: "Project documents",
-    length: "2:12",
+    length: "2:10",
     summary: "Why the project is the way it is, kept next to the code: a README and a plan that link into the graph, a page you write, and one the agent keeps up to date.",
     docs: "documents",
   },

@@ -9,8 +9,6 @@ import states from "../shots/app/states.json";
 import numberPy from "../../../../examples/inflation_forecast/nodes/kalshi_number.py" with { type: "text" };
 // @ts-ignore
 import rankingSql from "../../../../examples/inflation_forecast/nodes/ranking.sql" with { type: "text" };
-// @ts-ignore
-import setup from "../../../../docs/agent-setup.md" with { type: "text" };
 
 const W = 1920, H = 1080;
 const C = { bg: "#05070d", line: "#2d3956", text: "#e8eaf0", soft: "#bcc3d3", muted: "#a3a9b8", bank: "#6f9bff", kalshi: "#4cc38a", miss: "#ffb454", bad: "#ff7a5c" };
@@ -350,23 +348,21 @@ async function drawApp(t: number) {
   source("examples/inflation_forecast, in exuvia’s repository on GitHub.", a);
 }
 
-// ---- 10. the prompt, as the docs, the README and the site give it
+// ---- 10. where to get the prompt
 const mark = new Image(); mark.src = "/video/assets/exuvia-mark.svg";
-const PROMPT = /```text\n([\s\S]*?)\n```/.exec(setup as string)![1].split("\n");
-check(PROMPT[0].startsWith("Set up exuvia for me") && PROMPT.length <= 9, "the setup prompt");
 function drawEnd(t: number) {
-  const s = scenes.end, copy = said("end", "Copy this"), where = said("end", "It's at"), paste = said("end", "Paste it"), a = at(t, s.start + 0.1);
-  text("Ask your own question", 960, 110, 74, { w: 750, f: MONO, a });
-  const b = at(t, s.start + 0.5), x = 290, y = 206, w = 1340, h = 470;
-  alpha(b); g.fillStyle = "#080d1c"; g.beginPath(); g.roundRect(x, y, w, h, 22); g.fill(); g.strokeStyle = C.bank; g.lineWidth = 3; g.stroke();
-  PROMPT.forEach((l, i) => text(l, x + 48, y + 58 + i * 45, 29, { f: MONO, al: "left", a: b }));
-  const press = (t - copy - 0.55) / 0.45, done = press > 0, bx = x + w - 300, by = y + h - 92;
-  bar(bx, by, 256, 62, done ? C.kalshi : C.bank, b, 12);
-  text(done ? "Copied" : "Copy prompt", bx + 128, by + 32, 29, { w: 700, c: "#05070d", a: b });
-  const m = ease((t - copy + 0.4) / 0.85); pointer(mix(1500, bx + 150, m), mix(900, by + 38, m), press, b * (1 - at(t, where + 0.6)));
-  text("Paste it into Claude Code, Cursor, Codex or any agent with a terminal.", 960, 772, 36, { c: C.soft, a: at(t, paste - 0.1) });
-  const c = at(t, where - 0.1); alpha(c); g.drawImage(mark, 782, 838, 84, 84); text("exuvia.run", 890, 882, 58, { al: "left", w: 700, f: MONO, a: c });
-  text("Not affiliated with Kalshi, MNI or any bank. Not investment advice.", 960, 1010, 24, { c: C.muted, a: c });
+  const s = scenes.end, go = said("end", "Go to"), steps = [[said("end", "copy the"), "Copy the prompt"], [said("end", "Paste it"), "Paste it into your agent"], [said("end", "you just"), "Ask your question"]] as const;
+  text("Got a question of your own?", 960, 180, 58, { w: 650, c: C.soft, a: at(t, s.start + 0.1) });
+  const k = out((t - go) / 0.7), a = at(t, go, 0.4), y = mix(460, 430, k);
+  alpha(a); g.drawImage(mark, 372, y - 92, 180, 180);
+  text("exuvia.run", 596, y, 168, { al: "left", w: 750, f: MONO, a });
+  steps.forEach(([when, what], i) => {
+    const x = 340 + i * 620, b = at(t, when - 0.15, 0.4);
+    dot(x, 720, 38, i === 2 ? C.kalshi : C.bank, b); text(String(i + 1), x, 722, 38, { w: 750, f: MONO, c: "#05070d", a: b });
+    text(what, x, 806, 40, { w: 650, a: b });
+  });
+  text("Claude Code, Cursor, Codex or any agent with a terminal", 960, 890, 30, { c: C.muted, a: at(t, steps[1][0] + 0.4) });
+  text("Not affiliated with Kalshi, MNI or any bank. Not investment advice.", 960, 1010, 24, { c: C.muted, a });
 }
 
 const DRAW: Record<string, (t: number) => void | Promise<void>> = { hook: drawHook, question: drawQuestion, odds: drawOdds, race: drawRace, core: (t) => drawRank(t, "core"), headline: (t) => drawRank(t, "headline"), luck: drawLuck, verdict: drawVerdict, made: drawMade, code: drawCode, app: drawApp, end: drawEnd };
