@@ -96,7 +96,7 @@ tree (section 4).
 
 ## 3. What workers notice: fix it, don't file it
 
-This is where a round differs from `AGENTS.md`'s "file it and carry on".
+This is where a round differs from `AGENTS.md`'s "when in doubt, file it".
 In a round, each thing a worker noticed and did not fix goes one of three
 ways, and you choose:
 
