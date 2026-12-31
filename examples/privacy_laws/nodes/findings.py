@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
 import exuvia
-import httpx  # noqa: F401 - here, once: two threads that load it at the same time can fail
 import pandas as pd
 from exuvia import llm, web
 
