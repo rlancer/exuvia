@@ -228,6 +228,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.files_lock = threading.Lock()
         self._slots = asyncio.Semaphore(MAX_PARALLEL)
         self._inflight: dict[tuple[str, str], str] = {}  # (node, params_key) -> run_id
+        self._cascading: list[frozenset[str]] = []  # what cascades will run, until its runs are in _inflight
         self._publishing = 0  # publishes in progress (publishing.py)
         # Every run of it that has not ended, oldest first: a second one can be
         # queued behind the first, and when either ends the other is still in flight.
@@ -2357,10 +2358,20 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # schedule's is: it emails and posts to everyone (timeline.as_trigger).
         context = copy_context()
         context.run(timeline.CASCADE_OF.set, "push")
+        soon = frozenset(targets)
+        self._cascading.append(soon)
+
+        def queued(_: Any) -> None:
+            nonlocal soon
+            if soon:
+                self._cascading.remove(soon)
+                soon = frozenset()
+
         task = self.spawn(
-            self.run(targets, params=params, trigger="cascade", pull_upstream=False, cascade=False, cascade_of=parents),
+            self.run(targets, params=params, trigger="cascade", pull_upstream=False, cascade=False, cascade_of=parents, on_queued=queued),
             context=context,
         )
+        task.add_done_callback(queued)  # nothing to run after all, or it failed before
         return targets, task, up_to_date, running
 
     def _in_flight_covers(

@@ -511,7 +511,9 @@ def state(ws: Workspace, name: str, spec: dict[str, Any]) -> dict[str, Any]:
 def _followed(ws: Workspace, name: str) -> dict[str, bool]:
     """How what runs after the table is doing, for whoever waits to see their edit in it."""
     follows = ws._cascade_set([name]) if name in ws.graph.nodes else set()
-    running = {n for n, _ in list(ws._inflight)}
+    # In this order: a run is in flight before it is no longer about to be.
+    running = set().union(*list(ws._cascading))
+    running |= {n for n, _ in list(ws._inflight)}
     if follows & running:
         return {"updating": True, "behind": False}
     params = ws.resolve_params(None) if follows else {}
