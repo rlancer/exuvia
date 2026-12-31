@@ -118,8 +118,17 @@ const structuredData =
 
       // Copy buttons on code blocks (lib/highlight.ts): the icon becomes a tick,
       // and the note inside the button tells a screen reader what happened.
+      // In a `data-click-copies` element a click on the text is one on its button,
+      // unless the pointer was dragged over it, to select some of it.
+      let down = [0, 0];
+      document.addEventListener("pointerdown", (event) => (down = [event.clientX, event.clientY]));
       document.addEventListener("click", async (event) => {
-        const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-copy]");
+        const target = event.target as HTMLElement;
+        const dragged = event.shiftKey || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 5;
+        const pressed = dragged ? null : target.closest("[data-click-copies] [data-code] pre");
+        const button = pressed
+          ? pressed.closest("[data-code]")!.querySelector<HTMLButtonElement>("[data-copy]")
+          : target.closest<HTMLButtonElement>("[data-copy]");
         if (!button) return;
         const scope = button.closest("[data-code]");
         const text = button.dataset.copy || scope?.querySelector("pre")?.textContent || "";

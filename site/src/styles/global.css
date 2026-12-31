@@ -500,6 +500,15 @@ a:hover > .shot-frame {
 .copy[data-state="copied"] .copy-done {
   display: block;
 }
+/* Text that a click copies too (Base.astro). */
+[data-click-copies] [data-code] pre {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  [data-click-copies] [data-code] pre:hover {
+    background: rgb(111 155 255 / 0.12) !important;
+  }
+}
 /* What happened, for a screen reader; shown only when the copy failed. */
 .copy-note {
   position: absolute;

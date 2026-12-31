@@ -25,7 +25,7 @@ const ways = [
 ];
 ---
 
-<div class="get-started" data-tabs>
+<div class="get-started" data-tabs data-click-copies>
   <div role="tablist" aria-label="Ways to get started">
     {
       ways.map((way, i) => (
@@ -97,6 +97,7 @@ const ways = [
     border: 0;
     border-radius: 0;
     background: none;
+    overflow: visible;
   }
   .code :global(pre) {
     flex: 1;
@@ -105,6 +106,11 @@ const ways = [
     font-size: 0.9rem;
     line-height: 1.5;
     scrollbar-width: none;
+  }
+  /* The light of a hover (global.css) stands a little off the text. */
+  .code :global(pre:hover) {
+    border-radius: 0.1rem;
+    box-shadow: 0 0 0 0.3rem rgb(111 155 255 / 0.12);
   }
   .code :global(.copy) {
     position: static;
