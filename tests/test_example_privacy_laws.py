@@ -27,16 +27,18 @@ EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "privacy_laws"
 # Stand-ins, in lib/ of the copy, for the model and the web: data/web.json has each state's page and what
 # the first model answers from it, and what the second says.
 FAKE = '''
-import json, types
+import json, threading, types
 from pathlib import Path
 from exuvia import llm, web
+
+one_at_a_time = threading.Lock()  # states are asked on threads, and on Windows two appends at once can lose one
 
 def world():
     return json.loads(Path("data/web.json").read_text())
 
 def run_tools(prompt, *, tools, finish, **kw):
     state = prompt.split("State: ")[1].split("\\n")[0].split(".")[0]
-    with open("data/asked.txt", "a") as f:
+    with one_at_a_time, open("data/asked.txt", "a") as f:
         f.write(finish + " " + state + "\\n")
     me = world()[state]
     if finish == "submit" and me.get("down"):
