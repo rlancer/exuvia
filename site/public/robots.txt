@@ -3,5 +3,6 @@ Allow: /
 
 Sitemap: https://exuvia.run/sitemap.xml
 
+# For coding agents: /agents.md has the steps to set exuvia up.
 # For language models: /llms.txt indexes the docs as Markdown, and
 # /llms-full.txt is every docs page in one file.

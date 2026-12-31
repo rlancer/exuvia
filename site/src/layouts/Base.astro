@@ -98,6 +98,7 @@ const structuredData =
     <meta name="twitter:image" content={picture} />
     <meta name="twitter:image:alt" content={card.alt} />
     <link rel="alternate" type="text/plain" href={url("/llms.txt")} title="llms.txt" />
+    <link rel="alternate" type="text/markdown" href={url("/agents.md")} title="Setup for coding agents" />
     {structuredData && <script is:inline type="application/ld+json" set:html={JSON.stringify(structuredData)} />}
     <slot name="head" />
   </head>
