@@ -50,6 +50,11 @@ def compile_demo(folder: Path, entry: str, files: list[str]) -> str:
 OWN_ADDRESS = {"slopdex": "https://slop.exuvia.run"}
 
 
+# Outputs a demo's workbench shows no table of. Kalshi's Developer Agreement limits
+# sharing its API data: its market list and prices stay out, and the page reads neither.
+WITHHELD = {"inflation-forecast": ("kalshi_markets", "kalshi_prices")}
+
+
 def address(slug: str, site: str) -> str:
     return OWN_ADDRESS.get(slug) or f"{site.rstrip('/')}/demos/{slug}"
 
@@ -178,9 +183,26 @@ def carry_forward_assets(
     return result
 
 
+def withhold(workbench: Path, nodes: tuple[str, ...]) -> None:
+    """Take these nodes' tables and their statistics out of a published workbench. Asked for one, the page says
+    that it needs a running exuvia."""
+    path = workbench / "snapshot.json"
+    snapshot = json.loads(path.read_text(encoding="utf-8"))
+    entries = snapshot["entries"]
+    gone = [key for key in entries if re.match(rf"/nodes/(?:{'|'.join(map(re.escape, nodes))})/(?:data|stats)(?:$|[? ])", key)]
+    if missing := [n for n in nodes if f"/nodes/{n}/data" not in gone]:
+        raise ValueError(f"No published output to withhold: {', '.join(missing)}")
+    files = {entries.pop(key)["file"] for key in gone}
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    for name in files - {entry["file"] for entry in entries.values()}:
+        (workbench / name).unlink()
+
+
 def publish(root: Path, name: str, out: Path) -> None:
     workbench = out / "workbench"
     publish_workbench(root, workbench)
+    if nodes := WITHHELD.get(out.name):
+        withhold(workbench, nodes)
     entries = json.loads((workbench / "snapshot.json").read_text(encoding="utf-8"))["entries"]
     ws = Workspace(root)
     for view_name in ws.graph.views:

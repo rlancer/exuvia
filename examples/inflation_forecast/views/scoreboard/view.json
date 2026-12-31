@@ -3,5 +3,6 @@
   "description": "Banks' inflation forecasts against Kalshi's odds, report by report.",
   "runtime": "react",
   "entry": "App.tsx",
+  "card": "card.png",
   "reads": ["ranking", "misses", "draws"]
 }

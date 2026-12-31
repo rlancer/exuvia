@@ -142,6 +142,10 @@ The [NYC Taxi and Limousine Commission](https://www.nyc.gov/site/tlc/about/tlc-t
 
 The [U.S. Securities and Exchange Commission](https://www.sec.gov/search-filings) publishes every annual report in EDGAR. The risk factors in our filings demo come from there. The way its search index is laid out follows [turbopuffer](https://turbopuffer.com/docs/architecture).
 
+### Inflation forecasts
+
+[Kalshi](https://kalshi.com/)’s public market data gives the prediction market’s forecasts. The banks’ are as printed in [MNI](https://www.marketnews.com/)’s previews. The figures as first reported are in the [Cleveland Fed](https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting)’s nowcasting data.
+
 ### Demo typefaces
 
 Omnibus-Type’s [Archivo](https://fonts.google.com/specimen/Archivo) labels the globe. The soccer view pairs their [Saira](https://fonts.google.com/specimen/Saira) with Impallari Type’s [Libre Franklin](https://fonts.google.com/specimen/Libre+Franklin). The satellite view uses [Jost](https://indestructibletype.com/Jost.html) by indestructible type*. [Overpass and Overpass Mono](https://overpassfont.org/) label the taxi map. [FontTools](https://fonttools.readthedocs.io/) trims the fonts to the characters each app needs.
