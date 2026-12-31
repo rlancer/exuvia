@@ -38,7 +38,7 @@ export const VIDEOS = {
     summary: "One number in a live app, traced back through its graph to the Python and SQL files behind it. Then an agent adds to it, each run is kept, and it ships.",
   },
   "inflation-forecast": {
-    id: "q9RcDAQRSgg",
+    id: "tdXf_jkmRy0",
     title: "Who's best at forecasting inflation: Wall Street or Kalshi?",
     length: "2:10",
     summary: "Nearly 400 bank forecasts of US inflation against the prediction market Kalshi, over twenty reports, and how much of the winner's lead is luck. Then the project behind it: ten Python and SQL files, and an app.",
