@@ -34,6 +34,7 @@ on:
       - examples/nyc_taxi/**
       - examples/sec_research/**
       - examples/inflation_forecast/**
+      - examples/privacy_laws/**
       - examples/slopdex/**
       - exuvia/plugins/**
       - exuvia/catalog_plugins/**
@@ -190,7 +191,7 @@ jobs:
           }
           DEMO_STATE="$HOME/.cache/exuvia/demo-runs"
           mkdir -p "$DEMO_STATE"
-          rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi" "$RUNNER_TEMP/sec_research" "$RUNNER_TEMP/inflation_forecast" "$RUNNER_TEMP/slopdex"
+          rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi" "$RUNNER_TEMP/sec_research" "$RUNNER_TEMP/inflation_forecast" "$RUNNER_TEMP/privacy_laws" "$RUNNER_TEMP/slopdex"
           publish_demo() {
             local project="$1" view="$2"
             shift 2
@@ -212,6 +213,10 @@ jobs:
           publish_demo nyc_taxi drawn_by_cabs 30 90
           # Kalshi limits requests without a key: about four minutes when nothing is cached.
           publish_demo inflation_forecast scoreboard 30 90
+          # The answers in the repository: without a key no model is called. Never from the
+          # cache, whose answers would stand over newer ones (tools/keep_answers.py).
+          rm -rf "$DEMO_STATE/privacy_laws"
+          publish_demo privacy_laws state_privacy_laws 30 90
           # Without its search index, which needs a model. The readings of the
           # reports are in the repository; one filed since is left out until
           # tools/keep_readings.py has added it.
@@ -243,7 +248,7 @@ jobs:
         run: |
           uv run --locked --no-dev python scripts/publish_demo.py --carry-forward \
             site/dist/demos "$PRODUCTION_URL" \
-            climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast slopdex
+            climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast privacy-laws slopdex
 
       # The Sloppies have an address of their own (slop/wrangler.jsonc). A
       # preview keeps them under /demos/ instead. They go first, so that the
@@ -274,7 +279,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           echo "Deployed: $PRODUCTION_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/satellites/ · $PRODUCTION_URL/demos/nyc-taxi/ · $PRODUCTION_URL/demos/sec-research/ · $PRODUCTION_URL/demos/inflation-forecast/ · $SLOP_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/satellites/ · $PRODUCTION_URL/demos/nyc-taxi/ · $PRODUCTION_URL/demos/sec-research/ · $PRODUCTION_URL/demos/inflation-forecast/ · $PRODUCTION_URL/demos/privacy-laws/ · $SLOP_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
           # An old address is followed to the page it redirects to.
           for url in \
             "$PRODUCTION_URL/docs/getting-started/" \
@@ -284,6 +289,7 @@ jobs:
             "$PRODUCTION_URL/demos/nyc-taxi/" \
             "$PRODUCTION_URL/demos/sec-research/" \
             "$PRODUCTION_URL/demos/inflation-forecast/" \
+            "$PRODUCTION_URL/demos/privacy-laws/" \
             "$PRODUCTION_URL/demos/slopdex/badge/ai-built.svg" \
             "$SLOP_URL/" \
             "https://auth.exuvia.run/start" \
@@ -308,7 +314,7 @@ jobs:
           }
           # A demo's page can be there a moment before the files it names.
           # Check both newly-built and carried-forward hashed assets.
-          for demo in climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast slopdex; do
+          for demo in climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast privacy-laws slopdex; do
             place "$demo"
             files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "$folder/index.html" "$folder/manifest.json" | sort -u)
             [ -n "$files" ] || { echo "$demo names no files"; exit 1; }
@@ -320,7 +326,7 @@ jobs:
               | xargs -P 16 -I{} bash -c "answers {}"
           done
           # The same for the workbenches, which name some hundreds of files each.
-          for demo in climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast slopdex; do
+          for demo in climate-warming world-soccer satellites nyc-taxi sec-research inflation-forecast privacy-laws slopdex; do
             place "$demo"
             echo "Workbench: $address/workbench/" | tee -a "$GITHUB_STEP_SUMMARY"
             (cd "$folder/workbench" && find . -type f ! -name index.html -printf '%P\n') \

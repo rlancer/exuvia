@@ -350,6 +350,30 @@ def items():
 JPEG = bytes.fromhex("ffd8ffe000104a46494600010100000100010000ffc0000b08027604b00101110000ffd9")  # a header: 1200x630
 
 
+def test_a_table_that_never_had_a_row_and_an_editable_one_publish(tmp_path):
+    root = tmp_path / "p"
+    p = Project(root)
+    p.write_node("news", "import exuvia\nimport pandas as pd\n\n"
+                         "@exuvia.node(partition_by='day')\ndef news():\n    return pd.DataFrame({'day': []})\n", "python")
+    p.write_node("notes", "import exuvia\n\n@exuvia.node(key='id', editable={'id': 'text', 'note': 'text'})\ndef notes():\n    \"\"\"Notes.\"\"\"\n", "python")
+    p.write_view_manifest("board", {"title": "Board", "reads": ["news"], "edits": ["notes"]})
+    p.write_view_file("board", "App.tsx", """import { EditableTable, rows, useEditable, useTable } from "exuvia";
+export default function App() {
+  const news = useTable("news");
+  const notes = useEditable("notes");
+  return <main>{rows(news.data).length}{notes.canEdit && <EditableTable table="notes" />}</main>;
+}
+""")
+    ws = Workspace(root)
+    assert asyncio.run(ws.run(["news"])) and ws.store.runs_for("news")[0]["status"] == "success"
+    out = tmp_path / "dist"
+    publish_view(ws, "board", out, chrome="none")
+    tables = next(iter(json.loads((out / "manifest.json").read_text(encoding="utf-8"))["paramSets"].values()))["tables"]
+    assert tables["news"]["rows"] == 0
+    code = "".join(f.read_text(encoding="utf-8") for f in (out / "assets").glob("*.js"))
+    assert "Editable tables can't be read or changed" in code
+
+
 def _bare_project(root: Path, **manifest) -> Path:
     """A project whose view reads nothing, so nothing has to run."""
     p = Project(root)
@@ -586,7 +610,7 @@ def test_every_demo_on_the_site_has_a_card(monkeypatch):
     repo = Path(__file__).parent.parent
     workflow = (repo / ".github" / "workflows" / "deploy-site.yml").read_text(encoding="utf-8")
     demos = re.findall(r"^ +publish_demo (\w+) (\w+) ", workflow, re.MULTILINE)
-    assert len(demos) == workflow.count("publish_demo ") == 7
+    assert len(demos) == workflow.count("publish_demo ") == 8
     assert 'scripts/publish_demo.py' in workflow and '"site/dist/demos/${project//_/-}"' in workflow
     for example, name in demos:
         # The production address, and only in the build that is given it.

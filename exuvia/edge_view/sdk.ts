@@ -1087,3 +1087,21 @@ export async function action<T = unknown>(
 ): Promise<ActionResult<T>> {
   throw new Error("Project actions are unavailable in a static published view.");
 }
+
+const NO_EDITS = "Editable tables can't be read or changed in a static published view.";
+
+/** Nothing to edit here: `canEdit` is false, by which a view hides its controls, and a change is refused. */
+export function useEditable(_table: string, _options?: Record<string, unknown>) {
+  const refuse = async (..._args: unknown[]): Promise<never> => {
+    throw new Error(NO_EDITS);
+  };
+  return {
+    rows: [] as never[], canEdit: false, loading: false, error: NO_EDITS, saving: 0, updating: false, lastChange: null,
+    save: refuse, add: refuse, saveAll: refuse, clear: refuse, remove: refuse, history: refuse, undo: refuse,
+    undoLast: refuse, applyNow: refuse, reload: () => {},
+  };
+}
+
+export function EditableTable(_props: Record<string, unknown>) {
+  return createElement("p", { role: "note" }, NO_EDITS);
+}

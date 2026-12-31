@@ -11,7 +11,7 @@ takes two free tiers:
   compressed. Requests for static files are free and unlimited, and none of
   them runs any Worker code.
 
-https://exuvia.run/ is deployed this way, with seven apps on it:
+https://exuvia.run/ is deployed this way, with eight apps on it:
 [Every month since 1850](https://exuvia.run/demos/climate-warming/), a 3D globe,
 [Every match since 1872](https://exuvia.run/demos/world-soccer/), 154 years of
 international soccer on one field,
@@ -22,7 +22,9 @@ taxi rides in a city drawn by their GPS spots,
 [What could go wrong](https://exuvia.run/demos/sec-research/), the risks 24 big
 companies have reported to investors since 2021,
 [Wall Street or Kalshi?](https://exuvia.run/demos/inflation-forecast/), banks'
-inflation forecasts scored against a prediction market, and
+inflation forecasts scored against a prediction market,
+[State privacy laws](https://exuvia.run/demos/privacy-laws/), 50 states researched
+by models with the sentence behind each answer, and
 [The Sloppies](https://slop.exuvia.run/), the awards for projects
 made with AI agents on GitHub.
 

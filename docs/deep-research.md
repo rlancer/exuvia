@@ -6,7 +6,8 @@ once. It is a way to do it **again**: the same questions next month, with the
 quote behind each answer checked by code, and a record of what changed.
 
 The [state privacy laws example](https://github.com/rlancer/exuvia/tree/main/examples/privacy_laws)
-is a finished one, with its answers, so it opens without a key.
+is a finished one, with its answers, so it opens without a key
+([see it live](https://exuvia.run/demos/privacy-laws/)).
 
 ## Which to use
 

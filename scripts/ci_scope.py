@@ -59,7 +59,10 @@ EXAMPLE_VIEW_TESTS: dict[str, tuple[str, ...]] = {
         "tests/test_geo.py",
         "tests/test_view_publish.py::test_every_demo_on_the_site_has_a_card",
     ),
-    "privacy_laws": ("tests/test_example_privacy_laws.py",),
+    "privacy_laws": (
+        "tests/test_example_privacy_laws.py",
+        "tests/test_view_publish.py::test_every_demo_on_the_site_has_a_card",
+    ),
     "satellites": (
         "tests/test_example_satellites.py",
         "tests/test_view_publish.py::test_every_demo_on_the_site_has_a_card",

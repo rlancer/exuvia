@@ -1,5 +1,7 @@
 # State privacy laws: research you can rerun and check
 
+> **Live demo:** **[exuvia.run/demos/privacy-laws/](https://exuvia.run/demos/privacy-laws/)**, built on GitHub Actions with `exuvia publish-view` and served as static files with no backend ([how it works](https://exuvia.run/docs/deploy-free/)).
+
 Which US states have a comprehensive consumer privacy law, when each took
 effect, how many consumers' data brings a business under it, and whether a
 business must be given time to fix a violation. Models read the web and fill

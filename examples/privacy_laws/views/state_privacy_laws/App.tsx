@@ -61,6 +61,7 @@ function said(field: Field, value: string | null): string {
 export default function App() {
   const matrix = useTable("matrix");
   const changed = useTable("changes");
+  const { canEdit } = useEditable("corrections", { limit: 1 });
   const [picked, setPicked] = useState("Maryland");
   const answers = useMemo(() => rows<Answer>(matrix.data), [matrix.data]);
   const changes = useMemo(() => rows<Change>(changed.data).reverse(), [changed.data]);
@@ -120,11 +121,11 @@ export default function App() {
         </section>
         <section className="state" aria-label={picked} aria-live="polite">
           <h2>{picked}</h2>
-          {FIELDS.map((f) => <Item key={`${picked}/${f}`} answer={states.get(picked)![f]} />)}
+          {FIELDS.map((f) => <Item key={`${picked}/${f}`} answer={states.get(picked)![f]} canEdit={canEdit} />)}
         </section>
       </div>
 
-      <section>
+      {(changes.length > 0 || canEdit) && <section>
         <h2>What changed</h2>
         {changes.length === 0 ? (
           <p className="muted">Nothing yet. Each run compares its answers with the ones before, and what is different shows here.</p>
@@ -139,7 +140,7 @@ export default function App() {
             ))}
           </ul>
         )}
-      </section>
+      </section>}
 
       <section>
         <h2>Every law, by date</h2>
@@ -165,7 +166,7 @@ export default function App() {
   );
 }
 
-function Item({ answer: a }: { answer: Answer }) {
+function Item({ answer: a, canEdit }: { answer: Answer; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
   const corrected = a.status === "corrected";
   return (
@@ -177,10 +178,10 @@ function Item({ answer: a }: { answer: Answer }) {
       {a.quote && !corrected && <blockquote>{a.quote}</blockquote>}
       <p className="links">
         {a.url && <a href={a.url} target="_blank" rel="noreferrer">{new URL(a.url).hostname.replace(/^www\./, "")}{a.official && !corrected ? " (official)" : ""}</a>}
-        <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Less" : "Reasoning and corrections"}</button>
+        <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Less" : canEdit ? "Reasoning and corrections" : "Reasoning"}</button>
       </p>
       {open && a.why && <p className="why">{a.why}</p>}
-      {open && <Correct answer={a} />}
+      {open && canEdit && <Correct answer={a} />}
     </article>
   );
 }
@@ -190,7 +191,6 @@ function Correct({ answer: a }: { answer: Answer }) {
   const [value, setValue] = useState(a.value ?? "");
   const [source, setSource] = useState("");
   const [problem, setProblem] = useState("");
-  if (!table.canEdit) return null;
   const row = { state: a.state, field: a.field };
   const save = async () => {
     const done = await table.save(row, { value: value.trim().toLowerCase(), source: source.trim() });

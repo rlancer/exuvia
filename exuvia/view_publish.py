@@ -710,6 +710,14 @@ def _export_parquet_artifact(
     return rel, len(raw)
 
 
+def _no_rows() -> bytes:
+    import pyarrow as pa
+
+    sink = pa.BufferOutputStream()
+    pa.ipc.new_stream(sink, pa.schema([])).close()
+    return sink.getvalue().to_pybytes()
+
+
 def _store_table_artifact(
     arrow_bytes: bytes,
     table_format: str,
@@ -1362,9 +1370,12 @@ def publish_view(
                 if kind == "table":
                     if analysis.dynamic_data_calls or node_name in analysis.used_tables:
                         stream = ws.preview_arrow(node_name, limit=None, offset=0, params=resolved)
-                        if stream is None:
+                        if stream is not None:
+                            arrow_bytes = b"".join(stream)
+                        elif run.get("rows") == 0:  # partitioned, and no run has had a row yet: not even its columns are known
+                            arrow_bytes = _no_rows()
+                        else:
                             raise PublishViewError(f"Could not read Arrow output for table node {node_name!r}.")
-                        arrow_bytes = b"".join(stream)
                         ps_tables[node_name] = _store_table_artifact(
                             arrow_bytes, eff_format, inline_limit, data_dir, written_data_files
                         )
