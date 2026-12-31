@@ -12,13 +12,14 @@ from exuvia import llm, web
 
 AT_ONCE = 12
 SPEND = 6.00  # dollars, at most, for one run
+SEARCHES = 4  # for one state: they cost more than the model does
 
 
 @dataclass
 class Verdict:
     field: str
+    why: str  # before the verdict: a model that decides first argues for what it said
     verdict: Literal["supported", "wrong", "cannot tell"]
-    why: str
     better_value: str = ""
 
 
@@ -48,8 +49,8 @@ def judged(findings):
     def judge(state):
         try:
             return state, ask(state, by_state[state], rules, FIELDS)
-        except llm.LLMError as e:
-            print(f"{state}: not judged ({e})")
+        except Exception as e:  # noqa: BLE001 - whatever it is: the others are paid for, and have to be saved
+            print(f"{state}: not judged ({type(e).__name__}: {e})")
             return state, None
 
     with ThreadPoolExecutor(AT_ONCE) as pool:
@@ -70,14 +71,25 @@ def digest(rows):
 
 
 def ask(state, rows, rules, fields):
-    from lib.questions import FINDER, JUDGE
+    from lib.questions import JUDGE, SEARCHER, problem
 
-    reader = web.Reader(model=FINDER)  # the cheap model carries the searches
+    def search(query: str):
+        if len(reader.searches) > SEARCHES:
+            return "No more searches for this state. Decide from what you have, and say so in why."
+        return [{**r, "excerpt": r["excerpt"][:1200]} for r in web.search(query, model=SEARCHER)]
+
+    reader = web.Reader(search=search)
 
     def verdicts(verdicts: list[Verdict]) -> None:
-        """Give one verdict for each field. better_value: the right value, in the same form, when the verdict is wrong."""
+        """Give one verdict for each field. why: first, what the text says and what follows by the meaning given. verdict: whether the value claimed is right today. better_value: the right value, in the same form, when the verdict is wrong."""
         if missing := set(rows["field"]) - {v.field for v in verdicts}:
             raise ValueError(f"no verdict for {', '.join(sorted(missing))}")
+        claimed = dict(zip(rows["field"], rows["value"], strict=True))
+        for v in verdicts:
+            better = v.better_value.strip().lower()
+            if v.verdict == "wrong" and v.field in claimed and (better == claimed[v.field] or problem(v.field, better)):
+                raise ValueError(f"{v.field}: wrong needs a better_value other than {claimed[v.field]}, in the same form. "
+                                 "If the value holds today, it is supported, whatever it was before")
 
     claims = "\n\n".join(
         f"{r.field}: {r.value}\n  meaning: {fields[r.field]}\n  quote ({r.quote_check}): {r.quote}\n  source: {r.url}\n  around it: {r.passage}"
@@ -86,12 +98,16 @@ def ask(state, rows, rules, fields):
     run = llm.run_tools(
         f"State: {state}. Another researcher claims this:\n\n{claims}\n\nTry to refute each value. Does the text support it, by the "
         "meaning given? Has a later amendment, or a date in the act itself, changed it by today? Search for one before you "
-        "decide. Say supported only if you looked and it holds.",
+        "decide. Say supported only if you looked and it holds. "
+        f"You have {SEARCHES} searches. Give your verdicts after three or four rounds of looking.",
         tools={**reader.tools(), "verdicts": verdicts}, finish="verdicts", parallel=4, model=JUDGE, system=rules,
-        max_turns=8, max_tool_errors=8, max_tokens=5000, max_result_chars=6000, timeout=180,
+        max_turns=14, max_tool_errors=8, max_tokens=12000, max_result_chars=6000, timeout=180,
     )
     if run.answer is None:
         raise llm.LLMError(run.stopped)
+    # Without its searches it can't have looked for an amendment. Not judged, so the next run asks again.
+    if (searches := [ok for name, _, _, ok in run.calls if name == "search"]) and not searches[-1]:
+        raise llm.LLMError("its web search failed")
     said = {v["field"]: v for v in run.answer["verdicts"]}
     out = rows.drop(columns=["calls", "pages_read"])
     out["verdict"] = [said[f]["verdict"] for f in out["field"]]

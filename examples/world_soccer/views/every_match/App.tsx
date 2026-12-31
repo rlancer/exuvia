@@ -479,39 +479,41 @@ export default function App() {
       </div>
 
       <header className={away && !explore && chapter !== "made" ? "away" : undefined}>
-        <div className="site">
-          <a className="brand" href="https://exuvia.run/">
-            <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
-              {MARK.map(([d]) => (
-                <path key={d} d={d} fill="currentColor" stroke="#14532d" />
-              ))}
-            </svg>
-            <span>exuvia</span>
-          </a>
-          {!IN_WORKBENCH && (
-            <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                <circle cx="3.5" cy="4.5" r="2" />
-                <circle cx="3.5" cy="11.5" r="2" />
-                <circle cx="12.5" cy="8" r="2" />
-                <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+        {IN_WORKBENCH ? <span /> : (
+          <div className="site">
+            <a className="brand" href="https://exuvia.run/">
+              <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
+                {MARK.map(([d]) => (
+                  <path key={d} d={d} fill="currentColor" stroke="#14532d" />
+                ))}
               </svg>
-              Workbench
+              <span>exuvia</span>
             </a>
-          )}
-          {r && !explore && (
-            <a
-              href="#made"
-              onClick={(e) => {
-                e.preventDefault();
-                document.getElementById("made")?.scrollIntoView();
-              }}
-            >
-              How it was made
-            </a>
-          )}
-          <a href="https://exuvia.run/examples/world-soccer/">Build your own</a>
-        </div>
+            <div className="leads">
+              <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                  <circle cx="3.5" cy="4.5" r="2" />
+                  <circle cx="3.5" cy="11.5" r="2" />
+                  <circle cx="12.5" cy="8" r="2" />
+                  <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+                </svg>
+                Workbench
+              </a>
+              {r && !explore && (
+                <a
+                  href="#made"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    document.getElementById("made")?.scrollIntoView();
+                  }}
+                >
+                  How it was made
+                </a>
+              )}
+              <a href="https://exuvia.run/examples/world-soccer/">Build your own</a>
+            </div>
+          </div>
+        )}
         {engine && (
           <button className="solid" onClick={() => link(explore ? null : [mine, mine === "Mexico" ? "United States" : "Mexico"])}>
             {explore ? "Back to the story" : "Compare teams"}
@@ -627,7 +629,9 @@ export default function App() {
                 </a>
               )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/world_soccer">Read the source</a>
+              <a href="https://exuvia.run/docs/data-sources/">Connect your own data</a>
               <a href="https://exuvia.run/docs/deploy-free/">Publish one like it</a>
+              <a href="https://exuvia.run/examples/world-soccer/">Build your own</a>
             </p>
             <p className="quiet">
               Results: the <a href="https://github.com/martj42/international_results">international results</a> kept by Mart Jürisoo and contributors (CC0), through {dateOf(r.day[r.count - 1])}. Men’s full internationals only, including teams outside FIFA. Teams go by their present names, so Germany includes West Germany and Russia the Soviet Union. The ratings are Elo ratings worked out for this page, with every team starting equal, so they differ from published ones, and they compare teams of one time better than teams of different ones. A match decided on penalties counts as a draw.

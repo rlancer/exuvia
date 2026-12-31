@@ -4,6 +4,7 @@ import exuvia
 import pandas as pd
 
 TRUSTED = ("checked", "corrected")
+COLUMNS = ["seen_on", "state", "field", "before", "after", "status", "url"]
 
 
 @exuvia.node(partition_by="seen_on", key=["seen_on", "state", "field"], merge=True)
@@ -13,6 +14,10 @@ def changes(matrix):
 
     known = exuvia.state()  # {"Ohio threshold": the last value that was checked}
     first = len(known) == 0
+    kept = None
+    if first:  # start from the answers the example comes with, and the changes seen before
+        known.update(came_with())
+        kept = pd.read_parquet("data/changes.parquet")
     today = dt.date.today().isoformat()
     rows = []
     # A disputed or missing answer is not news: it would come and go with the model's mood.
@@ -25,8 +30,17 @@ def changes(matrix):
     if first:
         print(f"the first run: {len(known)} answers to compare the next one with")
     if not rows:
-        return pd.DataFrame(columns=["seen_on", "state", "field", "before", "after", "status", "url"]).astype("string")
+        return kept if first else pd.DataFrame(columns=COLUMNS).astype("string")
     lines = [f"- **{r['state']}**, {LABELS[r['field']].lower()}: {r['before']} → {r['after']}"
              + (" (corrected by hand)" if r["status"] == "corrected" else "") + f" ([source]({r['url']}))" for r in rows]
     exuvia.post(f"### {len(rows)} {'answer' if len(rows) == 1 else 'answers'} changed\n\n" + "\n".join(lines), view="state_privacy_laws")
-    return pd.DataFrame(rows)
+    found = pd.DataFrame(rows, columns=COLUMNS).astype("string")
+    return pd.concat([kept[kept["seen_on"] != today], found]) if first else found
+
+
+def came_with():
+    """{"Ohio threshold": value} for each answer in data/ that was checked."""
+    found, judged = (pd.read_parquet(f"data/{n}.parquet") for n in ("findings", "judged"))
+    both = found.merge(judged[["state", "field", "value", "quote", "verdict"]], on=["state", "field", "value", "quote"])
+    both = both[(both["quote_check"] == "on the page") & (both["verdict"] == "supported")]
+    return {f"{r.state} {r.field}": r.value for r in both.itertuples()}

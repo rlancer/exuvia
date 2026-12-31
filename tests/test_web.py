@@ -2,6 +2,8 @@
 
 import http.server
 import json
+import subprocess
+import sys
 import threading
 import types
 
@@ -232,3 +234,27 @@ def test_search_on_anthropic(monkeypatch, error):
         {"url": "https://a.gov/1", "title": "One", "excerpt": ""}, {"url": "https://b.gov/2", "title": "Two", "excerpt": "said so"}]
     assert sent["tools"][0]["allowed_domains"] == ["a.gov"] and json.dumps(sent["tools"])
     assert exuvia._runtime is None
+
+
+def test_a_thread_that_is_loading_httpx_does_not_break_a_model_call():
+    """#1006, in a process where nothing has loaded httpx yet, and loading it takes a while."""
+    script = """
+import importlib.abc, sys, threading, time
+
+class Slow(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name.startswith("httpx."):
+            halfway.set()
+            time.sleep(0.05)
+
+halfway = threading.Event()
+from exuvia import llm
+import openai
+assert "httpx" not in sys.modules
+sys.meta_path.insert(0, Slow())
+threading.Thread(target=lambda: __import__("httpx")).start()
+assert halfway.wait(30)
+llm.openai_sdk().OpenAI(api_key="x", base_url="http://127.0.0.1:9")
+"""
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr

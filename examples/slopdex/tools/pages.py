@@ -16,6 +16,7 @@ import re
 import shutil
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
@@ -89,18 +90,22 @@ def front(text: str) -> str:
     return text
 
 
+@lru_cache(maxsize=None)
+def _font(name: str, size: int, weight: int | None = None):
+    from PIL import ImageFont
+
+    font = ImageFont.truetype(str(VIEW / f"{name}.woff2"), size)
+    if weight:
+        font.set_variation_by_axes([weight])
+    return font
+
+
 def card(p: dict, to: Path) -> None:
     """The picture, 1200 x 630. Without the description: it can be in any script, and the typeface has one."""
-    from PIL import Image, ImageDraw, ImageFont
-
-    def fonts(name: str, size: int, weight: int | None = None):
-        font = ImageFont.truetype(str(VIEW / f"{name}.woff2"), size)
-        if weight:
-            font.set_variation_by_axes([weight])
-        return font
+    from PIL import Image, ImageDraw
 
     def fit(text: str, size: int, width: int):
-        while (font := fonts("bowlby", size)).getlength(text) > width and size > 24:
+        while (font := _font("bowlby", size)).getlength(text) > width and size > 24:
             size -= 2
         return font
 
@@ -110,25 +115,25 @@ def card(p: dict, to: Path) -> None:
     d.ellipse((60, 46, 116, 90), fill="#f4699f", outline=INK, width=5)
     for x in (78, 98):
         d.ellipse((x - 4, 60, x + 4, 76), fill=INK)
-    d.text((132, 68), "Slopdex", font=fonts("bowlby", 34), fill=INK, anchor="lm")
+    d.text((132, 68), "Slopdex", font=_font("bowlby", 34), fill=INK, anchor="lm")
     if p.get("award"):
-        font = fonts("hanken", 30, 700)
+        font = _font("hanken", 30, 700)
         d.rounded_rectangle((1140 - font.getlength(p["award"]) - 48, 42, 1140, 94), 26, fill=GOLD, outline=INK, width=4)
         d.text((1116, 68), p["award"], font=font, fill=INK, anchor="rm")
-    d.text((60, 176), f"{owner}/", font=fonts("hanken", 38, 600), fill=INK, anchor="ls")
+    d.text((60, 176), f"{owner}/", font=_font("hanken", 38, 600), fill=INK, anchor="ls")
     d.text((60, 268), name, font=fit(name, 92, 1080), fill=INK, anchor="ls")
     label = "AI-built" if p["built"] else "AI-heavy"
     d.rounded_rectangle((60, 316, 1140, 432), 22, fill=INK)
-    d.text((92, 374), label, font=fonts("bowlby", 44), fill=SCREEN, anchor="lm")
+    d.text((92, 374), label, font=_font("bowlby", 44), fill=SCREEN, anchor="lm")
     agents = " and ".join(p["agents"].rsplit(", ", 1)) if p["agents"] else ""
     tracks = f"{p['marked_pct']}% of recent commits marked" + (f" · {agents}" if agents else "")
-    small = next(f for size in range(32, 0, -1) if (f := fonts("hanken", size, 600)).getlength(tracks) <= 730)
+    small = next(f for size in range(32, 0, -1) if (f := _font("hanken", size, 600)).getlength(tracks) <= 730)
     d.text((1108, 374), tracks, font=small, fill=WHITE, anchor="rm")
     facts = [(f"{p['stars']:,}", "stars"), (f"{p['first_month']:,}", "commits in its first month"), (p["created"][:4], "born")]
     for x, (n, what) in zip((60, 430, 900), facts, strict=True):
-        d.text((x, 530), n, font=fonts("bowlby", 60), fill=INK, anchor="ls")
-        d.text((x, 576), what, font=fonts("hanken", 30, 600), fill=INK, anchor="ls")
-    image.quantize(64).save(to, optimize=True)
+        d.text((x, 530), n, font=_font("bowlby", 60), fill=INK, anchor="ls")
+        d.text((x, 576), what, font=_font("hanken", 30, 600), fill=INK, anchor="ls")
+    image.quantize(64, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(to, compress_level=6)
 
 
 def make(job: tuple[dict, Path, str | None]) -> None:

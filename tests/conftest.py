@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import socketserver
 import tempfile
 
@@ -61,6 +62,19 @@ def _fast_serve_forever(self, poll_interval=0.01):
 
 
 socketserver.BaseServer.serve_forever = _fast_serve_forever
+
+# On macOS CI runners, socket.getfqdn() (called by http.server.HTTPServer.server_bind
+# and smtplib.SMTP.__init__) stalls ~35s waiting on reverse DNS for loopback/local host.
+_getfqdn = socket.getfqdn
+
+
+def _fast_getfqdn(name: str = "") -> str:
+    if not name or name in ("0.0.0.0", "127.0.0.1", "localhost", "::", "::1"):
+        return "localhost"
+    return _getfqdn(name)
+
+
+socket.getfqdn = _fast_getfqdn
 
 from exuvia import db as _db  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
 from exuvia import pool  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
@@ -151,3 +165,25 @@ def pytest_terminal_summary(terminalreporter):
             terminalreporter.write_line(text)
         if len(shown) > 20:
             terminalreporter.write_line(f"... and {len(shown) - 20} more")
+
+
+import pytest  # noqa: E402 - strip ambient EXUVIA_* before importing pytest/exuvia
+
+
+@pytest.fixture(scope="session")
+def _shared_chrome():
+    """One headless Chrome per pytest worker across all browser test modules.
+
+    Every ``render._Page`` creates its own isolated incognito browser context
+    (``Target.createBrowserContext`` with ``disposeOnDetach=True``), so sharing
+    the browser process across modules avoids ~10-15 redundant Chrome launches
+    per worker without leaking state between tests.
+    """
+    exe = os.environ.get("EXUVIA_TEST_CHROME", "")
+    exe = shutil.which(exe) or exe if exe else ""
+    if not exe or not Path(exe).exists():
+        pytest.skip("no Chrome to drive: EXUVIA_TEST_CHROME names one")
+    from tests.test_render import running
+
+    with running([exe]) as url:
+        yield url

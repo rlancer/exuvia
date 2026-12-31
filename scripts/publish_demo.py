@@ -166,13 +166,14 @@ def carry_forward_assets(
     """Keep the previous live build's hashed demo and workbench assets alongside
     the new build for one deploy so in-flight HTML never 404s on its script or
     data files during a Cloudflare Workers Static Assets switch (#731)."""
-    result: dict[str, list[str]] = {}
-    with httpx.Client(
-        follow_redirects=True,
-        timeout=timeout,
-        headers={"User-Agent": "exuvia-site-deploy"},
-    ) as client:
-        for slug in slugs:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _one(slug: str) -> tuple[str, list[str]]:
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=timeout,
+            headers={"User-Agent": "exuvia-site-deploy"},
+        ) as client:
             demo_dir, live = dist_demos / slug, address(slug, base_url)
             kept = _carry_forward_tree(
                 client, demo_dir, live, "manifest.json", max_files=max_files_per_tree
@@ -183,8 +184,12 @@ def carry_forward_assets(
                     client, wb_dir, f"{live}/workbench", "snapshot.json", max_files=max_files_per_tree
                 )
                 kept.extend(f"workbench/{rel}" for rel in wb_kept)
-            result[slug] = sorted(kept)
-    return result
+            return slug, sorted(kept)
+
+    if len(slugs) <= 1:
+        return dict(_one(slug) for slug in slugs)
+    with ThreadPoolExecutor(max_workers=min(8, len(slugs))) as pool:
+        return dict(pool.map(_one, slugs))
 
 
 def withhold(workbench: Path, nodes: tuple[str, ...]) -> None:

@@ -163,6 +163,9 @@ body {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.site .leads {
+  display: contents;
+}
 .site .brand {
   display: flex;
   align-items: center;
@@ -677,10 +680,24 @@ section[data-chapter="yours"] .copy {
   .site {
     gap: 10px;
   }
-  .site .brand span {
-    display: none;
+  /* A row of their own, as the button has the other end of the first. */
+  .site {
+    position: relative;
   }
-  .site a:not(.brand):not(.project) {
+  .site .leads {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: max-content;
+    margin-top: 4px;
+  }
+  .site .leads a {
+    font-size: 14px;
+  }
+  .space.exploring .site .leads {
     display: none;
   }
   .site a.project {

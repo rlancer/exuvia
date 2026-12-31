@@ -36,9 +36,10 @@ uvx exuvia run examples/privacy_laws findings --force
 uvx exuvia run examples/privacy_laws
 ```
 
-Only states last read more than 25 days ago are asked about. **Expect about $5
-for all 50**, about $1 to read and $4 to review; each of the two steps stops
-calling models at $6 (`SPEND`). For a monthly refresh, add
+Only states last read more than 25 days ago are asked about. **Expect about $4
+for all 50**, about $1 to read and $3 to review, most of it for web searches. Each of
+the two steps stops calling models at $6 (`SPEND`), and starts once more by itself if it
+fails, so set `SPEND` to half of what you would mind losing. For a monthly refresh, add
 `schedule="0 6 1 * *"` to the decorator of `findings`: that spends money every
 month, so it is not on by default.
 
@@ -48,7 +49,7 @@ month, so it is not on by default.
 |---|---|
 | `states` | the 50 states. Everything starts from this list, so a state nobody found anything on shows as missing |
 | `findings` | one small agent per state, with its own search, page reader and context. A quote that is not on the page goes back to the model, twice, before it is kept and marked |
-| `judged` | a stronger model tries to refute each answer. It judges a state again only when its answers or quotes changed |
+| `judged` | another model tries to refute each answer, and gives its reason before its verdict. It judges a state again only when its answers or quotes changed |
 | `corrections` | what a person found to be otherwise. It stands over what the models find, in every later run |
 | `matrix` | every state and question, with how far to trust the answer |
 | `changes` | what is no longer what it was, with a post on the timeline. Only answers that were checked or corrected count, so a model's change of mind is not news |
@@ -96,16 +97,14 @@ its law counts.
   says what changed, and corrections that last.
 - **The days to cure are not scored**: the trackers don't agree on them. The two
   single agents disagreed with each other on Maryland and Montana.
-- **The reviewer refuted nothing** in this run, and is most of the cost. But it
-  was not at full strength: its web search ran out of credit partway. In at least
-  47 of the 150 answers, in 28 states, its own note says a search failed, and it
-  went by the pages it could open. 46 of those still count as `checked`. Their
-  quotes are on their pages, but a later amendment may have been missed. The
-  other is one of New Hampshire's two `not confirmed`. Read the note under
-  *Reasoning* before you rely on an answer. The reviewer earned its place on an
-  earlier version, where the question was less precise.
-  Delete `judged`, and its lines in `matrix.sql` and `corrections.py`, if you
-  would rather check by hand.
+- **The reviewer refuted nothing** in the answers kept here, and is most of the cost.
+  It can: given an expired cure period for Oregon, it said so and gave the right
+  value. Given an old threshold for Montana, it ran out of turns, and the state
+  showed as `not judged`. Delete `judged`, and its lines in `matrix.sql` and
+  `corrections.py`, if you would rather check by hand.
+- **Two models did the reviewing.** The first one's web search ran out of credit
+  partway, and it still called answers supported. Those 28 states were reviewed again
+  by the model in `lib/questions.py`. Now a state whose search failed is `not judged`.
 - **The graph's figures come from several runs**, December 31, 2026. The run whose
   answers are kept here was killed partway, so its cost is estimated from the 24
   states read after that ($0.54). It reviewed 47 states for $5.34. Exuvia now
@@ -118,6 +117,6 @@ its law counts.
 
 Change `lib/questions.py` (what is asked, and `problem()`, which says what an
 answer looks like) and `nodes/states.py` (what it is asked about). Then empty
-`data/findings.parquet` and `data/judged.parquet` of their rows, since they
-answer these questions. To pass your answers on with the project, run
+`data/findings.parquet`, `data/judged.parquet` and `data/changes.parquet` of
+their rows, since they answer these questions. To pass your answers on with the project, run
 `uv run python examples/privacy_laws/tools/keep_answers.py`.

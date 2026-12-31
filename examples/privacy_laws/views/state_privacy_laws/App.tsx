@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { rows, useEditable, useTable } from "exuvia";
+import { Made, Site } from "./Exuvia";
 import { TILES } from "./tiles";
 import "./styles.css";
 
@@ -54,7 +55,7 @@ function said(field: Field, value: string | null): string {
     const day = new Date(`${value}T00:00`);
     return Number.isNaN(day.getTime()) ? value : day.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
   }
-  if (value === "none") return field === "threshold" ? "No such number" : "None";
+  if (value === "none") return field === "threshold" ? "No number" : "None";
   return Number.isFinite(Number(value)) ? Number(value).toLocaleString("en-US") : value;
 }
 
@@ -90,11 +91,12 @@ export default function App() {
   return (
     <main className="privacy">
       <header>
-        <h1>State privacy laws</h1>
+        <Site />
+        <h1>{inForce} states have a consumer privacy law in force. Here’s where it says so.</h1>
         <p>
-          <b>{inForce}</b> states have a comprehensive consumer privacy law in force
-          {laws.length > inForce && <> and <b>{laws.length - inForce}</b> more have passed one</>}. Read by models on {said("effective_date", asOf)}, with
-          the sentence behind each answer. {doubted === 0 ? "None is" : <><b>{doubted}</b> of {answers.length} are</>} in doubt.
+          {laws.length > inForce && <>{laws.length - inForce} more have passed one. </>}Models read the web for all {states.size} states on{" "}
+          {said("effective_date", asOf)}, and every answer comes with the sentence it rests on.{" "}
+          A second model tried to prove each one wrong{doubted === 0 ? ", and could not." : `: ${doubted} of ${answers.length} are in doubt.`}
         </p>
       </header>
 
@@ -116,7 +118,7 @@ export default function App() {
             <li><i className="force" /> In force</li>
             <li><i className="coming" /> Passed, not yet in force</li>
             <li><i className="none" /> No such law</li>
-            <li><b>?</b> An answer in doubt</li>
+            {doubted > 0 && <li><b>?</b> An answer in doubt</li>}
           </ul>
         </section>
         <section className="state" aria-label={picked} aria-live="polite">
@@ -125,10 +127,10 @@ export default function App() {
         </section>
       </div>
 
-      {(changes.length > 0 || canEdit) && <section>
+      <section>
         <h2>What changed</h2>
         {changes.length === 0 ? (
-          <p className="muted">Nothing yet. Each run compares its answers with the ones before, and what is different shows here.</p>
+          <p className="muted">Nothing since the first reading. Each refresh compares its answers with the ones before, and what is different shows here.</p>
         ) : (
           <ul className="changes">
             {changes.map((c) => (
@@ -140,7 +142,7 @@ export default function App() {
             ))}
           </ul>
         )}
-      </section>}
+      </section>
 
       <section>
         <h2>Every law, by date</h2>
@@ -161,6 +163,7 @@ export default function App() {
           </table>
         </div>
       </section>
+      <Made />
       <footer className="muted">Research by language models, not legal advice. Read the statute before you rely on an answer.</footer>
     </main>
   );

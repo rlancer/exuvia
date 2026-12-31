@@ -20,3 +20,8 @@ if __name__ == "__main__":
         table["passage"] = table["passage"].where(table["official"], table["quote"])
         table.to_parquet(ROOT / "data" / f"{node}.parquet", compression="zstd", index=False)
         print(node, len(table), "rows")
+    # What changed so far, or a fresh copy (the live page is one) would start with none.
+    if (last := ws.store.last_success("changes", "")) and (files := ws.table_files(last)):
+        table = pd.concat([pd.read_parquet(f) for f in files]).sort_values(["seen_on", "state", "field"], ignore_index=True)
+        table.astype("string").to_parquet(ROOT / "data" / "changes.parquet", compression="zstd", index=False)
+        print("changes", len(table), "rows")

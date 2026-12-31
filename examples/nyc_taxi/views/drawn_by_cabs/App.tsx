@@ -311,39 +311,41 @@ export default function App() {
       </div>
 
       <header className={away && !exploring && chapter !== "made" ? "away" : undefined}>
-        <div className="site">
-          <a className="brand" href="https://exuvia.run/">
-            <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
-              {MARK.map(([d, tone]) => (
-                <path key={d} d={d} fill={tone} stroke={tone} />
-              ))}
-            </svg>
-            <span>exuvia</span>
-          </a>
-          {!IN_WORKBENCH && (
-            <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                <circle cx="3.5" cy="4.5" r="2" />
-                <circle cx="3.5" cy="11.5" r="2" />
-                <circle cx="12.5" cy="8" r="2" />
-                <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+        {IN_WORKBENCH ? <span /> : (
+          <div className="site">
+            <a className="brand" href="https://exuvia.run/">
+              <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
+                {MARK.map(([d, tone]) => (
+                  <path key={d} d={d} fill={tone} stroke={tone} />
+                ))}
               </svg>
-              Workbench
+              <span>exuvia</span>
             </a>
-          )}
-          {f && !exploring && (
-            <a
-              href="#made"
-              onClick={(e) => {
-                e.preventDefault();
-                document.getElementById("made")?.scrollIntoView();
-              }}
-            >
-              How it was made
-            </a>
-          )}
-          <a href="https://exuvia.run/examples/nyc-taxi/">Build your own</a>
-        </div>
+            <div className="leads">
+              <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                  <circle cx="3.5" cy="4.5" r="2" />
+                  <circle cx="3.5" cy="11.5" r="2" />
+                  <circle cx="12.5" cy="8" r="2" />
+                  <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+                </svg>
+                Workbench
+              </a>
+              {f && !exploring && (
+                <a
+                  href="#made"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    document.getElementById("made")?.scrollIntoView();
+                  }}
+                >
+                  How it was made
+                </a>
+              )}
+              <a href="https://exuvia.run/examples/nyc-taxi/">Build your own</a>
+            </div>
+          </div>
+        )}
         {engine && friday && zones && (
           <button className="solid" onClick={() => open(exploring ? null : PENN)}>
             {exploring ? "Back to the story" : "Pick a corner"}
@@ -438,6 +440,7 @@ export default function App() {
             </p>
           </Copy>
           <section id="made" data-chapter="made" className="made">
+            <Film />
             <h2>This page has no server</h2>
             <p>
               It is an exuvia project: SQL and Python files that read the city’s open data straight from its public files, and a React view that draws them. Every Monday a free GitHub Action runs the files and publishes the result as static pages. The city and the cabs are WebGL written for this page, with no map and no graphics library.
@@ -466,7 +469,9 @@ export default function App() {
                 </a>
               )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/nyc_taxi">Read the source</a>
+              <a href="https://exuvia.run/docs/data-sources/">Connect your own data</a>
               <a href="https://exuvia.run/docs/deploy-free/">Publish one like it</a>
+              <a href="https://exuvia.run/examples/nyc-taxi/">Build your own</a>
             </p>
             <h3>What is measured, and what is drawn in</h3>
             <p className="quiet">
@@ -595,5 +600,28 @@ function Receipt({ day, hours }: { day: string; hours: HourRow[] }) {
       </dl>
       <p>To the Moon and back {(miles / 477_710).toFixed(1)} times</p>
     </div>
+  );
+}
+
+const FILM = "PGrkNXM9spk";
+/** The film of how it was made. Nothing is asked of YouTube until it is played; a workbench has no room for a player, and there the link opens YouTube. */
+function Film() {
+  const [playing, setPlaying] = useState(false);
+  if (playing) return <iframe className="film" src={`https://www.youtube-nocookie.com/embed/${FILM}?autoplay=1&rel=0`} title="How it was made" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen />;
+  return (
+    <a
+      className={IN_WORKBENCH ? undefined : "film"}
+      href={`https://youtu.be/${FILM}`}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(e) => {
+        if (IN_WORKBENCH || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        setPlaying(true);
+      }}
+    >
+      {!IN_WORKBENCH && <img src={`https://i.ytimg.com/vi/${FILM}/maxresdefault.jpg`} alt="" loading="lazy" />}
+      <span>▶ Watch how it was made <i>2:16</i></span>
+    </a>
   );
 }

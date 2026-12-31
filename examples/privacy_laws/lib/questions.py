@@ -7,7 +7,8 @@ which one is meant, here, and every state is read again (see `findings`)."""
 import re
 
 FINDER = "anthropic/claude-haiku-5.5"  # reads the web, one agent per state
-JUDGE = "anthropic/claude-sonnet-5.6"  # another model than the one it checks
+JUDGE = "deepseek/deepseek-v4-pro"  # another model than the one it checks
+SEARCHER = "deepseek/deepseek-v4.1-flash"  # carries the searches of JUDGE: it only passes the results on
 
 FIELDS = {
     "effective_date": (

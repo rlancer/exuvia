@@ -55,6 +55,7 @@ EXAMPLE_VIEW_TESTS: dict[str, tuple[str, ...]] = {
         "tests/test_example_inflation_forecast.py",
         "tests/test_view_publish.py::test_every_demo_on_the_site_has_a_card",
     ),
+    "kalshi": ("tests/test_example_kalshi.py",),
     "nyc_taxi": (
         "tests/test_geo.py",
         "tests/test_view_publish.py::test_every_demo_on_the_site_has_a_card",
@@ -201,7 +202,7 @@ def classify_codeql_paths(paths: Iterable[str]) -> CodeqlScope:
 
 def is_docs_only_path(path: str) -> bool:
     norm = _normalize_path(path)
-    return norm.startswith("site/") or norm == ".github/workflows/deploy-site.yml" or norm.endswith(".md")
+    return norm.startswith(("site/", "video/")) or norm == ".github/workflows/deploy-site.yml" or norm.endswith(".md")
 
 
 def parse_example_view_path(path: str) -> tuple[str, str] | None:
@@ -244,7 +245,7 @@ def classify_paths(
     if all(is_docs_only_path(p) for p in cleaned):
         return Scope(
             mode="docs",
-            reason="Only the site, its deploy workflow, and Markdown changed: running docs tests only.",
+            reason="Only the site, its deploy workflow, videos, and Markdown changed: running docs tests only.",
         )
 
     parsed: list[tuple[str, str]] = []
