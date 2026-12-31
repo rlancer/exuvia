@@ -1,6 +1,9 @@
 # Nodes
 
 One file in `nodes/` = one node, in Python or SQL. The file name is the node name.
+To read some real ones, open the project behind a live app: ten nodes that
+[score banks' inflation forecasts](https://exuvia.run/demos/inflation-forecast/workbench/), or the SQL of
+[The Sloppies](https://slop.exuvia.run/workbench/).
 
 **Python** — parameters are upstream nodes; return a DataFrame (or JSON-able value):
 

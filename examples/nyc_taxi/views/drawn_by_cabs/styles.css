@@ -152,6 +152,9 @@ body {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.site .leads {
+  display: contents;
+}
 .site .brand {
   display: flex;
   align-items: center;
@@ -340,6 +343,36 @@ section[data-chapter="receipt"] .copy {
 }
 .made p {
   max-width: 36em;
+}
+.made .film {
+  position: relative;
+  display: block;
+  width: min(100%, 720px);
+  aspect-ratio: 16 / 9;
+  margin: 0 0 48px;
+  border: 2px solid var(--text);
+  overflow: hidden;
+  background: #000;
+  text-decoration: none;
+}
+.film img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.film span {
+  position: absolute;
+  inset: auto auto 0 0;
+  padding: 12px 18px 9px;
+  background: var(--text);
+  color: var(--paper);
+  font-weight: 700;
+}
+.film i {
+  margin-left: 6px;
+  font-style: normal;
+  font-weight: 400;
 }
 .made h3 {
   margin-top: 2.2em;
@@ -748,7 +781,7 @@ section[data-chapter="receipt"] .copy {
     background: linear-gradient(var(--paper) calc(100% - 100px), transparent);
   }
   section[data-chapter="hero"] .copy {
-    top: 10vh;
+    top: max(13vh, 104px);
   }
   .loading h1 {
     width: auto;
@@ -789,10 +822,24 @@ section[data-chapter="receipt"] .copy {
   .site {
     gap: 10px;
   }
-  .site .brand span {
-    display: none;
+  /* A row of their own, as the button has the other end of the first. */
+  .site {
+    position: relative;
   }
-  .site a:not(.brand):not(.project) {
+  .site .leads {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: max-content;
+    margin-top: 4px;
+  }
+  .site .leads a {
+    font-size: 14px;
+  }
+  .cabs.exploring .site .leads {
     display: none;
   }
   .site a.project {

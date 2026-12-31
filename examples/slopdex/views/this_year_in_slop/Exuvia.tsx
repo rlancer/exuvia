@@ -29,19 +29,18 @@ function Graph() {
   );
 }
 
-/** Whose page this is, and the way to what is behind it. */
+/** Whose page this is, and the way to what is behind it. Not in a workbench, which says both itself. */
 export function Site({ onMade }: { onMade: () => void }) {
+  if (IN_WORKBENCH) return null;
   return (
     <header className="site">
       <a className="brand" href="https://exuvia.run/">
         <Mark />
-        exuvia
+        <span>exuvia</span>
       </a>
-      {!IN_WORKBENCH && (
-        <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this page">
-          <Graph /> Workbench
-        </a>
-      )}
+      <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this page">
+        <Graph /> Workbench
+      </a>
       <button onClick={onMade}>How it was made</button>
       <a className="own" href="https://exuvia.run/examples/slopdex/">
         Build your own
@@ -75,6 +74,9 @@ export function Made({ projects }: { projects: string }) {
         )}
         <a className="button" href={SOURCE}>
           Read the source
+        </a>
+        <a className="button" href="https://exuvia.run/docs/nodes/">
+          Write a step in Python or SQL
         </a>
         <a className="button" href="https://exuvia.run/docs/deploy-free/">
           Publish one like it
