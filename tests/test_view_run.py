@@ -59,13 +59,15 @@ def _make_project(root: Path) -> Path:
     )
     counter = root / "count.txt"
     (root / "nodes" / "prices.py").write_text(
-        "import pathlib, exuvia\n\n"
+        "import pathlib, time, exuvia\n\n"
         "@exuvia.node(params=['as_of'])\n"
         "def prices():\n"
         "    as_of = exuvia.param('as_of')\n"
         f"    p = pathlib.Path({str(counter)!r})\n"
         "    n = int(p.read_text()) + 1 if p.exists() else 1\n"
         "    p.write_text(str(n))\n"
+        "    while p.with_name('hold').exists():\n"  # as long as the test wants the run to go on
+        "        time.sleep(0.02)\n"
         "    return {'as_of': str(as_of), 'n': n}\n",
         encoding="utf-8",
     )
@@ -222,10 +224,16 @@ def test_view_run_outcomes_tracking_and_upstream_refresh_in_chrome(chrome, tmp_p
 
                 # 3. Explicit refresh of rolling_vol re-runs it and its upstream (prices) even when fresh, with no dialog;
                 # a second click before it ends starts nothing more (vol would be 30).
-                _click_iframe_button(page, "btn-refresh")
-                _click_iframe_button(page, "btn-refresh")
-                _wait_text(page, b, "Refreshing rolling_vol")
-                assert _dialog_text(page) is None
+                hold = root / "hold"
+                hold.touch()
+                try:
+                    _click_iframe_button(page, "btn-refresh")
+                    _click_iframe_button(page, "btn-refresh")
+                    _wait_text(page, b, "Refreshing rolling_vol")
+                    assert _dialog_text(page) is None
+                    _wait_view_state(page, b, lambda s: len(s["results"]) == 4)  # both clicks answered
+                finally:
+                    hold.unlink()
                 st = _wait_view_state(
                     page,
                     b,

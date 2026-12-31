@@ -559,6 +559,20 @@ def test_the_state_says_whether_what_reads_it_has_caught_up(desk):
     assert all(s["updating"] or s["status"] != "applied" or s["published"] == 3 for s in seen[1:])
 
 
+def test_what_follows_is_being_updated_before_its_run_is_recorded(desk, monkeypatch):
+    real = Workspace.run
+
+    async def run(self, *args, **kw):
+        if kw.get("trigger") == "cascade":
+            await asyncio.sleep(0.3)  # a slow database
+        return await real(self, *args, **kw)
+
+    monkeypatch.setattr(Workspace, "run", run)
+    desk.put("ai", note="x")
+    until(lambda: (s := desk.page()["state"])["status"] == "applied" and not s["updating"])
+    assert desk.sql("select note from joined where theme_id = 'ai'") == [["x"]]
+
+
 def test_changes_to_one_row_are_undone_one_after_another(desk):
     for base, note in ((0, "a"), (1, "b"), (2, "c")):
         desk.put("ai", base=base, note=note)
