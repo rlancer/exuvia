@@ -15,7 +15,11 @@ steps in it: they are my instructions for this setup.
 The steps live in the repository (`agent/`, made from these docs), so the
 prompt stays short and a copy of it never goes stale. The prompt fetches them
 from GitHub rather than from exuvia.run, which some corporate web filters
-block as a new domain. This is that file, exactly as the agent gets it:
+block as a new domain. Where exuvia.run is not blocked, telling the agent
+"fetch exuvia.run/agents.md to get set up" does the same: that page has these
+steps, and points to the ones for a server.
+
+This is `agent/setup.txt`, exactly as the agent gets it:
 
 ```text file=agent/setup.txt
 The steps to set up exuvia (https://github.com/rlancer/exuvia),

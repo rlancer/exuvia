@@ -85,6 +85,13 @@ try {
     await starter.locator('.copy[data-state="copied"]:visible').waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), command);
   }
+  // The one page to send a coding agent to has the setup steps, word for word.
+  const text = async path => {
+    const answer = await page.request.get(base + path);
+    assert.equal(answer.status(), 200, path);
+    return answer.text();
+  };
+  assert.ok((await text("/agents.md")).includes((await text("/agent/setup.txt")).trimEnd()));
   assert.deepEqual(errors, []);
   console.log("Site navigation, connector filtering, agent setup and the prompt to copy passed.");
 } finally {

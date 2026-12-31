@@ -1,3 +1,7 @@
+# Other ways to write the page for coding agents.
+/AGENTS.md /agents.md 301
+/agents /agents.md 301
+/agents/ /agents.md 301
 # Pages that are gone, for links from elsewhere.
 /docs/status /docs/ 301
 /docs/status/ /docs/ 301
