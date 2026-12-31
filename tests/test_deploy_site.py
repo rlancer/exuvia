@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import http.server
 import json
 import re
@@ -9,13 +10,14 @@ import threading
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 import pytest
 import yaml
 
 from exuvia import catalogs
 from exuvia.project import Project
 from exuvia.view_publish import _render_index_html
-from scripts.publish_demo import WITHHELD, _valid_asset_rel, carry_forward_assets, withhold
+from scripts.publish_demo import LEFT_OUT, WITHHELD, _valid_asset_rel, carry_forward_assets, withhold
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -435,7 +437,10 @@ def test_kalshis_prices_are_left_out_of_the_published_workbench(tmp_path: Path) 
     withhold(tmp_path, nodes)
 
     left = json.loads((tmp_path / "snapshot.json").read_text(encoding="utf-8"))["entries"]
-    assert set(entries) - set(left) == {f"/nodes/{n}/{what}" for n in nodes for what in ("data", "stats")}
+    assert set(entries) - set(left) == {f"/nodes/{n}/stats" for n in nodes}
     assert {e["file"] for e in left.values()} == {f"data/{p.name}" for p in (tmp_path / "data").iterdir()}
-    with pytest.raises(ValueError, match=nodes[0]):
-        withhold(tmp_path, nodes)
+    for node in nodes:
+        stream = gzip.decompress((tmp_path / left[f"/nodes/{node}/data"]["file"]).read_bytes())
+        assert pa.ipc.open_stream(stream).read_all().to_pylist() == [{"left_out": LEFT_OUT}]
+    with pytest.raises(ValueError, match="kalshi_absent"):
+        withhold(tmp_path, ("kalshi_absent",))
