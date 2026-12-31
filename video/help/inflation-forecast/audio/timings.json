@@ -1,29 +1,38 @@
 {
  "hook": {
-  "duration": 11.886
+  "duration": 11.546
  },
  "question": {
-  "duration": 7.784
+  "duration": 7.68
  },
  "odds": {
-  "duration": 11.076
+  "duration": 11.102
  },
  "race": {
-  "duration": 11.729
+  "duration": 11.886
  },
  "core": {
-  "duration": 11.598
+  "duration": 11.651
  },
  "headline": {
   "duration": 4.833
  },
  "luck": {
-  "duration": 12.121
+  "duration": 12.042
  },
  "verdict": {
-  "duration": 10.031
+  "duration": 9.874
+ },
+ "made": {
+  "duration": 9.718
+ },
+ "code": {
+  "duration": 9.143
+ },
+ "app": {
+  "duration": 4.545
  },
  "end": {
-  "duration": 5.695
+  "duration": 11.285
  }
 }

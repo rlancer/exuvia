@@ -1,0 +1,17 @@
+{
+  "name": "Wall Street or Kalshi?",
+  "timezone": "America/New_York",
+  "stages": {
+    "read": {
+      "title": "Read",
+      "description": "The banks' forecasts, what was first reported, and Kalshi's prices the evening before.",
+      "nodes": ["forecasts", "consensus", "first_reports", "kalshi_markets", "kalshi_prices"]
+    },
+    "score": {
+      "title": "Score",
+      "description": "Odds into one number, everyone's misses, and who comes first when the reports are drawn again.",
+      "nodes": ["kalshi_number", "everyone", "misses", "ranking", "draws"]
+    }
+  },
+  "instructions": "Who forecasts US inflation best: banks or the prediction market Kalshi? Everything is the seasonally adjusted change over one month, in percent, against the figure as first released, never a later revision. A forecast is scored only against Kalshi on the same reports, because some banks are missing from some months. Kalshi is read without a key and only with GET. Its Developer Agreement limits sharing its API data, so say so before publishing this project's outputs. With 20 reports, no lead is proven: say how unsure a ranking is whenever you give one."
+}

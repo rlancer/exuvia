@@ -397,17 +397,27 @@ The render stops when a winner is no longer in `awards.json`. The figures, spoke
 
 ### A film of an analysis: `inflation-forecast`
 
-`help/inflation-forecast` shows no app. It scores banks' forecasts of US inflation
-against the prediction market Kalshi, drawn on one canvas by `film/film.ts` from
-`film/data.json`: the forecasts in MNI's CPI previews, the first-released figures and
-Kalshi's implied number the evening before each of 20 reports. The film stops with an
-error when a spoken number no longer matches that file. The file was written once, by
-an analysis that is not in this repo.
+`help/inflation-forecast` scores banks' forecasts of US inflation against the prediction
+market Kalshi, drawn on one canvas by `film/film.ts`, then shows the project that did it:
+`examples/inflation_forecast`. Every number is that project's (`data.py` writes
+`film/data.json` from a copy that has run), and the film stops with an error when a spoken
+one no longer matches. `capture.mjs` films the real run and the published view. The code
+on screen and the setup prompt at the end are read from their own files, so a change to
+either is in the next render.
 
 It shows real Kalshi data by the owner's decision, for this film only: `kalshi`
 stays on invented data.
 
 ```bash
+# in the repo root: a clean copy of the project, served
+cp -r examples/inflation_forecast /tmp/inflation && uv run exuvia serve /tmp/inflation --port 7461
+# in video/, while it is served, for its first run: about ten minutes, most of it Kalshi's rate limit
+node help/inflation-forecast/capture.mjs run http://127.0.0.1:7461
+# in the repo root: the numbers, then the published view
+uv run python video/help/inflation-forecast/data.py /tmp/inflation
+uv run exuvia publish-view /tmp/inflation scoreboard --chrome none --no-precompress --out /tmp/inflation-page
+# in video/
+node help/inflation-forecast/capture.mjs app /tmp/inflation-page
 python tools/audio.py --script help/inflation-forecast/script.json
 node tools/render.mjs --film inflation-forecast --workers 4 --poster
 ```

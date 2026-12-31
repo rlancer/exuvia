@@ -3,6 +3,14 @@ import script from "../script.json";
 import timings from "../audio/timings.json";
 import marks from "../audio/marks.json";
 import data from "./data.json";
+import run from "../shots/run/frames.json";
+import states from "../shots/app/states.json";
+// @ts-ignore: bun reads these as text, so the film shows the files as they are.
+import numberPy from "../../../../examples/inflation_forecast/nodes/kalshi_number.py" with { type: "text" };
+// @ts-ignore
+import rankingSql from "../../../../examples/inflation_forecast/nodes/ranking.sql" with { type: "text" };
+// @ts-ignore
+import setup from "../../../../docs/agent-setup.md" with { type: "text" };
 
 const W = 1920, H = 1080;
 const C = { bg: "#05070d", line: "#2d3956", text: "#e8eaf0", soft: "#bcc3d3", muted: "#a3a9b8", bank: "#6f9bff", kalshi: "#4cc38a", miss: "#ffb454", bad: "#ff7a5c" };
@@ -245,23 +253,129 @@ function drawVerdict(t: number) {
   source("20 reports. Part of the consensus’s gap is its rounding.", at(t, k0));
 }
 
-// ---- 9. the end
-const mark = new Image(); mark.src = "/video/assets/exuvia-mark.svg";
-function drawEnd(t: number) {
-  const s = scenes.end, k = said("end", "keep score"), a = at(t, s.start + 0.1);
-  text("Next CPI report", 960, 330, 44, { c: C.soft, a }); text("January 13", 960, 440, 130, { w: 750, f: MONO, a });
-  text("Keep score.", 960, 590, 60, { w: 700, c: C.kalshi, a: at(t, k - 0.1) });
-  const b = at(t, k + 0.8); alpha(b); g.drawImage(mark, 832, 752, 72, 72); text("exuvia.run", 926, 790, 46, { al: "left", w: 650, f: MONO, a: b });
-  text("Not affiliated with Kalshi or any bank. Not investment advice.", 960, 1000, 24, { c: C.muted, a: b });
+// ---- 9. how it was made: the project itself, filmed by capture.mjs
+const SHOTS = "/video/help/inflation-forecast/shots";
+const pictures = new Map<string, Promise<HTMLImageElement>>();
+function picture(name: string) {
+  if (!pictures.has(name)) {
+    const img = new Image(); img.src = `${SHOTS}/${name}`;
+    pictures.set(name, img.decode().then(() => img));
+    // Only a few at a time: each is a large picture.
+    if (pictures.size > 8) pictures.delete(pictures.keys().next().value!);
+  }
+  return pictures.get(name)!;
+}
+/** A piece of a picture in a rounded window. */
+function pane(img: HTMLImageElement, from: number[], to: number[], a = 1) {
+  const [x, y, w, h] = to;
+  g.save(); alpha(a); g.beginPath(); g.roundRect(x, y, w, h, 18); g.clip();
+  g.drawImage(img, from[0], from[1], from[2], from[3], x, y, w, h); g.restore();
+  alpha(a); g.strokeStyle = C.line; g.lineWidth = 2; g.beginPath(); g.roundRect(x, y, w, h, 18); g.stroke();
+}
+function pointer(x: number, y: number, press: number, a = 1) {
+  if (press > 0 && press < 1) { alpha((1 - press) * a); g.strokeStyle = C.bank; g.lineWidth = 5; g.beginPath(); g.arc(x, y, 14 + press * 34, 0, 7); g.stroke(); }
+  g.save(); g.translate(x, y); g.scale(1.7, 1.7); alpha(a);
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 17); g.lineTo(4, 13.4); g.lineTo(6.8, 19.6); g.lineTo(9.6, 18.3); g.lineTo(6.9, 12.4); g.lineTo(12.2, 12); g.closePath();
+  g.fillStyle = "#fff"; g.fill(); g.strokeStyle = "#111"; g.lineWidth = 1.2; g.stroke(); g.restore();
+}
+// Most of the real run is one step waiting for Kalshi's rate limit: its middle goes by in two dozen pictures.
+const RUN = run.filter((_, i) => i < 6 || i >= run.length - 8 || i % Math.ceil(run.length / 24) === 0);
+async function drawMade(t: number) {
+  const s = scenes.made, box = said("made", "Every box"), end = said("made", "the real run") + 0.7;
+  const k = clamp((t - s.start - 0.6) / (end - s.start - 0.6));
+  const img = await picture(`run/${RUN[Math.min(RUN.length - 1, Math.floor(k * RUN.length))][1]}`);
+  // The strip is 640 by 610 of the window, six pixels to one. The camera goes down it, from the files that read to the ranking.
+  const w = 600, h = (w * 800) / 1728, top = mix(6, 610 - h - 22, ease((t - box + 0.6) / (end - box)));
+  text("Made in exuvia", 960, 92, 58, { w: 700, f: MONO, a: at(t, s.start + 0.1) });
+  text("10 small Python and SQL files, and the arrows between them", 960, 158, 32, { c: C.soft, a: at(t, box - 0.2) });
+  pane(img, [20 * 6, top * 6, w * 6, h * 6], [96, 210, 1728, 800], at(t, s.start + 0.2));
 }
 
-const DRAW: Record<string, (t: number) => void> = { hook: drawHook, question: drawQuestion, odds: drawOdds, race: drawRace, core: (t) => drawRank(t, "core"), headline: (t) => drawRank(t, "headline"), luck: drawLuck, verdict: drawVerdict, end: drawEnd };
-function seek(t: number) {
+const KEYWORDS = /^(select|from|group|by|order|as|filter|count|avg|def|for|in|return|import|if|else|with|join)$/;
+function code(lines: string[], x: number, y: number, size: number, a: number, hot?: RegExp) {
+  g.font = `450 ${size}px ${MONO}`; g.textAlign = "left"; g.textBaseline = "middle";
+  const cw = g.measureText("0").width;
+  lines.forEach((row, i) => {
+    const yy = y + i * size * 1.55, lit = hot?.test(row);
+    if (lit) bar(x - 16, yy - size * 0.75, 1660, size * 1.5, C.kalshi, 0.16 * a, 6);
+    alpha(a); g.font = `450 ${size}px ${MONO}`; g.textAlign = "left"; g.textBaseline = "middle";
+    const note = row.search(/--|#/);
+    for (const m of row.matchAll(/"[^"]*"|[A-Za-z_]+|\d+(\.\d+)?|[^\sA-Za-z_\d"]+/g)) {
+      g.fillStyle = note >= 0 && m.index! >= note ? C.muted : m[0][0] === '"' ? "#e6b673" : KEYWORDS.test(m[0]) ? "#94b5ff" : /^\d/.test(m[0]) ? "#7fd1ae" : C.text;
+      g.fillText(m[0], x + m.index! * cw, yy);
+    }
+  });
+}
+const python = (numberPy as string).split("\n"), from_ = python.findIndex((l) => l.includes("rows = []"));
+const PY = python.slice(from_).filter((l) => l !== undefined).join("\n").trimEnd().split("\n").map((l) => l.replace(/^ {4}/, ""));
+const SQL = (rankingSql as string).trimEnd().split("\n").filter((l) => !l.startsWith("--"));
+check(from_ > 0 && PY.length < 16 && SQL.length < 20, "the two files on screen");
+function drawCode(t: number) {
+  const s = scenes.code, two = said("code", "This one scores"), change = said("code", "Change a file");
+  const first = at(t, s.start + 0.1) * (1 - at(t, two - 0.35, 0.3)), second = at(t, two, 0.3);
+  text("nodes/kalshi_number.py", 120, 110, 44, { w: 700, f: MONO, al: "left", a: first });
+  text("Kalshi’s odds become one number", 120, 172, 32, { al: "left", c: C.soft, a: first });
+  if (first > 0) code(PY, 136, 300, 26, first, /append/);
+  text("nodes/ranking.sql", 120, 110, 44, { w: 700, f: MONO, al: "left", a: second });
+  text("Everyone against Kalshi, on the same reports", 120, 172, 32, { al: "left", c: C.soft, a: second });
+  if (second > 0) code(SQL, 136, 280, 34, second, /against_kalshi,/);
+  const chain = ["kalshi_number", "everyone", "misses", "ranking", "the app"], c = at(t, change);
+  if (c > 0) {
+    let x = 136;
+    chain.forEach((name, i) => {
+      const on = at(t, change + 0.5 + i * 0.35, 0.3), w = 60 + name.length * 17;
+      bar(x, 950, w, 62, mixed(on), c, 14); text(name, x + w / 2, 982, 27, { f: MONO, w: 600, a: c });
+      if (i < chain.length - 1) text("→", x + w + 24, 981, 32, { c: C.muted, a: c });
+      x += w + 48;
+    });
+  }
+}
+const mixed = (k: number) => (k > 0.5 ? "#246a4c" : "#18233c");
+
+const CLICKS = states as unknown as Record<string, [number, number] | null>;
+async function drawApp(t: number) {
+  const s = scenes.app, pick = said("app", "Pick a bank"), see = said("app", "every call"), end = s.start + s.dur;
+  const steps: [number, string][] = [[pick + 0.45, "jpmorgan"], [Math.min(see + 0.7, end - 1.6), "headline"], [end - 0.9, "ubs"]];
+  let name = "core"; for (const [when, n] of steps) if (t >= when) name = n;
+  // The window is 1280 by 540 of the page, three pixels to one.
+  const k = 1728 / 1280, X = 96, Y = 196, a = at(t, s.start + 0.1);
+  text("And the app on top", 960, 104, 58, { w: 700, f: MONO, a });
+  pane(await picture(`app/${name}.png`), [0, 0, 3840, 1620], [X, Y, 1728, 729], a);
+  let [px, py] = [900, 560], press = -1;
+  for (const [when, n] of steps) {
+    const [tx, ty] = CLICKS[n]!, m = ease((t - when + 0.75) / 0.7);
+    px = mix(px, tx, m); py = mix(py, ty, m); if (t >= when) press = (t - when) / 0.45;
+  }
+  pointer(X + px * k, Y + py * k, press, at(t, pick - 0.6));
+  source("examples/inflation_forecast, in exuvia’s repository on GitHub.", a);
+}
+
+// ---- 10. the prompt, as the docs, the README and the site give it
+const mark = new Image(); mark.src = "/video/assets/exuvia-mark.svg";
+const PROMPT = /```text\n([\s\S]*?)\n```/.exec(setup as string)![1].split("\n");
+check(PROMPT[0].startsWith("Set up exuvia for me") && PROMPT.length <= 9, "the setup prompt");
+function drawEnd(t: number) {
+  const s = scenes.end, copy = said("end", "Copy this"), where = said("end", "It's at"), paste = said("end", "Paste it"), a = at(t, s.start + 0.1);
+  text("Ask your own question", 960, 110, 74, { w: 750, f: MONO, a });
+  const b = at(t, s.start + 0.5), x = 290, y = 206, w = 1340, h = 470;
+  alpha(b); g.fillStyle = "#080d1c"; g.beginPath(); g.roundRect(x, y, w, h, 22); g.fill(); g.strokeStyle = C.bank; g.lineWidth = 3; g.stroke();
+  PROMPT.forEach((l, i) => text(l, x + 48, y + 58 + i * 45, 29, { f: MONO, al: "left", a: b }));
+  const press = (t - copy - 0.55) / 0.45, done = press > 0, bx = x + w - 300, by = y + h - 92;
+  bar(bx, by, 256, 62, done ? C.kalshi : C.bank, b, 12);
+  text(done ? "Copied" : "Copy prompt", bx + 128, by + 32, 29, { w: 700, c: "#05070d", a: b });
+  const m = ease((t - copy + 0.4) / 0.85); pointer(mix(1500, bx + 150, m), mix(900, by + 38, m), press, b * (1 - at(t, where + 0.6)));
+  text("Paste it into Claude Code, Cursor, Codex or any agent with a terminal.", 960, 772, 36, { c: C.soft, a: at(t, paste - 0.1) });
+  const c = at(t, where - 0.1); alpha(c); g.drawImage(mark, 782, 838, 84, 84); text("exuvia.run", 890, 882, 58, { al: "left", w: 700, f: MONO, a: c });
+  text("Not affiliated with Kalshi, MNI or any bank. Not investment advice.", 960, 1010, 24, { c: C.muted, a: c });
+}
+
+const DRAW: Record<string, (t: number) => void | Promise<void>> = { hook: drawHook, question: drawQuestion, odds: drawOdds, race: drawRace, core: (t) => drawRank(t, "core"), headline: (t) => drawRank(t, "headline"), luck: drawLuck, verdict: drawVerdict, made: drawMade, code: drawCode, app: drawApp, end: drawEnd };
+async function seek(t: number) {
   g.setTransform(DPR, 0, 0, DPR, 0, 0); g.globalAlpha = 1;
   const bg = g.createRadialGradient(960, 420, 100, 960, 540, 1200); bg.addColorStop(0, "#0c1424"); bg.addColorStop(1, C.bg); g.fillStyle = bg; g.fillRect(0, 0, W, H);
   const id = Object.keys(scenes).findLast((k) => t >= scenes[k].start) ?? "hook", s = scenes[id], end = s.start + s.dur;
   base = id === "end" ? 1 - ease((t - end + 0.8) / 0.8) : 1 - ease((t - end + 0.3) / 0.3);
-  DRAW[id](t);
+  await DRAW[id](t);
 }
 const w = window as any;
 w.FILM = { total: clock, scenes, poster: scenes.hook.start + scenes.hook.dur - 0.6 }; w.seek = seek;
