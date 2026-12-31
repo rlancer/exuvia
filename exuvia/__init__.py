@@ -320,6 +320,44 @@ def partitions() -> list[str]:
     return list(rt["partitions"])
 
 
+def save(rows: Any) -> None:
+    """Inside a partitioned node's run (``@exuvia.node(partition_by=...)``):
+    keep these rows now, so that a run that is then stopped, times out or
+    fails does not lose them::
+
+        @exuvia.node(partition_by="state", timeout=1800, retries=2)
+        def findings(states):
+            done = set(exuvia.partitions())
+            for s in states["state"]:
+                if s not in done:
+                    exuvia.save(research(s))   # a table with a `state` column
+
+    ``rows`` is a table like the one the node returns, holding all the rows of
+    one or more partitions. The output still changes only when a run succeeds,
+    which stores the saved rows with the returned ones (a returned partition
+    replaces a saved one; the node may return None). When the run does not
+    succeed they wait for the next one, a retry or a later run: it finds their
+    partitions in :func:`exuvia.partitions` and does the rest.
+
+    The node's :func:`exuvia.state` is kept as it is at each save, so change
+    it before saving what it describes. A full refresh starts without what
+    earlier runs saved. Files attached with :func:`exuvia.attach_file` are
+    kept only by a run that succeeds, so rows can't be saved after attaching
+    one. Safe to call from several threads. Outside a node run (a REPL, a
+    unit test) nothing is kept."""
+    rt = _runtime
+    if rt is None:
+        return
+    if not rt.get("partition_by"):
+        raise RuntimeError(
+            f"node `{rt['node']}` is not partitioned: exuvia.save() is for @exuvia.node(partition_by=...), whose output "
+            "is made a partition at a time."
+        )
+    from .saved_rows import write
+
+    write(rt, rows)
+
+
 def drop_partitions(*values: Any) -> None:
     """Inside a partitioned node's run (``@exuvia.node(partition_by=...)``):
     mark one or more stored partition values to be removed when this run
@@ -359,6 +397,8 @@ def drop_partitions(*values: Any) -> None:
                 cleaned.append(s)
     if rt is None or not cleaned:
         return
+    if saved := [s for s in cleaned if s in rt.get("saved_partitions", ())]:
+        raise ValueError(f"exuvia.drop_partitions: {', '.join(saved[:5])} was saved with exuvia.save() in this run")
     drops: list[str] = rt.setdefault("drop_partitions", [])
     existing = set(drops)
     for s in cleaned:
@@ -375,7 +415,8 @@ class State:
     """What a node keeps between its runs: :func:`exuvia.state`. A dict of
     JSON values (``state["cursor"] = 37``, ``state.get("cursor", 0)``),
     saved when the run succeeds and given back to its next run. A run that
-    fails saves nothing, so its retry starts from where it did."""
+    fails saves nothing, so its retry starts from where it did, or from its
+    last :func:`exuvia.save`, which keeps the state with the rows."""
 
     def __init__(self, data: dict[str, Any] | None = None):
         import json
@@ -998,6 +1039,7 @@ def changed_files(folder: Any, *, redo_on_code_change: bool = True) -> list[Fold
     rt.setdefault("replaced", set()).update(
         [n for n, h in now.items() if seen.get(n) != h], [n for n in {*(was.get("files") or {}), *seen} if n not in now],
     )
+    rt.setdefault("reading", {})[key] = {"was": list(was.get("files") or {}), "seen": seen, "now": now, "code": rt.get("code")}
     rt["state"]["changed_files"] = {**kept, key: {"files": now, "code": rt.get("code")}}
     return [r for r in rows if seen.get(str(r["name"])) != now[str(r["name"])]]
 

@@ -55,6 +55,43 @@ select * from source where $last_partition is null or date > $last_partition
   `partition_by` and `merge=True` partitioned nodes. For partitioned push nodes,
   pass `drop_partitions=[...]` to `exuvia.push(...)` or `?drop_partitions=[...]`
   on `POST /api/nodes/{name}/push` (see [Push nodes](push-nodes.md)).
+- **Keep what a long run has done: `exuvia.save()`.** A run's rows are stored
+  when it succeeds, so a node that works through 500 pages and is stopped at
+  the 400th loses them all. Save as you go instead:
+
+  ```python
+  @exuvia.node(partition_by="page", timeout=3600, retries=2)
+  def readings(pages):
+      done = set(exuvia.partitions())
+      for p in pages["page"]:
+          if p not in done:
+              exuvia.save(read(p))     # a table: all the rows of one or more partitions
+  ```
+
+  When the run fails, times out, is cancelled or its server stops, the rows it
+  saved wait for the next one: a retry, or a run days later. That run finds
+  their partitions in `exuvia.partitions()` and does the rest.
+
+  - **The output still changes only when a run succeeds**, which stores the
+    saved rows with the returned ones. Until then nothing downstream sees them,
+    and the run's log says how many are waiting. The node may return `None`;
+    a partition it returns replaces the one it saved.
+  - **Save a partition whole**, since it is replaced whole: saving the same one
+    twice in a run fails, except with `merge=True`, where the rows go in by key.
+  - **[State](state.md) is kept as it stood at each save**, so change it before
+    saving the rows it describes. After [`changed_files`](files.md), only the
+    files whose rows were saved count as read.
+  - **Not kept**: posts and emails of a run that did not succeed, and files
+    attached with `exuvia.attach_file()` (saving after attaching one fails).
+  - **Thrown away** when they can't be stored (a duplicate key, a column that no
+    longer fits), when the output or `partition_by` changed in between, and by
+    a full refresh that succeeds. A full refresh starts without them; its own
+    retries start from what it saved itself.
+  - They are on the disk of the server that ran the project
+    (`.exuvia/kept/`), not in the artifact store. A run on a
+    [remote executor](execution-model.md) or a [runner](execution-model.md)
+    sends them back when it ends, however it ends; if that machine is gone, or
+    the run was cancelled on a runner, they are too.
 - **Downstream nodes read the whole history** as their input table, and
   `<node>` in `query_data`, views and `/api/query` is all of it.
 - **Identical rows change nothing.** A partition is identified by a hash of

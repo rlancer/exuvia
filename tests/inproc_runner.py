@@ -190,6 +190,7 @@ def _execute_inproc(ex: LocalExecutor, req: ExecRequest, on_log: LogFn) -> ExecR
                 "params": req.params,
                 "env": {},
                 "partition_by": req.partition_by,
+                "merge": req.merge,
                 "partitions": req.partitions,
                 "state": req.state,
                 "run_identity": req.run_identity,

@@ -226,11 +226,18 @@ for _ in range(2400):
     return beat
 
 
-def stopped(beat):
-    """Whether the child is gone: nothing more is written for a while."""
-    size = beat.stat().st_size
-    time.sleep(0.4)
-    return beat.stat().st_size == size
+def stopped(beat, within=0.0):
+    """Whether the child is gone: nothing more is written for a while.
+    ``within``: how long it may take to go, on a busy machine. One that was
+    not killed writes for two minutes, much longer than that."""
+    until = time.monotonic() + within
+    while True:
+        size = beat.stat().st_size
+        time.sleep(0.4)
+        if beat.stat().st_size == size:
+            return True
+        if time.monotonic() >= until:
+            return False
 
 
 def test_a_timeout_ends_a_node_that_started_a_process_of_its_own(tmp_path):
@@ -243,7 +250,7 @@ def test_a_timeout_ends_a_node_that_started_a_process_of_its_own(tmp_path):
     assert time.monotonic() - started < 60
     assert (res["status"], res["error"]) == ("failed", "timed out after 3s (the node's timeout)")
     assert "still running" not in ws.store.run(res["id"])["log"]  # its output ended: the child went with the runner
-    assert stopped(beat)
+    assert stopped(beat, within=10)
 
 
 def test_cancelling_ends_what_the_node_started(tmp_path):
@@ -257,7 +264,7 @@ def test_cancelling_ends_what_the_node_started(tmp_path):
         assert ok and out["error"] == "cancelled"
 
     in_loop(agent, steps)
-    assert stopped(beat)
+    assert stopped(beat, within=10)
 
 
 @pytest.mark.parametrize("end", ["time limit", "close"])
@@ -291,7 +298,7 @@ def test_a_run_ends_with_its_node_not_with_a_process_the_node_left_running(tmp_p
         limit = next(t for t in timers if t.interval == 600)
         assert limit.daemon and not limit.finished.is_set()
         limit.function()
-    assert stopped(beat)
+    assert stopped(beat, within=10)
     deadline = time.monotonic() + 30
     while left and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -309,7 +316,7 @@ def test_a_log_that_cannot_be_kept_fails_the_run_and_stops_its_node(tmp_path):
     with pytest.raises(RuntimeError, match="disk full"):
         ex.execute(req, on_log)
     assert not ex._procs and not ex._left
-    assert not beat.exists() or stopped(beat)
+    assert not beat.exists() or stopped(beat, within=10)
 
 
 def test_output_arrives_a_line_at_a_time_and_whole():

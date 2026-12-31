@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from . import filestamp, packages
+from . import filestamp, packages, saved_rows
 from .pool import WarmPool, kill
 from .run_progress import ProgressFn, ProgressWatcher
 from .project import VIEW_DIR, is_link
@@ -162,6 +162,7 @@ class ExecRequest:
     # the node reads with exuvia.partitions().
     partition_by: str | None = None
     partitions: list[str] = field(default_factory=list)
+    merge: bool = False  # it has merge=True: exuvia.save() may then add to a partition it saved
     # What the node kept from its last runs (exuvia.state()).
     state: dict[str, Any] = field(default_factory=dict)
     # Short-lived per-attempt run identity assertions (run_identity.py), kept
@@ -208,6 +209,9 @@ class ExecResult:
     source_files: list[dict[str, Any]] | None = None
     # Partition values marked for removal with exuvia.drop_partitions() (#851).
     drop_partitions: list[str] | None = None
+    # Files under ``out_dir/saved`` that the node left with exuvia.save(),
+    # whether or not it succeeded (saved_rows.py).
+    saved: list[str] = field(default_factory=list)
 
     @classmethod
     def from_runner(cls, d: dict[str, Any]) -> "ExecResult":
@@ -382,7 +386,10 @@ class LocalExecutor:
         with self._lock:
             self._starting.add(req.run_id)
         try:
-            return self._execute(req, on_log)
+            res = self._execute(req, on_log)
+            if req.partition_by:
+                res.saved = saved_rows.names(req.out_dir)
+            return res
         finally:
             with self._lock:
                 self._starting.discard(req.run_id)
@@ -425,6 +432,7 @@ class LocalExecutor:
                 "params": req.params,
                 "env": req.env,
                 "partition_by": req.partition_by,
+                "merge": req.merge,
                 "partitions": req.partitions,
                 "state": req.state,
                 "run_identity": req.run_identity,
@@ -844,6 +852,7 @@ class RemoteExecutor:
                 "params": req.params,
                 "env": req.env,
                 "partition_by": req.partition_by,
+                "merge": req.merge,
                 "partitions": req.partitions,
                 "state": req.state,
                 "run_identity": req.run_identity,
@@ -885,6 +894,15 @@ class RemoteExecutor:
             if res.ok:
                 for sf in res.source_files or []:
                     self._download_attached(req, sf)
+            res.saved = saved_rows.checked(result.get("saved")) if req.partition_by else []
+            try:
+                for name in res.saved:
+                    self._download_saved(req, name)
+            except Exception as e:  # a run that failed keeps its own error
+                if res.ok:
+                    raise
+                res.saved = []
+                on_log(f"exuvia: the rows the node had saved could not be fetched from the executor: {type(e).__name__}: {e}\n")
             return res
         except Exception as e:  # noqa: BLE001 - network / protocol errors become run failures
             return ExecResult(ok=False, error=f"executor error: {type(e).__name__}: {e}")
@@ -925,6 +943,21 @@ class RemoteExecutor:
                 raise RuntimeError("artifact hash mismatch after download")
             os.replace(tmp, final)
             return str(final)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    def _download_saved(self, req: ExecRequest, name: str) -> None:
+        """Fetch rows the node saved (exuvia.save) to where a run here leaves them."""
+        folder = req.out_dir / saved_rows.FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, suffix=".part")
+        try:
+            with os.fdopen(fd, "wb") as f, self.http.stream("GET", f"/v1/runs/{req.run_id}/saved/{name}") as resp:
+                resp.raise_for_status()
+                for chunk in resp.iter_bytes():
+                    f.write(chunk)
+            os.replace(tmp, folder / name)
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)

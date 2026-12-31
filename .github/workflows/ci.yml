@@ -266,6 +266,7 @@ jobs:
             tests/test_view_publish.py tests/test_view_run.py tests/test_workbench_page.py \
             tests/test_alpaca.py::test_example_view_renders \
             tests/test_example_sec_research.py::test_a_new_question_is_answered_in_the_view \
+            tests/test_example_privacy_laws.py::test_the_view_shows_an_answer_and_takes_a_correction \
             tests/test_source_files.py::test_pdf_preview_chrome_printed
 
       - name: CLI smoke (run example DAG headless)

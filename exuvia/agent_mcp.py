@@ -78,6 +78,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import auth
 from .db import Database, Migration, database_url, migrate, scope_prefix, shared_database
+from .nethttp import is_private as _private
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")  # the tools' prefix: keep it short
 HEADER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
@@ -297,16 +298,6 @@ def discover_catalog() -> list[dict[str, Any]]:
             continue
 
     return sorted(found.values(), key=lambda r: (r["title"].lower(), r["name"]))
-
-
-def _private(addr: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(addr.split("%", 1)[0])
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return not ip.is_global or ip.is_multicast
 
 
 async def check_reachable(url: str, allow_private: bool) -> None:

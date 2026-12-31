@@ -139,6 +139,28 @@ def _runner_routes(
                 os.unlink(tmp)
         return {"ok": True, "bytes": size}
 
+    @app.put("/api/runners/jobs/{job_id}/saved/{name}")
+    async def runner_saved(
+        job_id: str, name: str, request: Request, token: str = Query(...), sha256: str = Query(...)
+    ) -> dict[str, Any]:
+        """Rows the node saved as it ran (exuvia.save) as the body, or its
+        state at that point; kept only if the bytes hash to ``sha256``."""
+        runner = runner_key() + name_of(request)
+        try:
+            folder = await asyncio.to_thread(broker.saved_dir, job_id, token, runner, name)
+        except RunnerError as e:
+            raise fail(e) from None
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix="runner-", suffix=".part")
+        try:
+            size = await save(request, fd, max_bytes(), "the saved rows", "EXUVIA_PUSH_MAX_MB")
+            await asyncio.to_thread(broker.saved, job_id, token, runner, name, sha256, Path(tmp))
+        except RunnerError as e:
+            raise fail(e) from None
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(tmp)
+        return {"ok": True, "bytes": size}
+
     @app.get("/api/runners/jobs/{job_id}/input-files/{file_id}")
     async def runner_input_file(
         job_id: str, file_id: str, request: Request, token: str = Query(...)

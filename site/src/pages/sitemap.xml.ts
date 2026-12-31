@@ -31,6 +31,8 @@ const STATIC_PAGES = [
   "/demos/sec-research/workbench/",
   "/demos/inflation-forecast/",
   "/demos/inflation-forecast/workbench/",
+  "/demos/privacy-laws/",
+  "/demos/privacy-laws/workbench/",
   "/compare/",
   "/changelog/",
   "/docs/",

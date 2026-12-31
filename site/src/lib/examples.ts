@@ -3,6 +3,7 @@ import climateWarmingShot from "../assets/shots/climate-warming.png";
 import nycTaxiShot from "../assets/shots/nyc-taxi.jpg";
 import secResearchShot from "../assets/shots/sec-research.png";
 import inflationForecastShot from "../assets/shots/inflation-forecast.png";
+import privacyLawsShot from "../assets/shots/privacy-laws.png";
 import slopdexShot from "../assets/shots/slopdex.png";
 import satellitesShot from "../assets/shots/satellites.jpg";
 import worldSoccerShot from "../assets/shots/world-soccer.jpg";
@@ -178,6 +179,31 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       ["Publish to the edge", "Bundle the React view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
     ],
     prompt: "Open examples/inflation_forecast in this checkout. Run the graph, which takes a few minutes because Kalshi limits requests without a key, open the Wall Street or Kalshi? view and tell me who came closest on core and on headline inflation, and how sure that is. Then run exuvia publish-view examples/inflation_forecast scoreboard --chrome none --out dist to build a standalone static bundle.",
+  },
+  "privacy-laws": {
+    summary: "Which US states have a consumer privacy law, from when, and whom it covers? Models read the web for all 50, and every answer shows the sentence it rests on.",
+    repoPath: "examples/privacy_laws",
+    liveUrl: "/demos/privacy-laws/",
+    glow: "31 95 139",
+    live: {
+      view: "state_privacy_laws",
+      facts: [
+        ["Data", "Statutes, attorneys general and law firms' pages, read by two models"],
+        ["Size", "150 answers on 50 states, each with a quote found on its page"],
+        ["Refresh", "When the models are asked again"],
+        ["Download", "About 100 KiB"],
+        ["Hosting", "Static files, no server"],
+      ],
+      needs: "It publishes the answers in the repository. To have the models read the web again, about $5 for all 50 states, run it with your own OpenRouter key, then tools/keep_answers.py. Change the questions in lib/questions.py for research of your own.",
+    },
+    image: privacyLawsShot,
+    imageAlt: "A tile map of the US states with a privacy law, 19 in force and 4 passed, beside Maryland's three answers, each with the sentence it comes from and a link to the page",
+    steps: [
+      ["Ask each state", "One small research agent per state searches the web and reads pages. Code sends back a quote that is not on its page. A stopped run keeps the states it finished.", "deep-research"],
+      ["Try to refute it", "A second model looks for the amendment that makes an answer wrong. A person's correction stands over both, in every later run.", "editable-tables"],
+      ["Publish to the edge", "Bundle the React view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/privacy_laws in this checkout. Run the graph, which needs no key because it comes with its answers, open the State privacy laws view and tell me which answers are in doubt and why. Read the README's comparison and tell me when a single research agent would have been the better choice. Then run exuvia publish-view examples/privacy_laws state_privacy_laws --chrome none --out dist to build a standalone static bundle.",
   },
   slopdex: {
     summary: "See how far AI has come. Discover the year's most wonderful projects by independent makers and their AI agents, judged by a pig: planes on your ceiling, old Amazon Echoes with a second life, the whole Earth to drive across. Then explore thousands more.",

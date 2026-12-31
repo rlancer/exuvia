@@ -39,7 +39,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from . import __version__, envvars
+from . import __version__, envvars, saved_rows
 from .envvars import EnvError
 from .executor import POOL_HEADER, CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip, pack_manifest_bundle
 from .project import MAX_TIMEOUT, NODE_NAME
@@ -401,6 +401,7 @@ def create_executor_app() -> FastAPI:
             params=params,
             env=env,
             partition_by=spec.get("partition_by") if isinstance(spec.get("partition_by"), str) else None,
+            merge=spec.get("merge") is True,
             partitions=[str(v) for v in spec.get("partitions") or []],
             state=spec.get("state") if isinstance(spec.get("state"), dict) else {},
             run_identity=run_identity,
@@ -422,7 +423,7 @@ def create_executor_app() -> FastAPI:
         async def work() -> None:
             async with slots:
                 res = await asyncio.to_thread(execute)
-            results[run_id] = {"path": res.artifact_path, "out": req.out_dir, "files": res.source_files or []}
+            results[run_id] = {"path": res.artifact_path, "out": req.out_dir, "files": res.source_files or [], "saved": res.saved}
             out = {k: v for k, v in res.__dict__.items() if k != "artifact_path"}
             await queue.put(json.dumps({"type": "result", "result": out}) + "\n")
             await queue.put(None)
@@ -469,6 +470,16 @@ def create_executor_app() -> FastAPI:
         path = ran["out"] / "files" / kept if kept else None
         if path is None or not path.is_file():
             raise HTTPException(404, "no such file for this run")
+        return FileResponse(path, media_type="application/octet-stream")
+
+    @app.get("/v1/runs/{run_id}/saved/{name}", dependencies=[Depends(auth)])
+    def saved(run_id: str, name: str) -> FileResponse:
+        """Rows the node saved as it ran (exuvia.save), or its state then."""
+        ran = results.get(run_id) or {"saved": []}
+        kept = next((n for n in ran["saved"] if n == name), None)
+        path = ran["out"] / saved_rows.FOLDER / kept if kept else None
+        if path is None or not path.is_file():
+            raise HTTPException(404, "no such saved rows for this run")
         return FileResponse(path, media_type="application/octet-stream")
 
     @app.post("/v1/runs/{run_id}/cancel", dependencies=[Depends(auth)])

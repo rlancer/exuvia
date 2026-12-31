@@ -45,6 +45,7 @@ STATE_LABELS = {
     "packages": "Python packages",
     "npm": "View modules (cache)",
     "staging": "Runs being committed",
+    "kept": "Rows saved by runs that did not finish",
     "exuvia.db": "Records database",
 }
 # State entries that can be rebuilt automatically if removed from local disk.
@@ -998,7 +999,7 @@ HUB_LABELS = {
     "hub.db": "Hub database",
 }
 # A project's .exuvia/ entries, folded into the hub page's few kinds of space.
-KIND_OF = {"artifacts": "outputs", "exuvia.db": "database", "parts": "caches", "packages": "caches", "npm": "caches", "staging": "caches"}
+KIND_OF = {"artifacts": "outputs", "exuvia.db": "database", "parts": "caches", "packages": "caches", "npm": "caches", "staging": "caches", "kept": "outputs"}
 # How many of the hub's largest outputs (one node's, in one project) the page lists.
 LARGEST_KEPT = 10
 

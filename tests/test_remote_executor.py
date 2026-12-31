@@ -361,3 +361,45 @@ def test_a_remote_run_keeps_its_state(remote_ws, tmp_path):
         finals = run(remote_ws, ["sweep"], force={"sweep"})
         assert finals["sweep"]["status"] == "success", finals["sweep"]["error"]
         assert remote_ws.store.node_state("sweep")["data"] == {"cursor": want}
+
+
+SAVES = """
+    import os
+    import exuvia
+
+    @exuvia.node(partition_by="day")
+    def base():
+        import pandas as pd
+        have = exuvia.partitions()
+        print("have", have, exuvia.state().to_dict())
+        if not have:
+            exuvia.state()["n"] = 1
+            exuvia.save(pd.DataFrame({"day": ["mon"], "v": [1]}))
+            raise RuntimeError("stopped")
+        exuvia.save(pd.DataFrame({"day": ["tue"], "v": [2]}))
+        return pd.DataFrame({"day": ["wed"], "v": [3]})
+"""
+
+
+def test_rows_saved_on_an_executor_come_back_from_a_run_that_failed(remote_ws, tmp_path):
+    write(tmp_path, "nodes/base.py", SAVES)
+    remote_ws.reload()
+    first = run(remote_ws, ["base"])["base"]
+    assert first["status"] == "failed" and "kept the 1 row saved so far (1 partition)" in remote_ws.store.run(first["id"])["log"]
+    second = run(remote_ws, ["base"])["base"]
+    assert second["status"] == "success", second["error"]
+    assert "have ['mon'] {'n': 1}" in remote_ws.store.run(second["id"])["log"]
+    assert remote_ws.preview("base")["rows"] == [["mon", 1], ["tue", 2], ["wed", 3]]
+    assert remote_ws.store.node_state("base")["data"] == {"n": 1}
+
+
+@pytest.mark.parametrize("names", [["../../x.parquet"], "000001.parquet", ["000009.parquet"]])
+def test_a_run_whose_saved_rows_cannot_be_had_fails(remote_ws, tmp_path, monkeypatch, names):
+    from exuvia import saved_rows
+
+    write(tmp_path, "nodes/base.py", SAVES.replace("if not have:", "if False:"))
+    remote_ws.reload()
+    real = saved_rows.checked
+    monkeypatch.setattr(saved_rows, "checked", lambda sent: real(names))
+    done = run(remote_ws, ["base"])["base"]
+    assert done["status"] == "failed" and ("no run could have saved" in done["error"] or "404" in done["error"])

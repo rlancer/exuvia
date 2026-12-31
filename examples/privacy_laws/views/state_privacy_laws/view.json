@@ -1,0 +1,9 @@
+{
+  "title": "State privacy laws",
+  "description": "Which US states have a consumer privacy law, whom it covers, and the sentence behind every answer.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "card": "card.png",
+  "reads": ["matrix", "changes"],
+  "edits": ["corrections"]
+}

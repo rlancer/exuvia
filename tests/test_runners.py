@@ -788,3 +788,82 @@ def test_the_broker_keeps_only_attached_files_that_match(tmp_path):
     t.join(5)
     assert got["res"].ok and got["res"].source_files == [said]
     assert (tmp_path / "out" / "files" / name).read_bytes() == b"the report"
+
+
+# -- rows saved as a node runs (exuvia.save) --------------------------------------
+def test_rows_saved_on_a_desktop_reach_the_hub_though_the_run_failed(served, tmp_path, monkeypatch):
+    url, ws = served
+    write(
+        ws.project.root,
+        "days.py",
+        'import exuvia\nimport pandas as pd\n\n'
+        '@exuvia.node(runs_on="desk", partition_by="day")\n'
+        'def days():\n'
+        '    have = exuvia.partitions()\n'
+        '    exuvia.save(pd.DataFrame({"day": ["tue" if have else "mon"]}))\n'
+        '    if not have:\n'
+        '        raise RuntimeError("stopped")\n',
+    )
+    ws.reload()
+    said: list[str] = []
+    runner = DesktopRunner(
+        url, ["desk"], name="desk", folder=tmp_path / "runner", token=TOKEN,
+        interactive=True, confirm=lambda _: True, log=said.append,
+    )
+    try:
+        with _api(url) as api:
+            assert api.post("/api/nodes/days/run", json={}).json()["ok"]
+            assert not runner.run_once(wait=15)["ok"]
+            failed = _latest(ws, "days")
+            assert failed["status"] == "failed" and "kept the 1 row" in ws.store.run(failed["id"])["log"]
+            assert api.post("/api/nodes/days/run", json={}).json()["ok"]
+            assert runner.run_once(wait=15)["ok"]
+            assert _latest(ws, "days")["status"] == "success"
+            assert ws.preview("days")["rows"] == [["mon"], ["tue"]]
+
+            # A hub from before it could take them: a run that would have succeeded fails, and says why.
+            real = runner._call
+            monkeypatch.setattr(runner, "_call", lambda m, path, **kw: real(m, path.replace("/saved/", "/nope/"), **kw))
+            assert api.post("/api/nodes/days/run", json={"force": True}).json()["ok"]
+            assert not runner.run_once(wait=15)["ok"]
+            assert "did not keep the rows the node saved: it is older" in _latest(ws, "days")["error"]
+    finally:
+        runner.close()
+
+
+def test_the_broker_keeps_only_saved_rows_that_match(tmp_path):
+    broker = Broker()
+    req = ExecRequest(run_id="r1", node="n", kind="python", path="nodes/n.py", root=tmp_path, out_dir=tmp_path / "out",
+                      partition_by="day")
+    got: dict = {}
+    t = threading.Thread(target=lambda: got.update(res=broker.execute("p", "desk", req, {"nodes/n.py": "x"}, lambda _: None)))
+    t.start()
+    me, other = (broker.heard(who, uid, "laptop", ["desk"]) for who, uid in (("ada", "u1"), ("bob", "u2")))
+    deadline, job = time.monotonic() + 5, None
+    while job is None and time.monotonic() < deadline:
+        job = broker.try_claim(me, lambda p: True)
+    token = job["token"]
+    digest = hashlib.sha256(b"rows").hexdigest()
+
+    def send(name="000001.parquet", data=b"rows", key=me.key):
+        (tmp_path / "upload").write_bytes(data)
+        broker.saved("r1", token, key, name, digest, tmp_path / "upload")
+
+    def finish(*names):
+        broker.finish("r1", token, me.key, {"ok": True, "kind": "none", "saved": list(names)})
+
+    for status, call in (
+        (400, lambda: send("../x.parquet")),
+        (400, lambda: send("result.parquet")),
+        (403, lambda: send(key=other.key)),
+        (422, lambda: send(data=b"others")),
+        (400, lambda: finish("000001.parquet")),  # not sent
+        (400, lambda: finish("../x.parquet")),
+    ):
+        with pytest.raises(RunnerError) as e:
+            call()
+        assert e.value.status == status
+    send()
+    finish("000001.parquet")
+    t.join(5)
+    assert got["res"].ok and (tmp_path / "out/saved/000001.parquet").read_bytes() == b"rows"

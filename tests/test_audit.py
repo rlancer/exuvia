@@ -37,6 +37,7 @@ NOT_AUDITED = {
     "POST /api/runners/claim": RUN,
     "POST /api/runners/jobs/{job_id}/log": RUN,
     "PUT /api/runners/jobs/{job_id}/files/{name}": RUN,
+    "PUT /api/runners/jobs/{job_id}/saved/{name}": RUN,
     "PUT /api/runners/jobs/{job_id}/output": RUN,
     "POST /api/runners/jobs/{job_id}/result": RUN,
     "POST /api/schedule/tick": RUN,

@@ -1,0 +1,21 @@
+{
+  "name": "State privacy laws",
+  "stages": {
+    "research": {
+      "title": "Research",
+      "description": "One small research agent per state, its quotes checked against the pages it read",
+      "nodes": ["states", "findings"]
+    },
+    "review": {
+      "title": "Review",
+      "description": "A second model tries to refute each value, and people correct what is wrong",
+      "nodes": ["judged", "corrections"]
+    },
+    "answer": {
+      "title": "Answer",
+      "description": "Every state and question, with what is missing or in doubt marked, and what changed between runs",
+      "nodes": ["matrix", "changes"]
+    }
+  },
+  "instructions": "US states' comprehensive consumer privacy laws: when each took effect, how many consumers' data brings a business under it, and whether the attorney general has to give time to fix a violation first. Read `matrix`: one row per state and field, with `status` saying how far to trust it (corrected, checked, not judged, not confirmed, disputed, quote not found, page did not open, missing). Always say the status when it is not checked or corrected, and give the url. `changes` is what changed between runs. The questions, and exactly what each means, are in lib/questions.py: a person's correction goes in the table `corrections`, never in the code. This is research by a model, not legal advice."
+}

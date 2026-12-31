@@ -21,7 +21,8 @@ Selection (``resolve_provider``):
     portkey metadata who asked, per call (``portkey_metadata``): PORTKEY_USER_ID
                      (uid | email | name) · PORTKEY_SERVICE_USER · PORTKEY_METADATA
 
-Node code calls a model with ``complete()`` and ``run_tools()``; ``model=``
+Node code calls a model with ``complete()`` and ``run_tools()``, and caps what
+a run spends on them with ``limit()``; ``model=``
 picks the model for one call, on whichever endpoint the node has. A node does
 not get the settings above (pool.py): its endpoint is its own key, set as a
 project, group or hub variable (``ANTHROPIC_API_KEY``, ``OPENROUTER_API_KEY``),
@@ -43,8 +44,10 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from typing import Any, AsyncIterator, Protocol
+from typing import Any, AsyncIterator, Iterator, Protocol
 
 ANTHROPIC_DEFAULT = "claude-opus-5-5"
 OPENROUTER_DEFAULT = "deepseek/deepseek-v4-pro"
@@ -90,6 +93,25 @@ def _anthropic_usage(u: Any) -> dict[str, Any] | None:
     return {"input_tokens": inp, "output_tokens": out, "cache_read_tokens": cache_read, "cache_write_tokens": cache_write}
 
 
+def _openai_cost(u: Any) -> float | None:
+    """What an OpenRouter reply says the call cost, in dollars; None when the
+    endpoint doesn't say. With the account's own provider key (``is_byok``)
+    ``cost`` is only OpenRouter's fee, and what that provider charges is in
+    ``cost_details.upstream_inference_cost``: the call cost both. Without one,
+    ``cost`` already covers the upstream's."""
+    def read(o: Any, name: str) -> Any:
+        return o.get(name) if isinstance(o, dict) else getattr(o, name, None)
+
+    cost = read(u, "cost")
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+        return None
+    if read(u, "is_byok"):
+        upstream = read(read(u, "cost_details"), "upstream_inference_cost")
+        if isinstance(upstream, (int, float)):
+            cost += upstream
+    return cost
+
+
 def _openai_usage(u: Any) -> dict[str, Any] | None:
     if u is None:
         return None
@@ -106,8 +128,8 @@ def _openai_usage(u: Any) -> dict[str, Any] | None:
         "cache_read_tokens": cache_read,
         "cache_write_tokens": cache_write,
     }
-    cost = getattr(u, "cost", None)
-    if isinstance(cost, (int, float)):
+    cost = _openai_cost(u)
+    if cost is not None:
         res["cost"] = cost
     return res
 
@@ -798,6 +820,149 @@ class LLMError(RuntimeError):
     """The model could not be reached or returned no text."""
 
 
+class LimitReached(LLMError):
+    """The run has spent what ``llm.limit`` lets it: the call was not made."""
+
+
+class _Meter:
+    """What the model calls and searches of one node run have used, and how
+    much they may. A node's threads share it."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.used: dict[str, Any] = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cost": None}
+        self.unpriced = False  # a call whose cost the endpoint did not say
+        self.max_cost: float | None = None
+        self.max_tokens: int | None = None
+
+    def check(self, provider: str) -> None:
+        """LimitReached when there is nothing left to spend."""
+        with self.lock:
+            cost, tokens = self.used["cost"] or 0, self.used["input_tokens"] + self.used["output_tokens"]
+            if self.max_cost is not None:
+                if provider == "anthropic" or self.unpriced:
+                    raise LLMError(
+                        "llm.limit(cost=...) can't be kept here: "
+                        + ("Anthropic's API" if provider == "anthropic" else "this endpoint")
+                        + " doesn't say what a call costs (OpenRouter does). Use llm.limit(tokens=...)"
+                    )
+                if cost >= self.max_cost:
+                    raise LimitReached(f"this run has spent ${cost:.4g} on model calls, and llm.limit allows ${self.max_cost:g}")
+            if self.max_tokens is not None and tokens >= self.max_tokens:
+                raise LimitReached(f"this run has used {tokens:,} tokens, and llm.limit allows {self.max_tokens:,}")
+
+    def add(self, usage: dict[str, Any]) -> None:
+        with self.lock:
+            self.used["calls"] += 1
+            self.unpriced = self.unpriced or usage.get("cost") is None
+            _add_usage(self.used, usage)
+
+
+def _add_usage(total: dict[str, Any], usage: dict[str, Any]) -> None:
+    total["input_tokens"] += usage.get("input_tokens") or 0
+    total["output_tokens"] += usage.get("output_tokens") or 0
+    if usage.get("cost") is not None:
+        total["cost"] = (total["cost"] or 0) + usage["cost"]
+
+
+_repl_meter = _Meter()
+
+
+def _meter() -> _Meter:
+    """The running node's meter; outside a run, this process's."""
+    import exuvia
+
+    rt = exuvia._runtime
+    return _repl_meter if rt is None else rt.setdefault("llm_meter", _Meter())
+
+
+def limit(*, cost: float | None = None, tokens: int | None = None) -> None:
+    """Cap what the running node's model calls may use, in dollars or tokens.
+
+        llm.limit(cost=2.00)
+
+    It covers every ``complete()``, ``run_tools()`` and ``exuvia.web.search()``
+    of this attempt of the run, on all its threads, with what they used
+    before the cap was set. Once it is used up the next call is not made and
+    raises ``LimitReached`` (an ``LLMError``), which a node can catch to
+    return what it has. The check comes before a call, whose cost is only
+    known after it, so a run can go over by the calls then under way: one, or
+    as many as the node has threads. A retry starts from zero.
+
+    ``cost`` needs an endpoint that says what each call cost, as OpenRouter
+    does. Where none is said (Anthropic's own API, most gateways) a call under
+    a ``cost`` cap raises ``LLMError`` instead of running uncapped: use
+    ``tokens``, input and output together. Call it again to change the cap;
+    ``limit()`` takes it off."""
+    for name, v in (("cost", cost), ("tokens", tokens)):
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0):
+            raise ValueError(f"llm.limit: {name} is a number above zero, not {v!r}")
+    m = _meter()
+    with m.lock:
+        m.max_cost, m.max_tokens = cost, tokens
+
+
+def spent() -> dict[str, Any]:
+    """What this attempt of the run has used so far on model calls and web
+    searches: ``calls``, ``input_tokens``, ``output_tokens`` and ``cost`` (in
+    dollars; None when no call's cost was said)."""
+    m = _meter()
+    with m.lock:
+        return dict(m.used)
+
+
+class Answer(str):
+    """The text ``complete()`` returns: a string, with ``citations`` (the
+    pages the model says it drew on, ``{"url", "title", "excerpt"}`` each,
+    for a model that searches the web) and ``usage`` (``input_tokens``,
+    ``output_tokens``, ``cost``). Whatever is made from it (``.strip()``, a
+    slice, a column of a table) is plain text without them."""
+
+    citations: list[dict[str, str]]
+    usage: dict[str, Any]
+
+    def __new__(cls, text: str, citations: list[dict[str, str]] | None = None, usage: dict[str, Any] | None = None) -> "Answer":
+        self = super().__new__(cls, text)
+        self.citations = citations or []
+        self.usage = usage or {}
+        return self
+
+    def __reduce__(self) -> Any:
+        return (Answer, (str(self), self.citations, self.usage))
+
+
+def _cite(found: list[dict[str, str]], url: Any, title: Any, excerpt: Any) -> None:
+    """Add a page to ``found``, once per address: a second passage of it joins the first."""
+    if not isinstance(url, str) or not url:
+        return
+    title, excerpt = (v.strip() if isinstance(v, str) else "" for v in (title, excerpt))
+    for c in found:
+        if c["url"] == url:
+            c["title"] = c["title"] or title
+            if excerpt and excerpt not in c["excerpt"]:
+                c["excerpt"] = f"{c['excerpt']}\n{excerpt}".strip()
+            return
+    found.append({"url": url, "title": title, "excerpt": excerpt})
+
+
+def _openai_citations(message: Any, found: list[dict[str, str]]) -> None:
+    """The ``url_citation`` annotations of an OpenAI-compatible reply."""
+    def read(o: Any, name: str) -> Any:
+        return o.get(name) if isinstance(o, dict) else getattr(o, name, None)
+
+    for a in read(message, "annotations") or []:
+        c = read(a, "url_citation")
+        if c is not None:
+            _cite(found, read(c, "url"), read(c, "title"), read(c, "content"))
+
+
+def _anthropic_citations(content: Any, found: list[dict[str, str]]) -> None:
+    """The web pages cited in the text blocks of a Claude reply."""
+    for block in content:
+        for c in getattr(block, "citations", None) or []:
+            _cite(found, getattr(c, "url", None), getattr(c, "title", None), getattr(c, "cited_text", None))
+
+
 MODEL_MAX = 200  # characters of a model id passed as ``model=``
 
 
@@ -862,7 +1027,7 @@ def _node_endpoint(model: str | None = None) -> Endpoint:
 
 def complete(
     prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None, model: str | None = None
-) -> str:
+) -> Answer:
     """Ask the configured model one question from inside a node and return its text.
 
         from exuvia import llm
@@ -889,13 +1054,20 @@ def complete(
     answer differently, so compute every number in code and pass it in.
     ``max_tokens`` covers the model's reasoning as well as its answer.
     ``timeout`` is how many seconds the call may take (the SDK's own limit,
-    ten minutes, when not given). A ``model`` that is not a model id (not
+    ten minutes, when not given). What comes back is a string that also has
+    ``citations``, the pages a model that searches the web says it drew on
+    (``openai/gpt-5.2:online`` on OpenRouter; ``exuvia.web`` searches with any
+    model), and ``usage``. ``limit()`` caps what a run may spend. A ``model``
+    that is not a model id (not
     a string, empty, spaces in it) raises before any call. Raises
     ``LLMError`` when no provider is configured, the call fails (an id the
     provider does not know among the reasons) or runs out of time, or the
     answer is empty or cut off.
     """
     endpoint = _node_endpoint(model)
+    meter = _meter()
+    meter.check(endpoint.provider)
+    citations: list[dict[str, str]] = []
     if endpoint.provider == "anthropic":
         import anthropic
 
@@ -911,6 +1083,8 @@ def complete(
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except anthropic.APIError as e:
             raise LLMError(_api_error("Anthropic", e)) from e
+        usage = _node_usage(_anthropic_usage(getattr(message, "usage", None)))
+        _anthropic_citations(message.content, citations)
         text = "".join(block.text for block in message.content if block.type == "text")
         cut_off = message.stop_reason == "max_tokens"
     else:
@@ -926,16 +1100,26 @@ def complete(
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except openai.APIError as e:
             raise LLMError(_api_error(endpoint.provider, e)) from e
+        usage = _node_usage(_openai_usage(getattr(response, "usage", None)))
         choice = response.choices[0] if response.choices else None
         text = (choice.message.content or "") if choice else ""
+        if choice:
+            _openai_citations(choice.message, citations)
         cut_off = bool(choice) and choice.finish_reason == "length"
+    meter.add(usage)
     text = text.strip()
     # Cut off comes first: a model that reasons can spend every token before it writes a word.
     if cut_off:
         raise LLMError(f"the answer was cut off at max_tokens={max_tokens}; raise it or ask for less")
     if not text:
         raise LLMError("the model returned no text")
-    return text
+    return Answer(text, citations, usage)
+
+
+def _node_usage(u: dict[str, Any] | None) -> dict[str, Any]:
+    """One call's usage as ``complete()`` and ``run_tools()`` report it."""
+    u = u or {}
+    return {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0), "cost": u.get("cost")}
 
 
 # -- a tool-calling loop for node code ------------------------------------------------
@@ -948,6 +1132,7 @@ class ToolRun:
     usage: dict[str, Any] = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "cost": None})
     turns: int = 0
     stopped: str | None = None
+    citations: list[dict[str, str]] = field(default_factory=list)  # {url, title, excerpt} each
 
 
 PREVIEW_CHARS = 500  # of each tool result, kept in ToolRun.calls
@@ -971,6 +1156,8 @@ class _Reply:
     text: str
     calls: list[ToolCall]
     stop: str | None  # why the run cannot go on after this turn: cut off, declined
+    usage: dict[str, Any]
+    citations: list[dict[str, str]] = field(default_factory=list)
 
 
 def _describe(fn: Any) -> str:
@@ -1116,6 +1303,10 @@ def _shrink(v: Any, room: int) -> Any:
     return dict(kept) if isinstance(v, dict) else [x for _, x in kept]
 
 
+# To a model that can't be made to call a tool.
+LAST_TURN = "This is the last turn. Call only the {} tool now, with your best answer from what you have: no other tool will be run."
+
+
 def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeout: float | None) -> Any:
     """A function that sends the conversation so far (plus new tool results) to Claude and reads the reply."""
     import anthropic
@@ -1123,8 +1314,7 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
     client = anthropic.Anthropic()
     messages: list[Any] = []
 
-    def ask(prompt: str | None, results: list[tuple[str, str, bool]], tools: list[_Tool], force: str | None,
-            usage: dict[str, Any]) -> _Reply:
+    def ask(prompt: str | None, results: list[tuple[str, str, bool]], tools: list[_Tool], force: str | None) -> _Reply:
         if prompt is not None:
             messages.append({"role": "user", "content": prompt})
         if results:
@@ -1141,6 +1331,7 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
                 messages=messages,
                 tools=[t.wire() for t in tools],
                 tool_choice=choice,
+                cache_control={"type": "ephemeral"},  # each turn sends the conversation again: read it from the cache
                 timeout=anthropic.NOT_GIVEN if timeout is None else timeout,
             )
 
@@ -1157,17 +1348,15 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
                 said = last["content"]
                 last["content"] = [
                     *([{"type": "text", "text": said}] if isinstance(said, str) else said),
-                    {"type": "text", "text": f"This is the last turn. Call only the {force} tool now, with your best answer from what "
-                                             "you have: no other tool will be run."},
+                    {"type": "text", "text": LAST_TURN.format(force)},
                 ]
                 message = create(anthropic.NOT_GIVEN)
         except anthropic.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except anthropic.APIError as e:
             raise LLMError(_api_error("Anthropic", e)) from e
-        u = message.usage
-        usage["input_tokens"] += u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
-        usage["output_tokens"] += u.output_tokens
+        citations: list[dict[str, str]] = []
+        _anthropic_citations(message.content, citations)
         messages.append({"role": "assistant", "content": message.content})
         text = "".join(b.text for b in message.content if b.type == "text")
         calls = [
@@ -1179,7 +1368,7 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
             "refusal": "the model declined this request",
             "model_context_window_exceeded": "the conversation outgrew the model's context window",
         }.get(message.stop_reason or "")
-        return _Reply(text, calls, stop)
+        return _Reply(text, calls, stop, _node_usage(_anthropic_usage(message.usage)), citations)
 
     return ask
 
@@ -1192,37 +1381,44 @@ def _openai_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeou
                            default_headers={**endpoint.headers, **call_headers(endpoint.provider)} or None)
     messages: list[Any] = [{"role": "system", "content": system}] if system else []
     limit = {} if timeout is None else {"timeout": timeout}
+    cached = _wants_anthropic_cache(endpoint.provider, endpoint.model)  # each turn sends the conversation again
 
-    def ask(prompt: str | None, results: list[tuple[str, str, bool]], tools: list[_Tool], force: str | None,
-            usage: dict[str, Any]) -> _Reply:
+    def ask(prompt: str | None, results: list[tuple[str, str, bool]], tools: list[_Tool], force: str | None) -> _Reply:
         if prompt is not None:
             messages.append({"role": "user", "content": prompt})
         for call_id, text, is_error in results:
             messages.append({"role": "tool", "tool_call_id": call_id, "content": ("ERROR: " if is_error else "") + text})
-        forced = {"tool_choice": {"type": "function", "function": {"name": force}}} if force else {}
-        try:
-            response = client.chat.completions.create(
+
+        def create(**choice: Any) -> Any:
+            sent = [*messages[:-1], _with_cache_control(messages[-1])] if cached else messages
+            return client.chat.completions.create(
                 model=endpoint.model,
-                messages=messages,
+                messages=sent,
                 tools=OpenAICompatProvider._tools([t.wire() for t in tools]),
                 max_tokens=max_tokens,
-                **forced,
+                **choice,
                 **limit,
             )
+
+        try:
+            try:
+                response = create(**({"tool_choice": {"type": "function", "function": {"name": force}}} if force else {}))
+            except openai.BadRequestError as e:
+                # As in _anthropic_chat; OpenRouter says "This model does not support forced tool use".
+                if not force or not any(said in _err_text(e).lower() for said in ("tool_choice", "forced tool", "tool choice")):
+                    raise
+                messages.append({"role": "user", "content": LAST_TURN.format(force)})
+                response = create()
         except openai.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except openai.APIError as e:
             raise LLMError(_api_error(endpoint.provider, e)) from e
-        u = response.usage
-        if u is not None:
-            usage["input_tokens"] += u.prompt_tokens or 0
-            usage["output_tokens"] += u.completion_tokens or 0
-            cost = getattr(u, "cost", None)  # OpenRouter says what each call cost
-            if isinstance(cost, (int, float)):
-                usage["cost"] = (usage["cost"] or 0) + cost
+        usage = _node_usage(_openai_usage(response.usage))
         choice = response.choices[0] if response.choices else None
         if choice is None:
-            return _Reply("", [], "the model returned no reply")
+            return _Reply("", [], "the model returned no reply", usage)
+        citations: list[dict[str, str]] = []
+        _openai_citations(choice.message, citations)
         calls, wire = [], []
         for i, tc in enumerate(choice.message.tool_calls or []):
             fn = getattr(tc, "function", None)
@@ -1244,7 +1440,7 @@ def _openai_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeou
             "length": f"the reply was cut off at max_tokens={max_tokens}",
             "content_filter": "the model declined this request",
         }.get(choice.finish_reason or "")
-        return _Reply(choice.message.content or "", calls, stop)
+        return _Reply(choice.message.content or "", calls, stop, usage, citations)
 
     return ask
 
@@ -1261,6 +1457,7 @@ def run_tools(
     max_tool_errors: int = 3,
     max_result_chars: int = 8000,
     model: str | None = None,
+    parallel: int = 1,
 ) -> ToolRun:
     """Let the configured model call Python functions from inside a node until it answers.
 
@@ -1305,16 +1502,26 @@ def run_tools(
     where a model takes no forced tool call). Without ``finish``
     the answer is the model's final text.
 
+    ``parallel`` is how many of the calls a model makes in one turn may run
+    at once, on threads: worth it for tools that wait on a network (a search,
+    a page), and only for tools that are safe to call from several threads.
+    The default runs them one after another. Results go back to the model,
+    and into ``calls``, in the order it made them either way, and ``finish``
+    is never run beside others: it runs after them.
+
     Returns a ``ToolRun``: ``answer`` (the finish tool's arguments, or the
     text), ``calls`` (``(tool, args, result_preview, ok)`` for each call),
     ``usage`` (``input_tokens``, ``output_tokens`` and ``cost``, which is
-    None unless the provider reports it, as OpenRouter does), ``turns``, and
+    None unless the provider reports it, as OpenRouter does), ``citations``
+    (the pages a model that searches the web on its own says it drew on:
+    ``url``, ``title``, ``excerpt``), ``turns``, and
     ``stopped``: None when there is an answer, else why there is none (out
     of turns, the error cap, text where ``finish`` was due, a reply cut off
     at ``max_tokens``, which is per turn). Those do not raise, so a node can
     record them per row. Like ``complete()``, it raises ``LLMError`` when no
     model is configured or a call fails or runs out of ``timeout`` (seconds,
-    per call); the error's ``run`` holds the run until then.
+    per call), or when ``limit()`` is reached; the error's ``run`` holds the
+    run until then.
 
     Outputs are not reproducible: a re-run can call other tools and answer
     differently. Put ``calls`` and ``usage`` in the node's output so a run
@@ -1323,18 +1530,26 @@ def run_tools(
     specs = {name: _tool(name, spec) for name, spec in tools.items()}
     if finish is not None and finish not in specs:
         raise ValueError(f"run_tools: finish={finish!r} is not one of the tools ({', '.join(specs) or 'none'})")
+    if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
+        raise ValueError(f"run_tools: parallel is how many tool calls may run at once, 1 or more, not {parallel!r}")
     endpoint = _node_endpoint(model)
     chat = (_anthropic_chat if endpoint.provider == "anthropic" else _openai_chat)(endpoint, system, max_tokens, timeout)
+    meter = _meter()
     run = ToolRun()
     errors = 0
     results: list[tuple[str, str, bool]] = []
     for turn in range(1, max_turns + 1):
         force = finish if finish and turn == max_turns else None
         try:
-            reply = chat(prompt if turn == 1 else None, results, list(specs.values()), force, run.usage)
+            meter.check(endpoint.provider)
+            reply = chat(prompt if turn == 1 else None, results, list(specs.values()), force)
         except LLMError as e:
             e.run = run  # type: ignore[attr-defined]
             raise
+        meter.add(reply.usage)
+        _add_usage(run.usage, reply.usage)
+        for c in reply.citations:
+            _cite(run.citations, c["url"], c["title"], c["excerpt"])
         run.turns = turn
         if reply.stop:
             run.stopped = reply.stop
@@ -1349,8 +1564,7 @@ def run_tools(
                 run.stopped = "the model returned no text"
             return run
         results = []
-        for call in reply.calls:
-            ok, text = _run_call(specs.get(call.name), call, max_result_chars)
+        for call, (ok, text) in _run_calls(specs, reply.calls, max_result_chars, parallel, finish):
             run.calls.append((call.name, call.args, text[:PREVIEW_CHARS], ok))
             if ok and call.name == finish:
                 run.answer = call.args
@@ -1362,6 +1576,27 @@ def run_tools(
             results.append((call.id, text, not ok))
     run.stopped = f"no answer after max_turns={max_turns} turns"
     return run
+
+
+def _run_calls(
+    specs: dict[str, _Tool], calls: list[ToolCall], limit: int, parallel: int, finish: str | None
+) -> Iterator[tuple[ToolCall, tuple[bool, str]]]:
+    """Each call of one turn with what came of it, in order. Up to
+    ``parallel`` run at once: those before a call of ``finish``, which ends
+    the run, so what comes after it is not started."""
+    i = 0
+    while i < len(calls):
+        end = i
+        while parallel > 1 and end < len(calls) and calls[end].name != finish:
+            end += 1
+        batch = calls[i:end]
+        if len(batch) < 2:
+            yield calls[i], _run_call(specs.get(calls[i].name), calls[i], limit)
+            i += 1
+            continue
+        with ThreadPoolExecutor(max_workers=min(parallel, len(batch)), thread_name_prefix="exuvia-tool") as pool:
+            yield from zip(batch, list(pool.map(lambda c: _run_call(specs.get(c.name), c, limit), batch)), strict=True)
+        i = end
 
 
 def _run_call(tool: _Tool | None, call: ToolCall, limit: int) -> tuple[bool, str]:

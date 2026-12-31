@@ -25,7 +25,9 @@ At build time, `publish-view`:
 
 At request time, there is no Python process, no database server, and no backend
 compute — every filter, sort, chart, and map interaction runs in the browser
-over the pre-built assets. See the live
+over the pre-built assets. Nothing can be changed there either: in a view with an
+[editable table](editable-tables.md), `useEditable` says `canEdit: false` and has
+no rows, so show what people entered through a node that reads the table. See the live
 [Every month since 1850](https://exuvia.run/demos/climate-warming/)
 for an example published this way (6 static files, about 750 KiB over the
 wire, refreshed weekly from NOAA).

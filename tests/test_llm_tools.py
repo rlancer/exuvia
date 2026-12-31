@@ -216,6 +216,43 @@ def test_anthropic_asks_in_words_where_a_model_takes_no_forced_tool(anthropic_fa
         llm.run_tools("Vet ACME.", tools=TOOLS, finish="submit", max_turns=1)
 
 
+def test_openai_asks_in_words_where_a_model_takes_no_forced_tool(openai_fake):
+    import httpx
+
+    def refusal(text):
+        response = httpx.Response(400, request=httpx.Request("POST", "http://llm.internal/v1/chat/completions"))
+        return openai.BadRequestError(text, response=response, body={"message": text})
+
+    refused = refusal("This model does not support forced tool use. Use automatic tool choice.")  # as OpenRouter says it
+    openai_fake.replies = [refused, oa_reply(calls=[("b", "submit", '{"decision": "drop", "reason": "r"}')])]
+    run = llm.run_tools("Vet.", tools=TOOLS, finish="submit", max_turns=1)
+    assert run.answer == {"decision": "drop", "reason": "r"}
+    forced, asked = openai_fake.requests
+    assert "tool_choice" in forced and "tool_choice" not in asked
+    assert asked["messages"][-1]["content"].startswith("This is the last turn. Call only the submit tool now")
+    openai_fake.replies = [refusal("max_tokens is too large")]
+    with pytest.raises(llm.LLMError, match="too large"):
+        llm.run_tools("Vet.", tools=TOOLS, finish="submit", max_turns=1)
+
+
+def test_a_long_conversation_is_read_from_the_cache(openai_fake, clean_env, anthropic_fake):
+    """Each turn sends all that was said before: marked for the cache where Claude needs it said, and only in what is sent."""
+    turns = [oa_reply(calls=[("a", "price_history", '{"ticker": "ACME"}')]), oa_reply("done", finish="stop")]
+    openai_fake.replies = list(turns)
+    llm.run_tools("Vet.", tools=TOOLS)
+    assert "cache_control" not in str(openai_fake.requests)
+    clean_env.setattr(llm, "resolve_endpoint", lambda: llm.Endpoint("openrouter", "anthropic/claude-x", api_key="k", base_url="http://x"))
+    openai_fake.replies, openai_fake.requests[:] = list(turns), []
+    llm.run_tools("Vet.", tools=TOOLS)
+    first, second = openai_fake.requests
+    assert first["messages"][-1]["content"][0]["cache_control"] == second["messages"][-1]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert second["messages"][0]["content"] == "Vet."
+    clean_env.setattr(llm, "resolve_endpoint", lambda: llm.Endpoint("anthropic", "claude", api_key="k"))
+    anthropic_fake.replies = [an_reply("done", stop="end_turn")]
+    llm.run_tools("Vet.", tools=TOOLS)
+    assert anthropic_fake.requests[0]["cache_control"] == {"type": "ephemeral"}
+
+
 def test_anthropic_loop_is_a_plain_call_and_forces_finish_last(anthropic_fake):
     anthropic_fake.replies = [
         an_reply(text="Looking.", calls=[("t1", "price_history", {"ticker": "ACME"})], usage=(100, 20), cache=(5, 7)),
@@ -498,3 +535,160 @@ def test_run_tools_takes_a_model(request, provider):
     assert llm.run_tools("Go.", tools=TOOLS, model="vendor/other-model").answer == "done"
     default = "some/model" if provider == "openai" else llm.ANTHROPIC_DEFAULT
     assert [r["model"] for r in fake.requests] == [default, "vendor/other-model"]
+
+
+# -- cost, citations, parallel calls, the cap --------------------------------------
+@pytest.fixture
+def meter(monkeypatch):
+    """A meter of its own: outside a run they share the process's."""
+    m = llm._Meter()
+    monkeypatch.setattr(llm, "_repl_meter", m)
+    return m
+
+
+def priced(reply, **usage):
+    """The reply with OpenRouter's own usage fields."""
+    data = reply.model_dump()
+    data["usage"] |= usage
+    return ChatCompletion.model_validate(data)
+
+
+def cited(reply, *pages):
+    data = reply.model_dump()
+    data["choices"][0]["message"]["annotations"] = [
+        {"type": "url_citation", "url_citation": {"url": u, "title": t, "content": c, "start_index": 0, "end_index": 1}}
+        for u, t, c in pages
+    ]
+    return ChatCompletion.model_validate(data)
+
+
+@pytest.mark.parametrize("fields, cost", [
+    ({"cost": 0, "is_byok": True, "cost_details": {"upstream_inference_cost": 0.02}}, 0.02),
+    ({"cost": 0.001, "is_byok": True, "cost_details": {"upstream_inference_cost": 0.02}}, 0.021),
+    # Without a key of the account's own the upstream's price is already in the cost.
+    ({"cost": 0.02, "is_byok": False, "cost_details": {"upstream_inference_cost": 0.02}}, 0.02),
+    ({"cost": 0.02, "is_byok": True, "cost_details": {"upstream_inference_cost": None}}, 0.02),
+    ({"cost": 0.02, "is_byok": True}, 0.02),
+    ({}, None),
+])
+def test_a_call_paid_with_the_accounts_own_provider_key_costs_what_the_provider_charges(openai_fake, meter, fields, cost):
+    openai_fake.replies = [priced(oa_reply("ok", finish="stop"), **fields), priced(oa_reply("ok", finish="stop"), **fields)]
+    assert llm.run_tools("q", tools=TOOLS).usage["cost"] == pytest.approx(cost)
+    assert llm.complete("q").usage == {"input_tokens": 10, "output_tokens": 5, "cost": pytest.approx(cost)}
+    assert llm.spent() == {"calls": 2, "input_tokens": 20, "output_tokens": 10, "cost": pytest.approx(cost and cost * 2)}
+
+
+def test_the_pages_a_model_cites_come_back_with_its_answer(openai_fake, meter):
+    a, b = ("https://a.example/1", "A", "first"), ("https://b.example", "B", "")
+    openai_fake.replies = [
+        cited(oa_reply("Yes.", finish="stop"), a, b, ("https://a.example/1", "A", "second")),
+        cited(oa_reply(calls=[("c", "base_rate", '{"sector": "tech"}')]), a),
+        cited(oa_reply("Yes.", finish="stop"), a, b),
+    ]
+    answer = llm.complete("Is it?")
+    assert answer == "Yes." and isinstance(answer, str)
+    assert answer.citations == [
+        {"url": "https://a.example/1", "title": "A", "excerpt": "first\nsecond"}, {"url": "https://b.example", "title": "B", "excerpt": ""},
+    ]
+    run = llm.run_tools("Is it?", tools=TOOLS)
+    assert [c["url"] for c in run.citations] == ["https://a.example/1", "https://b.example"]
+
+
+def test_claudes_web_citations_come_back_too(anthropic_fake, meter):
+    reply = an_reply("Shannon was born in 1916.", stop="end_turn")
+    reply.content[0].citations = [type("C", (), {"url": "https://w.example", "title": "W", "cited_text": "born 1916"})()]
+    anthropic_fake.replies = [reply]
+    assert llm.complete("When?").citations == [{"url": "https://w.example", "title": "W", "excerpt": "born 1916"}]
+
+
+def test_an_answer_is_stored_like_any_text():
+    import copy as copies
+    import pickle
+
+    import pandas as pd
+    import pyarrow as pa
+
+    answer = llm.Answer("héllo", [{"url": "u", "title": "", "excerpt": ""}], {"cost": 1})
+    assert json.dumps({"a": answer}) == json.dumps({"a": "héllo"}) and type(str(answer)) is str
+    table = pa.Table.from_pandas(pd.DataFrame({"a": [answer, "b"]}))
+    assert table["a"].to_pylist() == ["héllo", "b"] and pa.types.is_string(pa.array([answer]).type)
+    for same in (pickle.loads(pickle.dumps(answer)), copies.deepcopy(answer)):
+        assert same == answer and same.citations == answer.citations and same.usage == {"cost": 1}
+
+
+def test_calls_of_one_turn_run_at_once_when_asked_and_stay_in_order(openai_fake, meter):
+    import threading
+
+    together = threading.Barrier(3, timeout=20)  # broken, so an error, unless three calls are in it at once
+    done = []
+
+    def look(n: int) -> int:
+        together.wait()
+        done.append(n)
+        return n
+
+    openai_fake.replies = [
+        oa_reply(calls=[*((str(i), "look", json.dumps({"n": i})) for i in range(3)), ("f", "submit", '{"decision": "keep", "reason": "r"}'),
+                        ("late", "look", '{"n": 9}')]),
+    ]
+    run = llm.run_tools("q", tools={"look": look, "submit": submit}, finish="submit", parallel=3)
+    assert run.answer == {"decision": "keep", "reason": "r"}
+    assert [(c[0], c[2], c[3]) for c in run.calls] == [("look", "0", True), ("look", "1", True), ("look", "2", True), ("submit", "null", True)]
+    assert sorted(done) == [0, 1, 2]  # nothing after the finish call was started
+
+
+def test_parallel_calls_count_errors_and_answer_the_model_in_order(openai_fake, meter):
+    def odd(n: int) -> int:
+        if n % 2 == 0:
+            raise ValueError(f"no {n}")
+        return n
+
+    turn = oa_reply(calls=[(str(i), "odd", json.dumps({"n": i})) for i in range(4)])
+    openai_fake.replies = [turn, oa_reply("done", finish="stop")]
+    run = llm.run_tools("q", tools={"odd": odd}, parallel=8, max_tool_errors=2)  # never two in a row
+    assert run.answer == "done" and [c[3] for c in run.calls] == [False, True, False, True]
+    sent = [(m["tool_call_id"], m["content"]) for m in openai_fake.requests[1]["messages"] if m["role"] == "tool"]
+    assert sent == [("0", "ERROR: ValueError: no 0"), ("1", "1"), ("2", "ERROR: ValueError: no 2"), ("3", "3")]
+    openai_fake.replies = [turn]
+    assert llm.run_tools("q", tools={"odd": odd}, parallel=8, max_tool_errors=1).stopped == "1 tool errors in a row (max_tool_errors=1)"
+    for bad in (0, True, 1.5):
+        with pytest.raises(ValueError, match="parallel"):
+            llm.run_tools("q", tools={"odd": odd}, parallel=bad)
+
+
+def test_a_cap_stops_the_next_call_and_keeps_what_was_done(openai_fake, meter):
+    llm.limit(cost=0.05)
+    call = oa_reply(calls=[("a", "base_rate", '{"sector": "tech"}')], cost=0.03)
+    openai_fake.replies = [call, call, call]
+    with pytest.raises(llm.LimitReached, match=r"spent \$0.06 .* allows \$0.05") as e:
+        llm.run_tools("q", tools=TOOLS)
+    assert len(openai_fake.requests) == 2 and len(e.value.run.calls) == 2 and e.value.run.usage["cost"] == pytest.approx(0.06)
+    with pytest.raises(llm.LimitReached):
+        llm.complete("q")
+    llm.limit(tokens=40)
+    openai_fake.replies = [oa_reply("ok", finish="stop")]
+    assert llm.complete("q") == "ok"  # 30 tokens so far
+    with pytest.raises(llm.LimitReached, match="45 tokens"):
+        llm.complete("q")
+    llm.limit()
+    openai_fake.replies = [oa_reply("ok", finish="stop")]
+    assert llm.complete("q") == "ok"
+    for bad in ({"cost": 0}, {"tokens": -1}, {"cost": "2"}, {"tokens": True}):
+        with pytest.raises(ValueError, match="above zero"):
+            llm.limit(**bad)
+
+
+def test_a_cost_cap_is_refused_where_no_cost_is_said(request, meter, openai_fake):
+    llm.limit(cost=1)
+    openai_fake.replies = [oa_reply("ok", finish="stop")]
+    assert llm.complete("q") == "ok"  # nothing said yet: the first reply shows it
+    with pytest.raises(llm.LLMError, match=r"doesn't say what a call costs.*tokens=") as e:
+        llm.complete("q")
+    assert not isinstance(e.value, llm.LimitReached)
+
+
+def test_a_cost_cap_is_refused_on_anthropic_before_any_call(anthropic_fake, meter):
+    llm.limit(cost=1)
+    with pytest.raises(llm.LLMError, match="Anthropic's API doesn't say"):
+        llm.complete("q")
+    assert not anthropic_fake.requests

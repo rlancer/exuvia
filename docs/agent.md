@@ -271,7 +271,43 @@ function that raises sends the model the error to react to. A result goes
 to the model as text (anything but a string as JSON) cut to 8,000
 characters (`max_result_chars=`), JSON at whole items. A re-run can call
 other tools and answer differently: keep `calls` and `usage` in the output
-so a run can be audited.
+so a run can be audited. `parallel=4` runs up to four of the calls a model
+makes in one turn at once, for tools that wait on a network and are safe to
+call from threads.
+
+**What a run may spend.** `llm.limit(cost=2.00)`, or `tokens=`, at the start of
+a node caps all its model calls and searches together, on all its threads. The
+call after the cap is reached is not made and raises `llm.LimitReached`; calls
+already under way finish, so a run can go over by those. Each retry starts a
+new count. `llm.spent()` says what was used so far. A cap in dollars needs an
+endpoint that says what a call cost, as OpenRouter does: on Anthropic's own API
+and most gateways it raises, and `tokens=` is the one to use.
+
+**Web research.** `exuvia.web` gives a model from a node a search and a page
+reader, and checks its quotes:
+
+```python
+from exuvia import llm, web
+
+reader = web.Reader()
+run = llm.run_tools(question, tools={**reader.tools(), "submit": submit}, finish="submit", parallel=4)
+reader.check(run.answer["url"], run.answer["quote"]).status   # "on the page", "not on the page", "page did not open"
+```
+
+- `web.search(query)` uses the node's own model key: OpenRouter's web plugin, or
+  Claude's web search on Anthropic's API. Each search is charged for, by
+  OpenRouter about $0.007 and by Anthropic $0.01, beside the tokens. On another endpoint
+  pass a search of your own: `web.Reader(search=mine)`.
+- `Reader` fetches pages and PDFs from where the node runs, and keeps the text
+  of each, so a quote is checked against what the model was shown. It reads
+  plain HTTP: a page built by JavaScript, or behind a wall against robots, does
+  not open. It refuses addresses on this machine and on private networks.
+- A model that searches by itself (`model="openai/gpt-5.2:online"` on
+  OpenRouter) says which pages it used in `citations`, on what `complete()`
+  and `run_tools` return.
+
+[Deep research](deep-research.md) says when a graph of these is worth building,
+and what a single agent does better.
 
 **Project notes.** Put an `AGENTS.md` next to `exuvia.json` (or an `instructions`
 string in it) to tell the agent about this project's data sources, helpers
