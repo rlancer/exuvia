@@ -75,10 +75,10 @@ try {
     await page.locator('.copy[data-state="copied"]').waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Fetch https:\/\/exuvia\.run\/agents\.md and set up exuvia for me\.$/);
   }
-  // Its other tabs copy commands to run by hand.
+  // Its other tabs copy commands to run by hand, and the prompt for a hub.
   await page.goto(base + "/");
   const starter = page.locator(".get-started").first();
-  for (const [tab, command] of [["uv", /^uvx exuvia init/], ["pip", /^pip install exuvia\n/], ["Team hub", /^curl -O [^]*docker compose up/]]) {
+  for (const [tab, command] of [["uv", /^uvx exuvia init/], ["pip", /^pip install exuvia; exuvia init/], ["Team hub", /^Fetch https:\/\/exuvia\.run\/agents\.md and set up a team hub\.$/]]) {
     await starter.getByRole("tab", { name: tab, exact: true }).click();
     assert.equal(await starter.locator(".copy:visible").count(), 1);
     await starter.locator(".copy:visible").click();

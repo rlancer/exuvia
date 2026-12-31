@@ -210,7 +210,9 @@ line (its DNS record must point at your cluster's ingress or your host). The
 address picks how it deploys: `compose` for Docker Compose or Podman
 Compose, or change it to `swarm` for Docker Swarm or `kubernetes` for
 Kubernetes ([Compose, Swarm and Kubernetes](#compose-swarm-and-kubernetes)
-has the difference). The landing page has a picker that fills both in.
+has the difference). The [Get started](https://exuvia.run/get-started/#server) page
+has a picker that fills both in. Or tell the agent "Fetch https://exuvia.run/agents.md
+and set up a team hub", and it asks you for both.
 
 ```text
 Deploy exuvia for me as a hub, with the UI at this hostname:

@@ -1,13 +1,13 @@
 ---
 // The site's call to action, wherever somebody can get started: a prompt to
 // paste into the coding agent a reader already has, and beside it, a tab each,
-// the commands for uv, for pip and for a team's hub. The prompt comes from
-// docs/agent-setup.md; the commands are the README's ("Install by hand" and
-// "Run it for your team"). The tabs and the copying are done in Base.astro.
-import { agentSetupPrompt } from "../lib/docs";
+// the commands for uv and for pip, and the prompt for a team's hub. The setup
+// prompt comes from docs/agent-setup.md; the commands are the README's
+// ("Install by hand"). Two lines each at most, so that the box stays low. The
+// tabs and the copying are done in Base.astro.
+import { agentHubPrompt, agentSetupPrompt } from "../lib/docs";
 import { copyButton, escapeHtml, getHighlighter, highlight } from "../lib/highlight";
 import { url } from "../lib/paths";
-import { RAW } from "../lib/project";
 
 interface Props {
   /** Tells two of them on one page apart. */
@@ -16,19 +16,12 @@ interface Props {
 const { id = "start" } = Astro.props;
 const h = await getHighlighter();
 const bash = (...lines: string[]) => highlight(h, lines.join("\n"), "bash");
+const prompt = (text: string) => `<pre class="prompt"><code>${escapeHtml(text)}</code></pre>`;
 const ways = [
-  { id: "agent", label: "Agent", code: `<pre><code>${escapeHtml(agentSetupPrompt())}</code></pre>` },
+  { id: "agent", label: "Agent", code: prompt(agentSetupPrompt()) },
   { id: "uv", label: "uv", code: bash("uvx exuvia init my-research", "uvx exuvia serve my-research") },
-  { id: "pip", label: "pip", code: bash("pip install exuvia", "exuvia init my-research", "exuvia serve my-research") },
-  {
-    id: "hub",
-    label: "Team hub",
-    code: bash(
-      `curl -O ${RAW}/deploy/compose.yaml`,
-      `echo "EXUVIA_API_TOKEN=$(openssl rand -hex 16)" > .env`,
-      "docker compose up -d --wait --pull always",
-    ),
-  },
+  { id: "pip", label: "pip", code: bash("pip install exuvia; exuvia init my-research", "exuvia serve my-research") },
+  { id: "hub", label: "Team hub", code: prompt(agentHubPrompt()) },
 ];
 ---
 
@@ -53,7 +46,7 @@ const ways = [
     {
       ways.map((way, i) => (
         <div
-          class:list={["panel", way.id]}
+          class="panel"
           role="tabpanel"
           id={`${id}-${way.id}`}
           aria-labelledby={`${id}-tab-${way.id}`}
@@ -62,10 +55,10 @@ const ways = [
           <div class="code" data-code>
             <Fragment set:html={way.code + copyButton()} />
           </div>
-          {way.id === "agent" && <p>Paste it into Claude Code, Cursor, Codex or any agent with a terminal.</p>}
+          {way.id === "agent" && <p>Paste it into Claude Code, Cursor, Codex or any terminal agent.</p>}
           {way.id === "uv" && <p>Then open <a href="http://127.0.0.1:7420">127.0.0.1:7420</a>. uv fetches Python if you need it.</p>}
           {way.id === "pip" && <p>Then open <a href="http://127.0.0.1:7420">127.0.0.1:7420</a>. Needs Python 3.11 or newer.</p>}
-          {way.id === "hub" && <p>Open localhost:7420 with the token in .env, or <a href={url("/get-started/#server")}>let an agent deploy it</a>.</p>}
+          {way.id === "hub" && <p>Needs Docker or Kubernetes. Or <a href={url("/docs/deploying/#compose-swarm-and-kubernetes")}>deploy it by hand</a>.</p>}
         </div>
       ))
     }
@@ -92,7 +85,7 @@ const ways = [
     display: flex;
     flex-direction: column;
     grid-area: 1 / 1;
-    padding: 0.85rem 0.7rem 0.8rem 1.1rem;
+    padding: 0.7rem 0.6rem 0.7rem 1.1rem;
   }
   .panel[hidden] {
     visibility: hidden;
@@ -100,7 +93,7 @@ const ways = [
   .code {
     display: flex;
     align-items: flex-start;
-    gap: 0.8rem;
+    gap: 0.6rem;
     border: 0;
     border-radius: 0;
     background: none;
@@ -109,24 +102,20 @@ const ways = [
     flex: 1;
     min-width: 0;
     padding: 0;
+    font-size: 0.9rem;
     line-height: 1.5;
     scrollbar-width: none;
   }
   .code :global(.copy) {
     position: static;
   }
-  .agent :global(pre) {
-    display: -webkit-box;
-    overflow: hidden;
+  .code :global(.prompt) {
     white-space: normal;
     overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
   }
   p {
     margin: auto 0 0;
-    padding-top: 0.6rem;
+    padding-top: 0.45rem;
     color: var(--muted);
     font-size: 1rem;
     line-height: 1.4;

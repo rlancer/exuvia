@@ -794,6 +794,11 @@ export function agentSetupPrompt(): string {
   return checkPrompt(textBlock(AGENT_SETUP));
 }
 
+/** The same for a team's hub: /agents.md has the agent ask where it goes, and sends it to that target's steps. */
+export function agentHubPrompt(): string {
+  return checkPrompt(`Fetch ${SITE}/agents.md and set up a team hub.`);
+}
+
 /** The prompt that has an agent deploy a hub to a server or cluster, read from docs/deploying.md. */
 export function agentDeployPrompt(): string {
   const prompt = checkPrompt(textBlock(DEPLOY.doc, DEPLOY.subheading), true);
