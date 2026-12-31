@@ -475,7 +475,6 @@ def create_executor_app() -> FastAPI:
     @app.get("/v1/runs/{run_id}/saved/{name}", dependencies=[Depends(auth)])
     def saved(run_id: str, name: str) -> FileResponse:
         """Rows the node saved as it ran (exuvia.save), or its state then."""
-        run_dir(run_id)
         ran = results.get(run_id) or {"saved": []}
         kept = next((n for n in ran["saved"] if n == name), None)
         path = ran["out"] / saved_rows.FOLDER / kept if kept else None

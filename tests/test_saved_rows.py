@@ -150,7 +150,10 @@ def test_a_process_that_dies_mid_run_loses_no_saved_rows(tmp_path, go_async):
         while not list((tmp_path / ".exuvia/staging").glob("*/saved/000002.parquet")) and time.monotonic() < until:
             time.sleep(0.05)
     finally:
-        os.killpg(proc.pid, signal.SIGKILL)
+        if os.name == "nt":  # /T: with the node's process
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
     ws = Workspace(tmp_path)
     r = ws.store.runs_for("work")[0]
