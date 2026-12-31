@@ -23,8 +23,8 @@ try {
   const toggle = page.getByRole("button", { name: "Menu", exact: true });
   await toggle.click();
   await nav.getByText("Examples", { exact: true }).click();
-  await nav.getByRole("link", { name: "Market volatility monitor" }).click();
-  await page.waitForURL(base + "/examples/markets/");
+  await nav.getByRole("link", { name: "Global climate warming" }).click();
+  await page.waitForURL(base + "/examples/climate-warming/");
   assert.equal(await nav.isVisible(), false);
   await toggle.click();
   await nav.getByText("Connectors").click();

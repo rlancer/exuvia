@@ -16,11 +16,6 @@ export const examples = {
   "inflation-forecast": "Wall Street or Kalshi?",
   "privacy-laws": "State privacy laws",
   slopdex: "The Sloppies",
-  markets: "Market volatility monitor",
-  operations: "Operations dashboard",
-  review: "AI document review",
-  briefing: "Daily briefing",
-  quality: "Data quality monitor",
 };
 
 type Menu = { label: string; links: [string, string][] };
@@ -39,14 +34,6 @@ export const menus: Menu[] = [
     label: "Examples",
     links: [
       ["All examples", "/examples/"],
-      ["Live app: climate warming", "/demos/climate-warming/"],
-      ["Live app: international soccer", "/demos/world-soccer/"],
-      ["Live app: satellites", "/demos/satellites/"],
-      ["Live app: NYC taxi", "/demos/nyc-taxi/"],
-      ["Live app: SEC filings", "/demos/sec-research/"],
-      ["Live app: inflation forecasts", "/demos/inflation-forecast/"],
-      ["Live app: state privacy laws", "/demos/privacy-laws/"],
-      ["Live app: The Sloppies", "https://slop.exuvia.run/"],
       ...Object.entries(examples).map(([slug, name]): [string, string] => [name, `/examples/${slug}/`]),
     ],
   },
