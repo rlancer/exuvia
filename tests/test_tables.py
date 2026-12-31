@@ -607,7 +607,8 @@ def test_rows_outlive_refreshes_retention_and_the_node_itself(desk):
     desk.applied()
     desk.run("themes", force=True)
     ok(desk.c.put("/api/storage/retention", json={"keep_versions": 0}))
-    ok(desk.c.post("/api/storage/retention/apply", json={}))
+    # 409 while a run is under way: the one of `joined` that follows from `themes`.
+    until(lambda: desk.c.post("/api/storage/retention/apply", json={}).status_code == 200)
     assert desk.sql("select note from notes order by 1") == [["keep me"], ["unmatched"]]
     ok(desk.c.delete("/api/nodes/notes"))
     assert desk.c.get("/api/tables/notes").status_code == 404

@@ -1,5 +1,6 @@
 """exuvia.save(): the rows a partitioned node finished before its run was stopped (saved_rows.py)."""
 
+import contextlib
 import json
 import os
 import signal
@@ -19,7 +20,7 @@ from exuvia.workspace import Workspace
 # Works through data/items.json, saving each; data/stop.json says at which item, and how, it ends early.
 # Every item it works on is written to data/log.txt.
 WORK = '''
-    import json, time
+    import json, os, time
     from pathlib import Path
     import pandas as pd
     import exuvia
@@ -34,6 +35,7 @@ WORK = '''
                 continue
             if item == stop.get("at"):
                 if stop["how"] == "wait":
+                    Path("data/pid.txt").write_text(str(os.getpid()))
                     time.sleep(60)
                 raise RuntimeError("stopped at " + item)
             with open("data/log.txt", "a") as f:
@@ -147,7 +149,7 @@ def test_a_process_that_dies_mid_run_loses_no_saved_rows(tmp_path, go_async):
     proc = subprocess.Popen([sys.executable, "-c", textwrap.dedent(script), str(tmp_path)], start_new_session=True)
     try:
         until = time.monotonic() + 60
-        while not list((tmp_path / ".exuvia/staging").glob("*/saved/000002.parquet")) and time.monotonic() < until:
+        while not (tmp_path / "data/pid.txt").exists() and time.monotonic() < until:
             time.sleep(0.05)
     finally:
         if os.name == "nt":  # /T: with the node's process
@@ -155,6 +157,8 @@ def test_a_process_that_dies_mid_run_loses_no_saved_rows(tmp_path, go_async):
         else:
             os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
+        with contextlib.suppress(OSError, ValueError):  # the node's process leads a group of its own
+            os.kill(int((tmp_path / "data/pid.txt").read_text()), signal.SIGTERM)
     ws = Workspace(tmp_path)
     r = ws.store.runs_for("work")[0]
     assert r["status"] == "failed" and "kept the 4 rows" in ws.store.run(r["id"])["log"] and len(kept(ws)) == 1
