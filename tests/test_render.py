@@ -743,24 +743,38 @@ def tls(tmp_path, monkeypatch):
 
 
 def test_a_browser_that_never_answers_over_tls_does_not_hold_the_render(tls, monkeypatch):
+    """Many at once: a reader that outlives its connection would take the
+    bytes of another one, which then ends in some other error."""
     import socket
 
     monkeypatch.setattr(render, "CONNECT_TIMEOUT", 0.5)
-    listener = socket.create_server(("127.0.0.1", 0))
+    listener = socket.create_server(("127.0.0.1", 0), backlog=64)
     held, ended = [], []
 
-    def ask():
-        try:
-            render._Browser(f"wss://127.0.0.1:{listener.getsockname()[1]}/devtools/browser/x")
-        except TimeoutError:
-            ended.append("timed out")
+    def serve():
+        with contextlib.suppress(OSError):  # closed, at the end
+            while True:
+                raw = listener.accept()[0]
+                threading.Thread(target=answer_tls_only, args=(raw,), daemon=True).start()
 
-    threading.Thread(target=lambda: held.append(tls.wrap_socket(listener.accept()[0], server_side=True)),
-                     daemon=True).start()
-    asking = threading.Thread(target=ask, daemon=True)
-    asking.start()
-    asking.join(30)
-    assert ended == ["timed out"]
+    def answer_tls_only(raw):
+        with contextlib.suppress(OSError):  # gave up before this was done
+            held.append(tls.wrap_socket(raw, server_side=True))
+
+    def ask():
+        for _ in range(4):
+            try:
+                render._Browser(f"wss://127.0.0.1:{listener.getsockname()[1]}/devtools/browser/x")
+            except Exception as e:  # noqa: BLE001 - which one it is, is the test
+                ended.append(type(e).__name__)
+
+    threading.Thread(target=serve, daemon=True).start()
+    asking = [threading.Thread(target=ask, daemon=True) for _ in range(12)]
+    for t in asking:
+        t.start()
+    for t in asking:
+        t.join(30)
+    assert ended == ["TimeoutError"] * 48
     for s in (*held, listener):
         s.close()
 
