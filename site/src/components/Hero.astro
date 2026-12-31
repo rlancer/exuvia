@@ -348,7 +348,9 @@ const apps = [
   .lede span[data-on] {
     color: #fff;
   }
-  .start {
+  /* Narrower than its column: the widest of the figures reach into it. */
+  .pitch > .start {
+    width: 90%;
     max-width: 38rem;
     margin-top: 1.8rem;
   }
@@ -518,6 +520,9 @@ const apps = [
     .pitch {
       display: contents;
     }
+    .pitch > .start {
+      width: 100%;
+    }
     .license {
       order: 1;
       margin: 0.4rem 0 1.6rem;
@@ -537,7 +542,7 @@ const apps = [
       margin-top: 0.9rem;
       font-size: 1.25rem;
     }
-    .start {
+    .pitch > .start {
       margin-top: 1.1rem;
     }
     ul {
