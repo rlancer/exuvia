@@ -424,7 +424,7 @@ node tools/render.mjs --film inflation-forecast --workers 4 --poster
 ### One agent or a graph: `privacy-laws`
 
 `help/privacy-laws` asks when deep research should be a graph, with `examples/privacy_laws`. It is one
-canvas like the film above, and about half of it is the real workbench and page. `data.py` takes the answers from the
+canvas like the film above, and about a third of it is the real workbench and page. `data.py` takes the answers from the
 example, and the film stops with an error when a spoken number no longer matches. The figures of the comparison are the
 README's of the example: check them there. It needs the font P052 (`apt install fonts-urw-base35`).
 
