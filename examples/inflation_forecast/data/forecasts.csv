@@ -1,0 +1,763 @@
+month,released,published,bank,measure,forecast,source
+2024-08,2024-09-11,2024-09-10,TD Securities,core,0.14,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,TD Securities,headline,0.14,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,HSBC,core,0.17,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,HSBC,headline,0.14,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Nomura,core,0.17,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Nomura,headline,0.13,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Barclays,core,0.19,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Barclays,headline,0.14,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,CIBC,core,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,CIBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Citi,core,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Citi,headline,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Scotia,core,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Scotia,headline,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,SEB,core,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,SEB,headline,0.1,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,SocGen,core,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,SocGen,headline,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,UBS,core,0.20,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,UBS,headline,0.16,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Morgan Stanley,core,0.20,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Morgan Stanley,headline,0.17,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Bank of America,core,0.21,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Bank of America,headline,0.15,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,JPMorgan,core,0.21,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Deutsche Bank,core,0.23,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Deutsche Bank,headline,0.20,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Goldman Sachs,core,0.23,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Goldman Sachs,headline,0.18,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Wells Fargo,core,0.25,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Wells Fargo,headline,0.19,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Natixis,core,0.25,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,Natixis,headline,0.17,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,BNP Paribas,core,0.3,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,BNP Paribas,headline,0.2,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,RBC,core,0.1,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-08,2024-09-11,2024-09-10,RBC,headline,0.1,https://media.marketnews.com/USCPI_Prev_Sep2024_66514cfe2d.pdf
+2024-09,2024-10-10,2024-10-08,CIBC,core,0.2,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,CIBC,headline,0.1,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Scotia,core,0.2,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Scotia,headline,0.1,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,SEB,core,0.2,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,SEB,headline,0.0,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,SocGen,core,0.2,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,SocGen,headline,0.1,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Barclays,core,0.24,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Barclays,headline,0.08,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Deutsche Bank,core,0.24,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Deutsche Bank,headline,0.05,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,TD Securities,core,0.24,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,TD Securities,headline,0.06,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Citi,core,0.25,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Citi,headline,0.10,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Morgan Stanley,core,0.26,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Morgan Stanley,headline,0.09,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Wells Fargo,core,0.26,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Wells Fargo,headline,0.1,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,HSBC,core,0.26,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,HSBC,headline,0.09,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Nomura,core,0.27,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Nomura,headline,0.09,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Goldman Sachs,core,0.28,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Goldman Sachs,headline,0.10,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Natixis,core,0.29,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Natixis,headline,0.11,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,JPMorgan,core,0.29,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,JPMorgan,headline,0.1,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Bank of America,core,0.30,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,Bank of America,headline,0.10,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,UBS,core,0.31,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-09,2024-10-10,2024-10-08,UBS,headline,0.13,https://media.marketnews.com/USCPI_Prev_Oct2024_cbca0180b0.pdf
+2024-11,2024-12-11,2024-12-09,JPMorgan,core,0.32,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,JPMorgan,headline,0.29,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,UBS,core,0.31,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,UBS,headline,0.31,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,HSBC,core,0.31,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,HSBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,CIBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Scotia,headline,0.3,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,TD Securities,core,0.29,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,TD Securities,headline,0.3,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Nomura,core,0.28,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Nomura,headline,0.26,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Goldman Sachs,core,0.28,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Goldman Sachs,headline,0.28,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Morgan Stanley,core,0.28,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Morgan Stanley,headline,0.27,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,BNP Paribas,core,0.27,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,BNP Paribas,headline,0.26,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Deutsche Bank,core,0.27,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Deutsche Bank,headline,0.30,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Jefferies,core,0.26,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Jefferies,headline,0.22,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Barclays,core,0.25,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Barclays,headline,0.27,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,SEB,core,0.25,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,SEB,headline,0.2,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Wells Fargo,core,0.25,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Wells Fargo,headline,0.25,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Bank of America,core,0.23,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,Bank of America,headline,0.2,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,SocGen,core,0.2,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-11,2024-12-11,2024-12-09,SocGen,headline,0.2,https://media.marketnews.com/USCPI_Prev_Dec2024_b72e14af0a.pdf
+2024-12,2025-01-15,2025-01-13,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Scotia,headline,0.4,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,UBS,core,0.29,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,UBS,headline,0.4,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,JPMorgan,core,0.28,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,JPMorgan,headline,0.4,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Jefferies,core,0.27,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Jefferies,headline,0.4,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Nomura,core,0.27,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Nomura,headline,0.419,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Bank of America,core,0.26,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Bank of America,headline,0.32,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Morgan Stanley,core,0.26,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Morgan Stanley,headline,0.37,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,BNP Paribas,core,0.25,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,BNP Paribas,headline,0.40,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Goldman Sachs,core,0.25,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Goldman Sachs,headline,0.40,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Deutsche Bank,core,0.23,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Deutsche Bank,headline,0.40,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,TD Securities,core,0.23,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,TD Securities,headline,0.37,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Citi,core,0.23,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Citi,headline,0.4,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Barclays,core,0.22,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Barclays,headline,0.36,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Wells Fargo,core,0.22,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,Wells Fargo,headline,0.36,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,CIBC,core,0.2,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,HSBC,core,0.2,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,RBC,core,0.2,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,RBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,SocGen,core,0.2,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2024-12,2025-01-15,2025-01-13,SocGen,headline,0.3,https://media.marketnews.com/USCPI_Prev_Jan2025_33f46f5085.pdf
+2025-01,2025-02-12,2025-02-10,RBC,core,0.2,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,RBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Jefferies,core,0.22,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Jefferies,headline,0.30,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,JPMorgan,core,0.23,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,JPMorgan,headline,0.30,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,BNP Paribas,core,0.25,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,BNP Paribas,headline,0.31,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,SocGen,core,0.27,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,SocGen,headline,0.22,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Deutsche Bank,core,0.28,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Deutsche Bank,headline,0.31,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Bank of America,core,0.29,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Bank of America,headline,0.24,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Barclays,core,0.30,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Barclays,headline,0.38,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,CIBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Citi,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Citi,headline,0.4,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Natixis,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Natixis,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Scotia,headline,0.2,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,SEB,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,SEB,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,UBS,core,0.30,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,UBS,headline,0.34,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Nomura,core,0.30,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Nomura,headline,0.34,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,TD Securities,core,0.32,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,TD Securities,headline,0.32,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Wells Fargo,core,0.32,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Wells Fargo,headline,0.34,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Goldman Sachs,core,0.34,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Goldman Sachs,headline,0.36,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,HSBC,core,0.34,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,HSBC,headline,0.34,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Morgan Stanley,core,0.37,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-01,2025-02-12,2025-02-10,Morgan Stanley,headline,0.35,https://media.marketnews.com/USCPI_Prev_Feb2025_e3ccd233d6.pdf
+2025-02,2025-03-12,2025-03-11,RBC,core,0.2,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,RBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Jefferies,core,0.21,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Jefferies,headline,0.25,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Deutsche Bank,core,0.26,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Deutsche Bank,headline,0.27,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,JPMorgan,core,0.26,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,JPMorgan,headline,0.32,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,SEB,core,0.26,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,SEB,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Citi,core,0.27,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Citi,headline,0.30,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,HSBC,core,0.27,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,HSBC,headline,0.23,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,TD Securities,core,0.27,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,TD Securities,headline,0.25,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Wells Fargo,core,0.27,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Wells Fargo,headline,0.25,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,UBS,core,0.28,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,UBS,headline,0.27,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Nomura,core,0.29,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Nomura,headline,0.28,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Bank of America,core,0.29,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Bank of America,headline,0.32,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Goldman Sachs,core,0.29,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Goldman Sachs,headline,0.27,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,BNP Paribas,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,BNP Paribas,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,CIBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Scotia,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,SocGen,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,SocGen,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Barclays,core,0.31,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Barclays,headline,0.29,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Natixis,core,0.31,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Natixis,headline,0.29,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Morgan Stanley,core,0.32,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-02,2025-03-12,2025-03-11,Morgan Stanley,headline,0.32,https://media.marketnews.com/USCPI_Prev_Mar2025_11cf736088.pdf
+2025-03,2025-04-10,2025-04-09,UBS,core,0.17,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,UBS,headline,0.05,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,RBC,core,0.2,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,RBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Scotia,core,0.2,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Scotia,headline,0.1,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Barclays,core,0.22,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Barclays,headline,0.07,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Citi,core,0.22,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Citi,headline,0.00,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Morgan Stanley,core,0.23,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Morgan Stanley,headline,0.07,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Jefferies,core,0.23,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Jefferies,headline,0.14,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,JPMorgan,core,0.24,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,JPMorgan,headline,0.09,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Wells Fargo,core,0.24,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Wells Fargo,headline,0.04,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Deutsche Bank,core,0.26,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Deutsche Bank,headline,0.13,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,TD Securities,core,0.26,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,TD Securities,headline,0.07,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Goldman Sachs,core,0.27,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Goldman Sachs,headline,0.08,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,HSBC,core,0.28,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,HSBC,headline,0.05,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Nomura,core,0.28,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,Nomura,headline,0.09,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,BNP Paribas,core,0.30,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,BNP Paribas,headline,0.14,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,CIBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,CIBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,SEB,core,0.3,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,SEB,headline,0.1,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,SocGen,core,0.3,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-03,2025-04-10,2025-04-09,SocGen,headline,0.0,https://media.marketnews.com/USCPI_Prev_Apr2025_de0699a656.pdf
+2025-04,2025-05-13,2025-05-12,Bank of America,core,0.2,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Bank of America,headline,0.2,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,RBC,core,0.2,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,RBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,SocGen,core,0.2,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,SocGen,headline,0.3,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,TD Securities,core,0.20,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,TD Securities,headline,0.23,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Morgan Stanley,core,0.23,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Morgan Stanley,headline,0.23,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Barclays,core,0.24,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Barclays,headline,0.25,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,CIBC,core,0.25,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,SEB,core,0.25,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,SEB,headline,0.3,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Wells Fargo,core,0.25,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Wells Fargo,headline,0.2,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Citi,core,0.26,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Citi,headline,0.3,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,BNP Paribas,core,0.26,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,BNP Paribas,headline,0.23,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Deutsche Bank,core,0.29,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Deutsche Bank,headline,0.26,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Jefferies,core,0.29,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Jefferies,headline,0.31,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Goldman Sachs,core,0.30,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Goldman Sachs,headline,0.31,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,ING,core,0.3,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,ING,headline,0.3,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Nomura,core,0.30,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Nomura,headline,0.31,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,Scotia,headline,0.3,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,UBS,core,0.31,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,UBS,headline,0.27,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,JPMorgan,core,0.34,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,JPMorgan,headline,0.32,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,HSBC,core,0.4,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-04,2025-05-13,2025-05-12,HSBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_May2025_7caf3ac611.pdf
+2025-05,2025-06-11,2025-06-10,ING,core,0.2,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,ING,headline,0.2,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,RBC,core,0.20,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,RBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,TD Securities,core,0.23,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,TD Securities,headline,0.15,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Bank of America,core,0.24,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Bank of America,headline,0.16,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Citi,core,0.25,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Citi,headline,0.1,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Goldman Sachs,core,0.25,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Goldman Sachs,headline,0.17,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,UBS,core,0.25,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,UBS,headline,0.15,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Nomura,core,0.26,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Nomura,headline,0.14,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Morgan Stanley,core,0.26,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Morgan Stanley,headline,0.17,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Barclays,core,0.27,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Barclays,headline,0.13,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Wells Fargo,core,0.27,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Wells Fargo,headline,0.15,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,BNP Paribas,core,0.3,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,BNP Paribas,headline,0.1,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,HSBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,HSBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Scotia,headline,0.2,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,SEB,core,0.3,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,SEB,headline,0.2,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,SocGen,core,0.3,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,SocGen,headline,0.2,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Deutsche Bank,core,0.31,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Deutsche Bank,headline,0.2,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,JPMorgan,core,0.31,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,JPMorgan,headline,0.16,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,CIBC,core,0.33,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,CIBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Jefferies,core,0.34,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-05,2025-06-11,2025-06-10,Jefferies,headline,0.21,https://media.marketnews.com/USCPI_Prev_Jun2025_a86717a017.pdf
+2025-06,2025-07-15,2025-07-14,RBC,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,RBC,headline,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Citi,core,0.22,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Citi,headline,0.20,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,NatWest,core,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,NatWest,headline,0.25,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Barclays,core,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Barclays,headline,0.25,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Goldman Sachs,core,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Goldman Sachs,headline,0.30,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,UBS,core,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,UBS,headline,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Jefferies,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Jefferies,headline,0.25,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Wells Fargo,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Wells Fargo,headline,0.25,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Nomura,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Nomura,headline,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Bank of America,core,0.25,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Bank of America,headline,0.27,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,TD Securities,core,0.27,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,TD Securities,headline,0.27,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,JPMorgan,core,0.29,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,JPMorgan,headline,0.28,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,BNP Paribas,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,BNP Paribas,headline,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,CIBC,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,CIBC,headline,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,HSBC,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,HSBC,headline,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Scotia,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Scotia,headline,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,SEB,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,SEB,headline,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,SocGen,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,SocGen,headline,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Deutsche Bank,core,0.32,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-06,2025-07-15,2025-07-14,Deutsche Bank,headline,0.34,https://www.mnimarkets.com/articles/mni-us-cpi-preview-passthrough-pressure-mounting-1752517488580
+2025-07,2025-08-12,2025-08-11,RBC,core,0.2,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,RBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Scotia,core,0.2,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Scotia,headline,0.2,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Jefferies,core,0.25,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Jefferies,headline,0.17,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Wells Fargo,core,0.27,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Wells Fargo,headline,0.19,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Barclays,core,0.29,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Barclays,headline,0.24,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Citi,core,0.29,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Citi,headline,0.24,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,BNP Paribas,core,0.3,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,BNP Paribas,headline,0.3,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,HSBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,HSBC,headline,0.2,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Morgan Stanley,core,0.32,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Morgan Stanley,headline,0.3,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,NatWest,core,0.30,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,NatWest,headline,0.2,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,SocGen,core,0.3,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,SocGen,headline,0.3,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Bank of America,core,0.31,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Bank of America,headline,0.24,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Deutsche Bank,core,0.32,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Deutsche Bank,headline,0.24,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Goldman Sachs,core,0.33,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Goldman Sachs,headline,0.27,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,TD Securities,core,0.33,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,TD Securities,headline,0.28,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,JPMorgan,core,0.34,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,JPMorgan,headline,0.26,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Nomura,core,0.34,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,Nomura,headline,0.24,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,UBS,core,0.35,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,UBS,headline,0.16,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-07,2025-08-12,2025-08-11,ING,core,0.4,https://media.marketnews.com/USCPI_Prev_Aug2025_2fe4cdf4a1.pdf
+2025-08,2025-09-11,2025-09-09,Bank of America,core,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Bank of America,headline,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Wells Fargo,core,0.29,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Wells Fargo,headline,0.33,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,CIBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,ING,core,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,ING,headline,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Scotia,headline,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,SEB,core,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,SEB,headline,0.3,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Citi,core,0.31,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,UBS,core,0.31,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,UBS,headline,0.36,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Deutsche Bank,core,0.32,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Deutsche Bank,headline,0.36,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Nomura,core,0.336,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Nomura,headline,0.34,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,NatWest,core,0.349,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,NatWest,headline,0.4,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,RBC,core,0.35,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,RBC,headline,0.4,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,TD Securities,core,0.35,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,TD Securities,headline,0.38,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Goldman Sachs,core,0.36,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-08,2025-09-11,2025-09-09,Goldman Sachs,headline,0.37,https://media.marketnews.com/USCPI_Prev_Sep2025_50a5f503bd.pdf
+2025-09,2025-10-24,2025-10-23,Goldman Sachs,core,0.25,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Goldman Sachs,headline,0.33,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Wells Fargo,core,0.27,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Wells Fargo,headline,0.37,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Citi,core,0.28,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Citi,headline,0.5,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,HSBC,core,0.28,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,HSBC,headline,0.4,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Bank of America,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Bank of America,headline,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,CIBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,ING,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,ING,headline,0.4,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Jefferies,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Jefferies,headline,0.4,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,JPMorgan,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,JPMorgan,headline,0.4,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Natixis,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Natixis,headline,0.4,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,RBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,RBC,headline,0.4,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Scotia,headline,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,SocGen,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,SocGen,headline,0.4,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,TD Securities,core,0.30,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,TD Securities,headline,0.38,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,UBS,core,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,UBS,headline,0.3,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Deutsche Bank,core,0.32,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Deutsche Bank,headline,0.42,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Morgan Stanley,core,0.32,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Morgan Stanley,headline,0.41,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,BNP Paribas,core,0.33,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,BNP Paribas,headline,0.4,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Nomura,core,0.35,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Nomura,headline,0.42,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Barclays,core,0.36,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,Barclays,headline,0.43,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,NatWest,core,0.36,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-09,2025-10-24,2025-10-23,NatWest,headline,0.44,https://media.marketnews.com/USCPI_Prev_Oct2025_update_24969dda49.pdf
+2025-12,2026-01-13,2026-01-12,RBC,core,0.15,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,RBC,headline,0.20,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Citi,core,0.27,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Citi,headline,0.29,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Bank of America,core,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Bank of America,headline,0.4,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,CIBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Jefferies,core,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Jefferies,headline,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Scotia,headline,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,SEB,core,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,SEB,headline,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,HSBC,core,0.30,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,HSBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Barclays,core,0.35,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Barclays,headline,0.4,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Deutsche Bank,core,0.35,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Deutsche Bank,headline,0.36,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Goldman Sachs,core,0.35,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Goldman Sachs,headline,0.37,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,NatWest,core,0.36,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,NatWest,headline,0.43,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Morgan Stanley,core,0.36,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Morgan Stanley,headline,0.37,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Wells Fargo,core,0.36,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Wells Fargo,headline,0.35,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,TD Securities,core,0.37,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,TD Securities,headline,0.34,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,ING,core,0.4,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,ING,headline,0.3,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,JPMorgan,core,0.41,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,JPMorgan,headline,0.38,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,UBS,core,0.44,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,UBS,headline,0.40,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Nomura,core,0.45,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2025-12,2026-01-13,2026-01-12,Nomura,headline,0.44,https://media.marketnews.com/USCPI_Prev_Jan20261_93e1324d4f.pdf
+2026-01,2026-02-13,2026-02-11,Jefferies,core,0.2,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Jefferies,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Bank of America,core,0.24,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Bank of America,headline,0.31,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,CIBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Citi,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Citi,headline,0.2,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,ING,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,ING,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Scotia,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Scotia,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,SEB,core,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,SEB,headline,0.2,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Goldman Sachs,core,0.33,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Goldman Sachs,headline,0.24,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Wells Fargo,core,0.33,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Wells Fargo,headline,0.25,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,BNP Paribas,core,0.34,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,BNP Paribas,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Deutsche Bank,core,0.35,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Deutsche Bank,headline,0.26,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Morgan Stanley,core,0.36,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Morgan Stanley,headline,0.26,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,UBS,core,0.38,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,UBS,headline,0.22,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Nomura,core,0.39,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Nomura,headline,0.28,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Barclays,core,0.39,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,Barclays,headline,0.29,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,JPMorgan,core,0.39,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,JPMorgan,headline,0.35,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,HSBC,core,0.4,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,HSBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,RBC,core,0.4,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,RBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,TD Securities,core,0.42,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,TD Securities,headline,0.30,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,NatWest,core,0.43,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-01,2026-02-13,2026-02-11,NatWest,headline,0.37,https://media.marketnews.com/USCPI_Prev_Feb2026_4401ef516e.pdf
+2026-02,2026-03-11,2026-03-09,Goldman Sachs,core,0.17,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Goldman Sachs,headline,0.18,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Wells Fargo,core,0.19,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Wells Fargo,headline,0.21,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Jefferies,core,0.20,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Jefferies,headline,0.23,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Scotia,core,0.2,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Scotia,headline,0.2,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,BNP Paribas,core,0.21,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,BNP Paribas,headline,0.2,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,UBS,core,0.22,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,UBS,headline,0.25,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Barclays,core,0.23,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Barclays,headline,0.25,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,TD Securities,core,0.23,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,TD Securities,headline,0.25,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Nomura,core,0.24,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Nomura,headline,0.33,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Deutsche Bank,core,0.24,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Deutsche Bank,headline,0.27,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Bank of America,core,0.26,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Bank of America,headline,0.27,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Morgan Stanley,core,0.27,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,Morgan Stanley,headline,0.33,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,JPMorgan,core,0.28,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,JPMorgan,headline,0.29,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,NatWest,core,0.29,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,NatWest,headline,0.25,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,CIBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,CIBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,HSBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,HSBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,ING,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,ING,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,RBC,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,RBC,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,SEB,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,SEB,headline,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,SocGen,core,0.3,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-02,2026-03-11,2026-03-09,SocGen,headline,0.2,https://media.marketnews.com/USCPI_Prev_Mar2026_1_27e0518dca.pdf
+2026-05,2026-06-10,2026-06-09,Goldman Sachs,core,0.17,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Goldman Sachs,headline,0.45,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,UBS,core,0.17,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,UBS,headline,0.46,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Nomura,core,0.18,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Nomura,headline,0.45,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Bank of America,core,0.20,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Bank of America,headline,0.46,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Deutsche Bank,core,0.22,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Deutsche Bank,headline,0.51,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,SEB,core,0.2,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,SEB,headline,0.5,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Citi,core,0.22,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Citi,headline,0.5,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Morgan Stanley,core,0.22,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Morgan Stanley,headline,0.56,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,TD Securities,core,0.23,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,TD Securities,headline,0.48,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,NatWest,core,0.25,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,NatWest,headline,0.5,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,HSBC,core,0.26,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,HSBC,headline,0.6,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,JPMorgan,core,0.27,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,JPMorgan,headline,0.58,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Barclays,core,0.28,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Barclays,headline,0.54,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,BNP Paribas,core,0.29,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,BNP Paribas,headline,0.6,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,CIBC,core,0.3,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,CIBC,headline,0.6,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,ING,core,0.3,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,ING,headline,0.5,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Jefferies,core,0.3,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Jefferies,headline,0.6,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,RBC,core,0.3,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,RBC,headline,0.5,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Scotia,core,0.3,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Scotia,headline,0.4,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,SocGen,core,0.3,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,SocGen,headline,0.5,https://www.mnimarkets.com/articles/adding-to-the-large-call-condor-1783518239858
+2026-05,2026-06-10,2026-06-09,Wells Fargo,core,0.23,https://externalcontent.blob.core.windows.net/pdfs/WellsFargo06052026.pdf
+2026-05,2026-06-10,2026-06-09,Wells Fargo,headline,0.52,https://externalcontent.blob.core.windows.net/pdfs/WellsFargo06052026.pdf
+2026-07,2026-08-12,2026-08-10,Jefferies,core,0.15,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Jefferies,headline,-0.02,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Citi,core,0.16,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Citi,headline,0.0,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,NatWest,core,0.17,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,NatWest,headline,0.13,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Nomura,core,0.18,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Nomura,headline,0.10,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Goldman Sachs,core,0.19,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Goldman Sachs,headline,0.05,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Bank of America,core,0.20,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Bank of America,headline,0.1,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,CIBC,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,CIBC,headline,0.1,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,ING,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,ING,headline,0.10,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,RBC,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,RBC,headline,0.1,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,SEB,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,SEB,headline,0.1,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,TD Securities,core,0.20,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,TD Securities,headline,0.15,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,HSBC,core,0.21,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,HSBC,headline,0.1,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,JPMorgan,core,0.22,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,JPMorgan,headline,0.12,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,SocGen,core,0.22,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,SocGen,headline,0.17,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Barclays,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Barclays,headline,0.16,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Morgan Stanley,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Morgan Stanley,headline,0.1,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,UBS,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,UBS,headline,0.11,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Wells Fargo,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Wells Fargo,headline,0.13,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,BNP Paribas,core,0.25,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,BNP Paribas,headline,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Deutsche Bank,core,0.26,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Deutsche Bank,headline,0.15,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Scotia,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-07,2026-08-12,2026-08-10,Scotia,headline,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-july-rebound-could-test-fed-patience-1786394699377
+2026-08,2026-09-11,2026-09-09,Citi,core,0.18,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Citi,headline,0.34,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,HSBC,core,0.18,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,HSBC,headline,0.4,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,TD Securities,core,0.19,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,TD Securities,headline,0.37,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,CIBC,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,CIBC,headline,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,ING,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,ING,headline,0.4,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Jefferies,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Jefferies,headline,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,SocGen,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,SocGen,headline,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Deutsche Bank,core,0.21,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Deutsche Bank,headline,0.38,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,JPMorgan,core,0.21,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,JPMorgan,headline,0.38,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,UBS,core,0.21,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,UBS,headline,0.38,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Bank of America,core,0.22,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Bank of America,headline,0.4,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Wells Fargo,core,0.22,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Wells Fargo,headline,0.4,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Nomura,core,0.22,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Nomura,headline,0.36,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Barclays,core,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Barclays,headline,0.39,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Goldman Sachs,core,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Goldman Sachs,headline,0.39,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Morgan Stanley,core,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Morgan Stanley,headline,0.41,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,RBC,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,RBC,headline,0.4,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,BNP Paribas,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,BNP Paribas,headline,0.4,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,NatWest,core,0.25,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,NatWest,headline,0.38,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Scotia,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-08,2026-09-11,2026-09-09,Scotia,headline,0.4,https://www.mnimarkets.com/articles/mni-us-cpi-preview-potential-fed-decider-1788981980487
+2026-09,2026-10-14,2026-10-12,Deutsche Bank,core,0.16,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Deutsche Bank,headline,0.57,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Citi,core,0.18,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Citi,headline,0.6,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,JPMorgan,core,0.18,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,JPMorgan,headline,0.55,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Jefferies,core,0.19,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Jefferies,headline,0.55,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Natixis,core,0.19,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Natixis,headline,0.6,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,UBS,core,0.19,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,UBS,headline,0.56,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,RBC,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,RBC,headline,0.6,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,SEB,core,0.2,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,SEB,headline,0.6,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,TD Securities,core,0.20,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,TD Securities,headline,0.57,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Wells Fargo,core,0.20,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Wells Fargo,headline,0.59,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,HSBC,core,0.22,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,HSBC,headline,0.6,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Nomura,core,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Nomura,headline,0.58,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Bank of America,core,0.23,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Bank of America,headline,0.58,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,NatWest,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,NatWest,headline,0.57,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Barclays,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Barclays,headline,0.58,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Goldman Sachs,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Goldman Sachs,headline,0.59,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Morgan Stanley,core,0.24,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Morgan Stanley,headline,0.62,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,CIBC,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,CIBC,headline,0.6,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,ING,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,ING,headline,0.7,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Scotia,core,0.3,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898
+2026-09,2026-10-14,2026-10-12,Scotia,headline,0.6,https://www.mnimarkets.com/articles/mni-us-cpi-preview-calmer-core-amid-energy-surge-1791831902898

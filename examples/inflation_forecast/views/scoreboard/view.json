@@ -1,0 +1,7 @@
+{
+  "title": "Wall Street or Kalshi?",
+  "description": "Banks' inflation forecasts against Kalshi's odds, report by report.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["ranking", "misses", "draws"]
+}

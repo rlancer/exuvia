@@ -248,25 +248,29 @@ def _execute_inproc(ex: LocalExecutor, req: ExecRequest, on_log: LogFn) -> ExecR
                     os.chdir(old_cwd)
                 except OSError:
                     pass
-                sys.path[:] = old_path
-                sys.path_hooks[:] = old_hooks
                 for entry in set(sys.path_importer_cache) - before_importer_cache:
                     if _is_under(entry, root_resolved, root_prefix):
                         sys.path_importer_cache.pop(entry, None)
-                new_mods = set(sys.modules) - before_mods
-                for name in list(new_mods):
-                    if name == "exuvia_nodes" or name.startswith("exuvia_nodes."):
-                        sys.modules.pop(name, None)
-                        continue
+                # Before sys.path is put back: `lib` has no __init__.py, so its __path__ is worked out from
+                # sys.path each time it is read, and would no longer name this project.
+                gone = {}
+                for name in set(sys.modules) - before_mods:
                     mod = sys.modules.get(name)
-                    if mod is None:
-                        continue
-                    if _is_under(getattr(mod, "__file__", None), root_resolved, root_prefix):
-                        sys.modules.pop(name, None)
-                        continue
-                    paths = getattr(mod, "__path__", None)
-                    if paths and any(_is_under(p, root_resolved, root_prefix) for p in paths):
-                        sys.modules.pop(name, None)
+                    if name == "exuvia_nodes" or name.startswith("exuvia_nodes."):
+                        gone[name] = mod
+                    elif mod is not None and (
+                        _is_under(getattr(mod, "__file__", None), root_resolved, root_prefix)
+                        or any(_is_under(p, root_resolved, root_prefix) for p in getattr(mod, "__path__", None) or ())
+                    ):
+                        gone[name] = mod
+                for name, mod in gone.items():
+                    sys.modules.pop(name, None)
+                    # A package that was there before keeps its modules as attributes, where `from lib import x` looks first.
+                    parent, _, child = name.rpartition(".")
+                    if parent in sys.modules and getattr(sys.modules[parent], child, None) is mod:
+                        delattr(sys.modules[parent], child)
+                sys.path[:] = old_path
+                sys.path_hooks[:] = old_hooks
                 if watcher is not None:
                     if watch_thread:
                         watcher.stop()

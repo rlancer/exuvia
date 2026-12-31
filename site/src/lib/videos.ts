@@ -26,7 +26,7 @@ export type Video = {
   /** What it shows, for the docs Videos page. */
   summary: string;
   /** The docs page it walks through, which plays it near the top (see PAGE_VIDEOS in lib/docs.ts). The docs
-   * Videos page shows it under that page's group; one with none (the overview, and a film that shows no app) goes on top. */
+   * Videos page shows it under that page's group; one with none (the overview, and a film of an analysis) goes on top. */
   docs?: string;
 };
 
@@ -38,10 +38,10 @@ export const VIDEOS = {
     summary: "One number in a live app, traced back through its graph to the Python and SQL files behind it. Then an agent adds to it, each run is kept, and it ships.",
   },
   "inflation-forecast": {
-    id: "q9RcDAQRSgg",
+    id: "tdXf_jkmRy0",
     title: "Who's best at forecasting inflation: Wall Street or Kalshi?",
-    length: "1:40",
-    summary: "An analysis, not a walkthrough: nearly 400 bank forecasts of US inflation against the prediction market Kalshi, over twenty reports, and how much of the winner's lead is luck.",
+    length: "2:10",
+    summary: "Nearly 400 bank forecasts of US inflation against the prediction market Kalshi, over twenty reports, and how much of the winner's lead is luck. Then the project behind it: ten Python and SQL files, and an app.",
   },
   "getting-started": {
     id: "qojcQ0HxkF8",
@@ -102,7 +102,7 @@ export const VIDEOS = {
   "ask-why": {
     id: "PGySGUM8OuY",
     title: "Ask your dashboard why",
-    length: "1:40",
+    length: "2:10",
     summary: "A number jumps out, so you ask why. The agent knows which view you are on and what you picked in it, and answers with a chart you can check, in the workbench or beside an app.",
     docs: "agent",
   },
@@ -116,7 +116,7 @@ export const VIDEOS = {
   "project-docs": {
     id: "pz9sH3OY2Ms",
     title: "Project documents",
-    length: "1:40",
+    length: "2:10",
     summary: "Why the project is the way it is, kept next to the code: a README and a plan that link into the graph, a page you write, and one the agent keeps up to date.",
     docs: "documents",
   },
