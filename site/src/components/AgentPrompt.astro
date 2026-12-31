@@ -1,0 +1,130 @@
+---
+// The site's call to action: a prompt to paste into the coding agent a reader
+// already has, and the button that copies it. It is the same box wherever
+// somebody can get started. The words come from docs/agent-setup.md, which the
+// README and the docs show too. The copying is done in Base.astro.
+import { agentSetupPrompt } from "../lib/docs";
+import { url } from "../lib/paths";
+
+interface Props {
+  prompt?: string;
+  /** Show every line of the prompt, not its first two. */
+  full?: boolean;
+  /** Leave out the line under the box, where the page says it itself. */
+  bare?: boolean;
+}
+const { prompt = agentSetupPrompt(), full = false, bare = false } = Astro.props;
+---
+
+<div class="agent-prompt">
+  <div class:list={["box", { full }]} data-code>
+    <pre tabindex={full ? 0 : undefined}><code set:text={prompt} /></pre>
+    <button class="btn btn-primary" type="button" data-copy="">
+      <span class="idle">Copy prompt</span>
+      <span class="done" aria-hidden="true">Copied</span>
+      <span class="copy-note" role="status"></span>
+    </button>
+  </div>
+  {!bare && (
+    <p>
+      Paste it into Claude Code, Cursor, Codex or any agent with a terminal. It sets everything up. Or <a href={url("/get-started/#by-hand")}>install it by hand</a>.
+    </p>
+  )}
+</div>
+
+<style>
+  .agent-prompt {
+    min-width: 0;
+    max-width: 44rem;
+  }
+  .box {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.7rem 0.7rem 0.7rem 1.1rem;
+    border: 1px solid rgb(111 155 255 / 0.5);
+    border-radius: 0.7rem;
+    background: rgb(8 13 28 / 0.88);
+  }
+  pre {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font-size: 0.95rem;
+    line-height: 1.5;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .box:not(.full) pre {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .full {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 1.1rem;
+  }
+  .full pre {
+    white-space: pre-wrap;
+  }
+  .full button {
+    align-self: flex-start;
+  }
+  /* "Copy prompt" and "Copied" share a cell, so the button keeps its width. */
+  button {
+    position: relative;
+    display: grid;
+    flex: none;
+    justify-items: center;
+  }
+  button > span:not(.copy-note) {
+    grid-area: 1 / 1;
+  }
+  .done,
+  button[data-state] .idle {
+    visibility: hidden;
+  }
+  button[data-state="copied"] .done {
+    visibility: visible;
+  }
+  /* The text is selected instead: say which keys copy it. */
+  button[data-state="failed"] .copy-note {
+    position: static;
+    grid-area: 1 / 1;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+  p {
+    margin: 0.75rem 0 0;
+    color: var(--muted);
+    font-size: 1.1rem;
+    line-height: 1.42;
+  }
+  p a {
+    color: var(--text);
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
+  @media (max-width: 600px) {
+    .box {
+      flex-direction: column;
+      align-items: stretch;
+      padding: 0.9rem;
+    }
+    .full button {
+      align-self: stretch;
+    }
+    /* The prompt's own line breaks are wider than a phone. */
+    .full pre {
+      white-space: normal;
+    }
+  }
+</style>

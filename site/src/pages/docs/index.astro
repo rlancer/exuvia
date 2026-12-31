@@ -1,6 +1,7 @@
 ---
 import type { ImageMetadata } from "astro";
 import { Image } from "astro:assets";
+import AgentPrompt from "../../components/AgentPrompt.astro";
 import DocsMap from "../../components/DocsMap.astro";
 import Docs from "../../layouts/Docs.astro";
 import { getDocs } from "../../lib/docs";
@@ -12,7 +13,7 @@ const start = docs[0];
 const titles = new Map(docs.map((d) => [d.slug, d.title]));
 const posters = import.meta.glob<{ default: ImageMetadata }>("../../assets/videos/*.jpg", { eager: true });
 const goals = [
-  ["Set up with your agent", "Paste one prompt into Claude Code, Cursor or Codex.", "/docs/agent-setup/"],
+  ["Set up with your agent", "What the prompt above does, step by step.", "/docs/agent-setup/"],
   ["Ship a React data app", "Build a view over your outputs and open it at its own address.", "/docs/views/"],
   ["Run a team hub", "Compose, Swarm or Kubernetes, with sign-in and S3 storage.", "/docs/deploying/"],
   ["Deploy without a server", "For a public app: GitHub Actions refreshes it, Cloudflare serves it.", "/docs/deploy-free/"],
@@ -33,6 +34,8 @@ const goals = [
       <span class="chord" aria-hidden="true"><kbd data-mod>Ctrl</kbd><kbd>K</kbd></span>
     </button>
   </Fragment>
+
+  <div class="setup"><AgentPrompt /></div>
 
   <div class="begin">
     <a class="first" href={url(`/docs/${start.slug}/`)}>
@@ -169,7 +172,11 @@ const goals = [
     }
   }
 
-  /* The tutorial is the one thing to do first, so it is where the light comes from. */
+  .setup {
+    margin-bottom: 2.5rem;
+  }
+
+  /* The tutorial is for doing it by hand, and is where the light comes from. */
   .begin {
     display: grid;
     grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);

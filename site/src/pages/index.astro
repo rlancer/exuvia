@@ -1,10 +1,10 @@
 ---
 import Base from "../layouts/Base.astro";
+import AgentPrompt from "../components/AgentPrompt.astro";
 import Hero from "../components/Hero.astro";
 import Story from "../components/Story.astro";
 import { url } from "../lib/paths";
 import { videoPlayer } from "../lib/videos";
-import { copyButton } from "../lib/highlight";
 import ConnectorStrip from "../components/ConnectorStrip.astro";
 import TeamHub from "../components/TeamHub.astro";
 const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52rem");
@@ -35,24 +35,14 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
   <TeamHub />
   <section class="wrap build" id="get-started">
     <h2>Start your first project</h2>
-    <div class="actions">
-      <div class="install" data-code data-install>
-        <div class="install-modes" role="radiogroup" aria-label="Install method">
-          <button type="button" role="radio" aria-checked="true" data-cmd="uv tool install exuvia">uv</button>
-          <button type="button" role="radio" aria-checked="false" data-cmd="pip install exuvia">pip</button>
-          <button type="button" role="radio" aria-checked="false" data-cmd="docker pull ghcr.io/rlancer/exuvia">docker</button>
-        </div>
-        <div class="install-cmd">
-          <pre class="mono"><span aria-hidden="true">$ </span><span data-install-cmd>uv tool install exuvia</span></pre>
-          <Fragment set:html={copyButton("uv tool install exuvia")} />
-        </div>
-      </div>
-      <a class="btn btn-primary" href={url("/get-started/")}>Next steps →</a>
+    <div class="ways">
+      <AgentPrompt full />
+      <ul>
+        <li><a href={url("/docs/getting-started/")}>Follow the tutorial</a> to build a small graph yourself.</li>
+        <li><a href={url("/get-started/#server")}>Hand your agent a server</a> to run a hub for your team.</li>
+        <li><a href={url("/examples/")}>Look at the examples</a> for something to ask for.</li>
+      </ul>
     </div>
-    <p class="handoff-link">
-      You can also <a href={url("/get-started/#agent-setup")}>set up with your coding agent</a> or
-      <a href={url("/docs/deploying/")}>run a hub for your team</a>.
-    </p>
   </section>
 </Base>
 
@@ -70,104 +60,27 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
   }
   followBookmark();
   window.addEventListener("hashchange", followBookmark);
-
-  // Install bar switcher (uv / pip / docker): swaps the displayed command
-  // and updates the copy button's payload.
-  const install = document.querySelector<HTMLElement>("[data-install]");
-  if (install) {
-    const buttons = [...install.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-    const cmdEl = install.querySelector<HTMLElement>("[data-install-cmd]")!;
-    const copyBtn = install.querySelector<HTMLButtonElement>("[data-copy]")!;
-    const pick = (btn: HTMLButtonElement) => {
-      for (const b of buttons) b.setAttribute("aria-checked", String(b === btn));
-      const cmd = btn.dataset.cmd ?? "";
-      cmdEl.textContent = cmd;
-      copyBtn.dataset.copy = cmd;
-    };
-    buttons.forEach((btn) => btn.addEventListener("click", () => pick(btn)));
-  }
-
 </script>
 
 <style>
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: stretch;
-    gap: 0.9rem;
+  .ways {
+    display: grid;
+    grid-template-columns: minmax(0, 44rem) minmax(0, 1fr);
+    gap: 2rem clamp(2rem, 5vw, 4.5rem);
     margin-top: 2rem;
   }
-  .install {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.55rem 0.75rem;
-    max-width: 100%;
-    padding: 0.25rem 0.4rem;
-    border: var(--border-strong);
-    border-radius: 0.5rem;
-    background: var(--panel);
-  }
-  .install-modes {
-    display: inline-flex;
-    gap: 0.15rem;
-    padding: 0.15rem;
-    border-radius: 0.35rem;
-    background: var(--bg-deep);
-  }
-  .install-modes button {
-    padding: 0.2rem 0.5rem;
-    border: 0;
-    border-radius: 0.25rem;
-    background: transparent;
-    color: var(--muted);
-    font-family: var(--mono);
-    font-size: 0.82rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .install-modes button:hover {
-    color: var(--text);
-  }
-  .install-modes button[aria-checked="true"] {
-    background: var(--panel-2);
-    color: var(--text);
-  }
-  .install-cmd {
-    display: inline-flex;
-    flex: 1 1 auto;
-    align-items: center;
-    gap: 0.65rem;
-    min-width: 0;
-  }
-  .install pre {
+  .ways ul {
+    display: grid;
+    align-content: start;
+    gap: 1.1rem;
     margin: 0;
-    padding-left: 0.25rem;
-    font-size: 1rem;
-    font-weight: 700;
-    overflow-x: auto;
-  }
-  .install pre span[aria-hidden] {
-    color: var(--accent);
-  }
-  .install :global(.copy) {
-    margin-left: auto;
-    border-color: transparent;
-    background: transparent;
-    color: var(--text);
-  }
-  .install :global(.copy[data-state="copied"]) {
-    color: var(--fresh);
-  }
-  .install :global(.copy:not([data-state="copied"]):hover) {
-    background: var(--text);
-    color: var(--bg);
-  }
-  .handoff-link {
-    margin-top: 1.1rem;
+    padding: 0;
     color: var(--muted);
+    list-style: none;
   }
-  .handoff-link a {
+  .ways li a {
+    color: var(--text);
+    font-weight: 600;
     text-decoration-color: var(--accent);
     text-decoration-thickness: 2px;
   }
@@ -200,6 +113,7 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
     text-decoration-thickness: 2px;
   }
   @media (max-width: 900px) {
+    .ways,
     .film-grid {
       grid-template-columns: minmax(0, 1fr);
     }

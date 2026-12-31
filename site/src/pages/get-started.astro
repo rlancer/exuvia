@@ -1,4 +1,5 @@
 ---
+import AgentPrompt from "../components/AgentPrompt.astro";
 import Base from "../layouts/Base.astro";
 import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME, agentDeployPrompt, agentSetupPrompt } from "../lib/docs";
 import { codeFigure, getHighlighter } from "../lib/highlight";
@@ -8,16 +9,16 @@ const handoffs = [
   {
     id: "local",
     label: "On your machine",
-    body: "Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a terminal. It installs exuvia, creates a project, starts the workbench and connects itself over MCP. No extra model key is needed.",
+    body: "Works with Claude Code, Cursor, Codex, Grok or any coding agent with a terminal. It installs exuvia, creates a project, starts the workbench and connects itself over MCP. No extra model key is needed.",
     steps: "/agent/setup.txt",
-    prompt: codeFigure(h, agentSetupPrompt(), "text"),
+    prompt: agentSetupPrompt(),
   },
   {
     id: "server",
     label: "On a server",
     body: "Pick your deploy target and hostname, then paste this into an agent that can reach your Docker host or Kubernetes cluster. It deploys a hub with TLS, checks it end to end, creates a project and connects over MCP.",
     steps: `/agent/deploy/${DEPLOY_TARGETS[0].id}.txt`,
-    prompt: codeFigure(h, agentDeployPrompt(), "text"),
+    prompt: agentDeployPrompt(),
   },
 ];
 
@@ -49,29 +50,16 @@ const steps = [
   },
 ];
 ---
-<Base title="Get started | exuvia" description="Install exuvia, start a local project or give your coding agent a setup prompt for a laptop or a team hub.">
+<Base title="Get started | exuvia" description="Paste one prompt into your coding agent to set exuvia up on a laptop or a server, or install it by hand.">
   <section class="start reverse" id="get-started">
     <div class="wrap">
       <header>
         <h1>Get started with exuvia</h1>
-        <p>Start a local project in four steps or <a href="#agent-setup">let your agent handle setup</a>.</p>
+        <p>Paste one prompt into the coding agent you already use. It does the setup and then asks what you want to build.</p>
       </header>
-      <ol class="steps">
-        {
-          steps.map((step) => (
-            <li>
-              <div class="step-text">
-                <h2>{step.title}</h2>
-                <p>{step.body}</p>
-              </div>
-              <Fragment set:html={step.code} />
-            </li>
-          ))
-        }
-      </ol>
       <div class="handoff" id="agent-setup" data-tabs>
         <div class="handoff-head">
-          <h2>Set up with your agent</h2>
+          <h2>Paste this into your agent</h2>
           <div class="tablist" role="tablist" aria-label="Where to set up exuvia">
             {
               handoffs.map((item, i) => (
@@ -135,10 +123,27 @@ const steps = [
                   Read the steps it follows
                 </a>
               </div>
-              <Fragment set:html={item.prompt} />
+              <AgentPrompt prompt={item.prompt} full bare />
             </div>
           ))
         }
+      </div>
+      <div class="by-hand" id="by-hand">
+        <h2>Or install it by hand</h2>
+        <p>The same local project, in four steps.</p>
+        <ol class="steps">
+          {
+            steps.map((step) => (
+              <li>
+                <div class="step-text">
+                  <h3>{step.title}</h3>
+                  <p>{step.body}</p>
+                </div>
+                <Fragment set:html={step.code} />
+              </li>
+            ))
+          }
+        </ol>
       </div>
       <div class="next">
         <a class="btn btn-primary" href={url("/docs/getting-started/")}>Follow the full tutorial</a>
@@ -156,6 +161,14 @@ const steps = [
   // those for the reader's, in the prompt that is copied and in the link.
   const panel = document.querySelector<HTMLElement>("[data-deploy]");
   const code = panel?.querySelector("[data-code] pre code");
+  // A link to /get-started/#server opens on the server's prompt.
+  const openServer = () => {
+    if (location.hash !== "#server") return;
+    document.getElementById("handoff-tab-server")?.click();
+    document.getElementById("agent-setup")?.scrollIntoView();
+  };
+  window.addEventListener("load", openServer);
+  window.addEventListener("hashchange", openServer);
   if (panel && code) {
     const template = code.textContent ?? "";
     const link = panel.querySelector<HTMLAnchorElement>("[data-steps-link]")!;
@@ -203,7 +216,7 @@ const steps = [
   }
   .steps {
     display: grid;
-    margin: 2.5rem 0 0;
+    margin: 1.5rem 0 0;
     padding: 0;
     list-style: none;
     counter-reset: step;
@@ -230,7 +243,7 @@ const steps = [
     font-weight: 700;
     line-height: 0.9;
   }
-  .steps h2 {
+  .steps h3 {
     font-size: 1.3rem;
   }
   .steps p {
@@ -238,9 +251,18 @@ const steps = [
     color: var(--muted);
   }
   .handoff {
-    padding: 2rem 0 0.5rem;
+    margin-top: 2.5rem;
+    scroll-margin-top: 5rem;
+  }
+  .by-hand {
+    margin-top: 4rem;
+    padding-top: 2rem;
     border-top: var(--border-strong);
     scroll-margin-top: 5rem;
+  }
+  .by-hand > p {
+    margin-top: 0.5rem;
+    color: var(--muted);
   }
   .handoff-head {
     display: flex;
@@ -250,7 +272,8 @@ const steps = [
     gap: 1rem 2rem;
     margin-bottom: 1.25rem;
   }
-  .handoff h2 {
+  .handoff h2,
+  .by-hand h2 {
     font-size: 1.5rem;
   }
   .handoff-panel {
@@ -354,6 +377,10 @@ const steps = [
   }
 
   @media (max-width: 900px) {
+    /* The prompt first. On a server it needs the reader's choices before it. */
+    .handoff-panel:not([data-deploy]) .handoff-text {
+      order: 1;
+    }
     .steps li,
     .handoff-panel {
       grid-template-columns: minmax(0, 1fr);

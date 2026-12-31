@@ -1,7 +1,7 @@
 """Hand the README's setup prompt to a coding agent and check what it built.
 
 This tests the docs as much as the code: the prompt comes verbatim from the
-README's "Set up with your agent" section, and the agent gets no other help.
+README's "Quick start" section, and the agent gets no other help.
 The prompt sends the agent to fetch its steps from the docs site
 (``/agent/setup.txt``); the harness serves this checkout's copy of those steps
 on localhost instead, so a run tests the README under test, not the one on

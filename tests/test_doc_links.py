@@ -5,7 +5,8 @@
   real files and real heading anchors.
 - README.md stays compact (well under GitHub's 512 KiB render cutoff), links
   every docs/*.md page, uses absolute URLs so PyPI renders no broken links,
-  and keeps its agent setup prompt in sync with docs/agent-setup.md.
+  and keeps its agent setup prompt in sync with docs/agent-setup.md, as the
+  tutorial does.
 """
 
 from __future__ import annotations
@@ -144,3 +145,8 @@ def test_readme_stays_compact_and_in_sync() -> None:
     readme_prompt = re.search(r"```text\n(.*?)\n```", text, re.S)
     doc_prompt = re.search(r"```text\n(.*?)\n```", (REPO / "docs" / "agent-setup.md").read_text(encoding="utf-8"), re.S)
     assert readme_prompt and doc_prompt and readme_prompt.group(1) == doc_prompt.group(1)
+
+    # So does the one at the top of the tutorial.
+    tutorial = (REPO / "site" / "src" / "docs" / "getting-started.md").read_text(encoding="utf-8")
+    tutorial_prompt = re.search(r"```text\n(.*?)\n```", tutorial, re.S)
+    assert tutorial_prompt and tutorial_prompt.group(1) == doc_prompt.group(1)
