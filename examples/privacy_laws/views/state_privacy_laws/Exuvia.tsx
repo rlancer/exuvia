@@ -41,9 +41,9 @@ export function Made() {
   return (
     <section className="made" id="made">
       <h2>How it was made</h2>
-      <Film id="RysbMaHEcAk" title="Watch: one agent, or a graph?" length="2:11" />
+      <Film id="FzWpgLVSAug" title="Watch: how to do deep research with exuvia" length="2:14" />
       <p>
-        This is deep research as a graph: an exuvia project of six small files. To refresh it, run it again. A run that is stopped halfway keeps
+        This is deep research in small steps: an exuvia project of six small files, each making a table for the next. To refresh it, run it again. A run that is stopped halfway keeps
         the states it has finished.
       </p>
       <ol>

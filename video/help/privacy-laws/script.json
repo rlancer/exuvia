@@ -5,7 +5,7 @@
   "voice_id": "JBFqnCBsd6RMkjVDRZzb",
   "one_take": true,
   "lead": 0.4,
-  "music": "Underscore for a short, thoughtful documentary about checking sources in a law library: warm felt piano, soft clarinet, light pizzicato strings and a quiet steady pulse. 92 BPM, G major, 4/4. One four-chord progression repeated throughout with a small five-note piano motif that returns unchanged. Starts with sparse piano; the pulse joins softly at about 10 seconds; strings from 35 seconds; thins to piano at 88 seconds; warmer and more hopeful from 95 seconds, to the end on one held chord. Calm, even dynamics, leaves space for a narrator. Instrumental. No drums, no risers, no vocals.",
+  "music": "Underscore for a short, friendly how-to about building something step by step: warm felt piano, soft plucked synth, light pizzicato strings and a gentle steady pulse. 100 BPM, G major, 4/4. One four-chord progression repeated throughout with a small five-note motif that returns unchanged. Starts with sparse piano; the pulse joins softly at about 10 seconds; strings from 45 seconds; thins to piano and pulse at 98 seconds; brighter and more hopeful from 125 seconds to the end on one held chord. Calm, even dynamics, leaves space for a narrator. Instrumental. No drums, no risers, no vocals.",
   "music_at": 0.6,
   "youtube": {
     "title": "How to do deep research with exuvia",
@@ -17,7 +17,7 @@
     {"id": "run", "est": 11.0, "pad": 0.8, "text": "Press run, and each box does its job, in order. Click one, and you see its code, and its table. Change one, and only that box and what comes after it run again."},
     {"id": "model", "est": 6.9, "pad": 0.8, "chapter": "Boxes that do research", "text": "A box can also ask an AI model, and let it search the web. And that's all you need for deep research."},
     {"id": "question", "est": 11.9, "pad": 0.8, "text": "Say you want to know about the privacy law in every US state: when it starts, whom it covers, and how long a business gets to fix a violation. Fifty states, three facts each."},
-    {"id": "build", "est": 5.1, "pad": 0.8, "chapter": "Build it", "text": "Tell a coding agent what you want to know, and it writes the boxes for you."},
+    {"id": "build", "est": 5.1, "pad": 2.0, "chapter": "Build it", "text": "Tell a coding agent what you want to know, and it writes the boxes for you."},
     {"id": "list", "est": 12.4, "pad": 0.8, "text": "The first box is just the list: fifty states. The second gives each state its own AI researcher. It searches, it reads, and it brings back an answer, with the sentence it came from."},
     {"id": "quote", "est": 6.8, "pad": 0.8, "chapter": "Make it something you can trust", "text": "Then plain code looks for that sentence on the page. If it isn't there, the researcher tries again."},
     {"id": "judge", "est": 7.9, "pad": 0.8, "text": "The next box asks a second model to prove each answer wrong. We slipped in an expired rule to test it. It caught it."},

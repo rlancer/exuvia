@@ -3,9 +3,8 @@
  * pictures and a states.json with where things were, which film/film.ts reads. README.md says how to make the projects.
  *
  *   node help/privacy-laws/capture.mjs intro <url> <folder>   a copy of examples/quakes that has not run: what a box is
- *   node help/privacy-laws/capture.mjs build <url> <folder>   a folder with no nodes yet: the request typed, and boxes that appear
+ *   node help/privacy-laws/capture.mjs build <url>         a folder with no nodes yet, and a key: the agent is asked, and writes the boxes. IT PAYS FOR MODEL CALLS
  *   node help/privacy-laws/capture.mjs research <url>   the first copy below, after its run: the list, the researcher's code and its answers
- *   node help/privacy-laws/capture.mjs run <url>        a copy that has not run yet: its graph, running
  *   node help/privacy-laws/capture.mjs quotes <url>     the first copy again: the code that checks a quote, and the quotes it checked
  *   node help/privacy-laws/capture.mjs verdicts <url>   the copy with the planted rule: what the reviewer said
  *   node help/privacy-laws/capture.mjs correct <url>    the same copy: somebody corrects the planted rule (it can be done once)
@@ -19,7 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch } from "../../tools/browser.mjs";
 
-const PARTS = ["intro", "build", "research", "run", "quotes", "answers", "verdicts", "correct", "post", "stop", "log", "page"];
+const PARTS = ["intro", "build", "research", "quotes", "answers", "verdicts", "correct", "post", "stop", "log", "page"];
 const [part, address, folder] = process.argv.slice(2);
 if (!PARTS.includes(part) || !address) {
   console.error(`usage: node help/privacy-laws/capture.mjs ${PARTS.join("|")} <address>`);
@@ -30,7 +29,7 @@ const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "shots", par
 fs.rmSync(dir, { recursive: true, force: true });
 fs.mkdirSync(dir, { recursive: true });
 // The whole browser is told the scale: the page is in a frame, which otherwise lays itself out at a third of the width.
-const SCALE = part === "run" ? 6 : 3;
+const SCALE = 3;
 const browser = await launch({ args: [`--force-device-scale-factor=${SCALE}`] });
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: SCALE, colorScheme: "light", locale: "en-US" });
 await context.addInitScript(() => localStorage.setItem("exuvia-theme", "light"));
@@ -59,8 +58,7 @@ const tab = (name) => page.getByRole("tablist", { name: /code, data, runs/ }).ge
 /** The panel at the right, where a node's code and runs are. */
 const PANEL = { x: 757, y: 84, width: 483, height: 300 };
 
-const QUESTION = "Research the privacy law of every US state: when does it start, whom does it cover, and how long does a business get to fix a violation? Show the sentence each answer rests on.";
-const EXAMPLE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../examples/privacy_laws");
+const QUESTION = "Research the privacy law of every US state on the web: when does it start, whom does it cover, and how long does a business get to fix a violation? Give each state its own AI researcher, and keep the sentence each answer rests on. Just write the nodes: don't run them yet.";
 /** Whether each box is new, running, stale or fresh. */
 const boxes = () => page.locator(".react-flow__node").evaluateAll((all) => all.map((n) => `${n.dataset.id} ${/running|queued|fresh|new|stale|missing|ready/.exec(n.innerText.toLowerCase().split("\n").slice(-3).join(" "))?.[0]}`).join("|"));
 const CANVAS = { x: 0, y: 84, width: 1240, height: 636 };
@@ -118,21 +116,35 @@ if (part === "build") {
     await page.screenshot({ path: path.join(dir, file), type: "jpeg", quality: 93 });
     states.ask.push(file);
   }
-  // A stand-in for the agent at work: the example's files, put there one after the other.
+  // The agent at work: a picture each time a box appears or changes.
+  await page.keyboard.press("Enter");
+  const stop = page.locator('button[aria-label="Stop"]');
+  await stop.waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1500);
   states.boxes = [];
-  for (const item of ["exuvia.json", "lib", "data", "nodes/states.py", "nodes/findings.py", "nodes/judged.py", "nodes/corrections.py", "nodes/matrix.sql", "nodes/changes.py", "views/state_privacy_laws"]) {
-    fs.cpSync(path.join(EXAMPLE, item), path.join(folder, item), { recursive: true });
-    if (!/nodes|views/.test(item)) continue;
-    const id = path.basename(item).replace(/\.\w+$/, "");
-    await page.locator(".react-flow__node").filter({ hasText: item.startsWith("views") ? "State privacy laws" : id }).first().waitFor({ timeout: 30000 });
-    if (!states.boxes.length) for (const name of ["Collapse the side panel", "Collapse the inspector"]) await press(name).catch(() => {});
-    await page.waitForTimeout(500);
-    await press("Fit View").catch(() => {});
-    await page.waitForTimeout(900);
-    const file = `box-${states.boxes.length}.png`;
-    await page.screenshot({ path: path.join(dir, file), clip: CANVAS });
-    states.boxes.push(file);
+  let last = "", idle = 0;
+  const begun = Date.now();
+  while (idle < 8 && Date.now() - begun < 900000) {
+    idle = (await stop.isVisible().catch(() => false)) ? 0 : idle + 1;
+    const now = await page.locator(".react-flow__node").evaluateAll((all) => all.map((n) => n.dataset.id).sort().join("|")).catch(() => "");
+    if (now !== last) {
+      last = now;
+      await press("Fit View").catch(() => {});
+      await page.waitForTimeout(900);
+      const file = `box-${String(states.boxes.length).padStart(2, "0")}.png`;
+      await page.screenshot({ path: path.join(dir, file) });
+      const spots = {};
+      for (const n of await page.locator(".react-flow__node").all()) { const b = await n.boundingBox(); if (b) spots[await n.getAttribute("data-id")] = [b.x, b.y, b.width, b.height]; }
+      states.boxes.push([+((Date.now() - begun) / 1000).toFixed(1), file, spots]);
+      fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
+    }
+    await page.waitForTimeout(400);
   }
+  for (const name of ["Collapse the side panel", "Collapse the inspector", "Fit View"]) { await press(name).catch(() => {}); await page.waitForTimeout(500); }
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(dir, "done.png") });
+  states.done = {};
+  for (const n of await page.locator(".react-flow__node").all()) { const b = await n.boundingBox(); if (b) states.done[await n.getAttribute("data-id")] = [b.x, b.y, b.width, b.height]; }
 }
 
 if (part === "research") {
@@ -159,28 +171,6 @@ if (part === "research") {
   await page.screenshot({ path: path.join(dir, "code-llm.png") });
   const at = await line.boundingBox();
   states.model = [at.x, at.y, at.width, at.height];
-}
-
-if (part === "run") {
-  await page.goto(source);
-  await node("matrix").waitFor();
-  for (const name of ["Collapse the side panel", "Collapse the inspector", "Fit View"]) {
-    await press(name);
-    await page.waitForTimeout(500);
-  }
-  await page.waitForTimeout(800);
-  const clip = { x: 400, y: 85, width: 400, height: 610 };
-  await page.getByRole("button", { name: /Run stale/ }).first().click();
-  const activity = page.getByRole("button", { name: "Close Activity" });
-  states.frames = await watch("run", clip, () => page.locator(".react-flow__node").evaluateAll((all) => all.map((n) => `${n.dataset.id} ${/running|queued|fresh|new|stale/.exec(n.innerText.toLowerCase().split("\n").slice(-3).join(" "))?.[0]}`).join("|")),
-    async () => {
-      if (await activity.isVisible().catch(() => false)) await activity.click();
-      return page.getByText("6 fresh").isVisible();
-    });
-  for (const n of await page.locator(".react-flow__node").all()) {
-    const b = await n.boundingBox();
-    states[await n.getAttribute("data-id")] = [b.x - clip.x, b.y - clip.y, b.width, b.height];
-  }
 }
 
 if (part === "quotes") {

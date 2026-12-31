@@ -204,13 +204,16 @@ function drawQuestion(t: number) {
 // ---- 5. somebody asks for it
 async function drawBuild(t: number) {
   const s = scenes.build, writes = said("build", "and it writes"), end = s.start + s.dur;
-  title("Say what you want to know", t, s.start, 1 - at(t, writes - 0.3, 0.2)); title("The boxes appear", t, writes - 0.1);
-  const all = (build as any).ask as string[], some = (build as any).boxes as string[], b = at(t, writes - 0.2, 0.3);
-  pane(await picture(`build/${all[Math.min(all.length - 1, Math.floor(clamp((t - s.start - 0.4) / (writes - s.start - 0.9)) * all.length))]}`), [310, 175, 640, 340], [150, 185, 1520, 807], at(t, s.start + 0.1) * (1 - b));
+  title("Say what you want to know", t, s.start, 1 - at(t, writes - 0.3, 0.2)); title("The agent writes the boxes", t, writes - 0.1);
+  const all = (build as any).ask as string[], some = (build as any).boxes as [number, string][], b = at(t, writes - 0.2, 0.3);
+  pane(await picture(`build/${all[Math.min(all.length - 1, Math.floor(clamp((t - s.start - 0.3) / (writes - s.start - 0.8)) * all.length))]}`), [310, 175, 640, 340], [150, 185, 1520, 807], at(t, s.start + 0.1) * (1 - b));
   if (b > 0) {
-    pane(await picture(`build/${some[Math.min(some.length - 1, Math.floor(clamp((t - writes) / (end - 0.9 - writes)) * some.length))]}`), [230, 0, 780, 460], [290, 185, 1340, 790], b);
-    box(470, 1000, 980, 56, C.bad, b, 28); text("DRAFT: a stand-in. The real agent at work goes here", 960, 1029, 28, { w: 700, c: C.bg, a: b });
+    // Its own work: the boxes at the left, what it says at the right. The first picture is of a file it had not finished.
+    const real = some.slice(1), img = await picture(`build/${real[Math.min(real.length - 1, Math.floor(clamp((t - writes) / (end - 1.1 - writes)) * real.length))][1]}`);
+    pane(img, [0, 84, 546, 636], [150, 180, 700, 815], b); pane(img, [942, 90, 330, 262], [890, 180, 880, 699], b);
+    text("exuvia's own agent, or yours", 1330, 940, 36, { c: C.soft, a: b });
   }
+  source("The real agent, sped up: it took about a minute. What follows is the finished example.", b);
 }
 
 // ---- 6. the list, and a researcher for each
@@ -223,7 +226,7 @@ async function drawList(t: number) {
   text("50 researchers, one state each", 960, 965, 42, { c: C.soft, a: two });
   if (three > 0) {
     pane(await picture("answers/table.png"), [270, 362, 960, 330], [150, 210, 1620, 557], three);
-    const k = 1620 / 960; edge(150 + (535 - 270) * k, 214, (1225 - 535) * k, 549, "#c98a12", at(t, sentence), 8, 6);
+    const k = 1620 / 960; edge(150 + (668 - 270) * k, 214, (1225 - 668) * k, 549, "#c98a12", at(t, sentence), 8, 6);
     text("The sentence behind each answer", 960, 860, 44, { w: 650, c: C.mark, a: at(t, sentence) });
   }
 }
@@ -345,9 +348,17 @@ function drawEnd(t: number) {
 }
 
 const DRAW: Record<string, (t: number) => void | Promise<void>> = { box: drawBox, run: drawRun, model: drawModel, question: drawQuestion, build: drawBuild, list: drawList, quote: drawQuote, judge: drawJudge, correct: drawCorrect, again: drawAgain, when: drawWhen, tips: drawTips, end: drawEnd };
+/** The thumbnail, at any second before the film: `render.mjs --stills -1`. */
+async function drawPoster() {
+  text("Deep research", 110, 330, 132, { f: SERIF, w: 400, al: "left" }); text("with exuvia", 110, 480, 132, { f: SERIF, w: 400, al: "left", c: C.mark });
+  text("Build it, check it, run it again", 116, 620, 48, { al: "left", c: C.soft });
+  g.globalAlpha = 1; g.drawImage(mark, 110, 760, 130, 130); text("exuvia.run", 262, 826, 72, { al: "left", w: 700, f: MONO });
+  pane(await picture("build/done.png"), [350, 105, 520, 600], [1000, 80, 797, 920]);
+}
 async function seek(t: number) {
   g.setTransform(DPR, 0, 0, DPR, 0, 0); g.globalAlpha = 1;
   const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, C.band); bg.addColorStop(0.55, C.bg); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  if (t < 0) { base = 1; return drawPoster(); }
   const id = Object.keys(scenes).findLast((k) => t >= scenes[k].start) ?? "box", s = scenes[id], end = s.start + s.dur;
   base = id === "end" ? 1 - ease((t - end + 0.8) / 0.8) : 1 - ease((t - end + 0.3) / 0.3);
   await DRAW[id](t);

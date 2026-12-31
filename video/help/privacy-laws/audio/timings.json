@@ -1,1 +1,41 @@
-{}
+{
+ "box": {
+  "duration": 13.401
+ },
+ "run": {
+  "duration": 11.572
+ },
+ "model": {
+  "duration": 6.504
+ },
+ "question": {
+  "duration": 11.442
+ },
+ "build": {
+  "duration": 3.971
+ },
+ "list": {
+  "duration": 12.225
+ },
+ "quote": {
+  "duration": 6.191
+ },
+ "judge": {
+  "duration": 7.837
+ },
+ "correct": {
+  "duration": 6.504
+ },
+ "again": {
+  "duration": 7.105
+ },
+ "when": {
+  "duration": 12.382
+ },
+ "tips": {
+  "duration": 8.751
+ },
+ "end": {
+  "duration": 7.288
+ }
+}
