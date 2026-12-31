@@ -166,6 +166,13 @@ const PAGES: PageSpec[] = [
     summary: "Search PDFs and reports by meaning, and answer questions with the page each answer came from: reading, embedding, searching in SQL and an app to ask from.",
   },
   {
+    slug: "deep-research",
+    group: "Connecting data",
+    source: { doc: "deep-research.md" },
+    title: "Deep research",
+    summary: "Research by models that you can rerun and check: when a graph of small research agents is worth building, when a single agent does better, and what one measured comparison of the two cost.",
+  },
+  {
     slug: "environment",
     group: "Connecting data",
     source: { doc: "environment.md" },

@@ -44,6 +44,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 from urllib.parse import urlsplit, urlunsplit
 
+from . import saved_rows
 from .runners import InputError, files_hash, unpack_inputs
 from .terminal import is_terminal
 
@@ -307,6 +308,19 @@ class DesktopRunner:
             self.out(f"run {jid}: cancelled on the hub")
             return {"ok": False, "error": "cancelled"}
         output = result.pop("_output", None)
+        for name in result.get("saved") or []:  # sent also for a run that failed: its next one starts from them
+            path = self._out_dir(job) / saved_rows.FOLDER / name
+            with open(path, "rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
+                f.seek(0)
+                r = self._call("PUT", f"/api/runners/jobs/{jid}/saved/{name}", params={"token": token, "sha256": digest}, content=f)
+            if r.status_code >= 400:
+                why = "it is older than this runner" if r.status_code in (404, 405) else r.text[:300]
+                self.out(f"run {jid}: the hub did not keep the rows the node saved: {why}")
+                if result.get("ok"):
+                    output, result = None, {"ok": False, "error": f"the hub did not keep the rows the node saved: {why}"}
+                result["saved"] = []
+                break
         for sf in result.get("source_files") or []:
             with open(self._out_dir(job) / "files" / sf["local_name"], "rb") as f:
                 r = self._call("PUT", f"/api/runners/jobs/{jid}/files/{sf['local_name']}", params={"token": token}, content=f)
@@ -421,6 +435,7 @@ class DesktopRunner:
                 params=job.get("params") or {},
                 env=job.get("env") or {},
                 partition_by=job.get("partition_by"),
+                merge=job.get("merge") is True,
                 partitions=job.get("partitions") or [],
                 state=job.get("state") if isinstance(job.get("state"), dict) else {},
                 timeout=job.get("timeout"),
@@ -434,7 +449,7 @@ class DesktopRunner:
         result: dict[str, Any] = {
             "ok": res.ok, "error": res.error, "kind": res.kind, "artifact_id": res.artifact_id,
             "rows": res.rows, "schema": res.schema, "posts": res.posts,
-            "emails": res.emails, "state": res.state,
+            "emails": res.emails, "state": res.state, "saved": res.saved,
         }
         if res.ok and res.source_files:
             result["source_files"] = res.source_files

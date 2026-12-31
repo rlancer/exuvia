@@ -178,6 +178,19 @@ def in_range(value: str, lo: str | None, hi: str | None) -> bool:
     return True
 
 
+def duckdb_config(scratch: str) -> dict[str, Any]:
+    """Settings of a DuckDB connection that writes outputs, spilling to ``scratch``."""
+    cfg: dict[str, Any] = {
+        "autoinstall_known_extensions": False,
+        "autoload_known_extensions": False,
+        "temp_directory": scratch,
+    }
+    limit = os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip()
+    if limit:
+        cfg["memory_limit"] = limit
+    return cfg
+
+
 class Writer:
     """Writes chunks for one node: Parquet files named by the SHA-256 of
     their bytes under ``out_dir``. ``rel`` makes a written path relative to
@@ -192,16 +205,8 @@ class Writer:
         self.local = local
         out_dir.mkdir(parents=True, exist_ok=True)
         self._scratch = tempfile.TemporaryDirectory(prefix="exuvia-part-")
-        cfg: dict[str, Any] = {
-            "autoinstall_known_extensions": False,
-            "autoload_known_extensions": False,
-            "temp_directory": self._scratch.name,
-        }
-        limit = os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip()
-        if limit:
-            cfg["memory_limit"] = limit
         try:
-            self.con = duckdb.connect(config=cfg)
+            self.con = duckdb.connect(config=duckdb_config(self._scratch.name))
         except BaseException:
             self._scratch.cleanup()
             raise

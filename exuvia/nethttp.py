@@ -37,6 +37,17 @@ def loopback(host: str | None) -> bool:
         return False
 
 
+def is_private(addr: str) -> bool:
+    """Whether ``addr`` is an address (not a name) that only this machine or its network reaches."""
+    try:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0].strip("[]"))
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return not ip.is_global or ip.is_multicast
+
+
 def client_options(url: str) -> dict[str, Any]:
     """Keyword arguments for ``httpx.Client`` / ``AsyncClient`` (or
     ``httpx.post``) that call ``url``."""

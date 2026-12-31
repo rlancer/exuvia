@@ -1327,6 +1327,7 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         have: list[str] = list(spec.get("partitions") or [])
         if partition_by:
             rt["partitions"] = have  # what exuvia.partitions() reads
+            rt["partition_by"], rt["merge"] = partition_by, bool(spec.get("merge"))  # for exuvia.save()
         memory_limit = spec.get("duckdb_memory_limit") or None
         if spec["kind"] != "python":
             # A SQL node runs entirely in DuckDB: it always returns one table,
@@ -1461,17 +1462,17 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
 
 def _drop_replaced(rt: dict[str, Any], saved: dict[str, Any], column: str, have: list[str]) -> None:
     """The files exuvia.changed_files said had changed or gone: a partition
-    of theirs this run returned no rows for is dropped, so nothing read from
+    of theirs this run saved or returned no rows for is dropped, so nothing read from
     an earlier version of a file stays."""
     from exuvia.partitioned import normalize_partition_value
 
-    returned: set[str] = set()
+    returned: set[str] = set(rt.get("saved_partitions") or ())
     path = saved.get("artifact_path")
     if saved.get("kind") == "table" and path:
         import pyarrow.compute as pc
         import pyarrow.parquet as pq
 
-        returned = {normalize_partition_value(v) for v in pc.unique(pq.read_table(path, columns=[column])[column]).to_pylist() if v is not None}
+        returned |= {normalize_partition_value(v) for v in pc.unique(pq.read_table(path, columns=[column])[column]).to_pylist() if v is not None}
     drops: list[str] = rt.setdefault("drop_partitions", [])
     drops += sorted((rt["replaced"] & set(have)) - returned - set(drops))
 

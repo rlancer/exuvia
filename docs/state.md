@@ -24,7 +24,9 @@ def markets():
   start from where the last good run left off. It is saved after the run's
   output is stored: should the server stop between the two, the next run
   repeats a page rather than skipping one (a partitioned node with a `key`
-  stores the repeat once).
+  stores the repeat once). A partitioned node that saves its rows as it goes
+  ([`exuvia.save()`](partitioned-nodes.md)) keeps the state with them: the next
+  run starts from the last save.
 - **One per node**, whatever parameters a run has, at most 1 MB as JSON (a
   run that leaves more fails). The data itself belongs in the output.
 - **A full refresh starts from an empty state**, and what that run leaves

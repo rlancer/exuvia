@@ -62,7 +62,7 @@ from typing import Any, Callable, Coroutine, Iterator
 
 from croniter import croniter
 
-from . import auth, delegation, envvars, filestamp, folders, mail, run_identity, tables
+from . import auth, delegation, envvars, filestamp, folders, mail, run_identity, saved_rows, tables
 from .artifacts import artifact_key, artifact_store
 from .agentwork import AgentWork
 from .events import EventBus
@@ -81,7 +81,7 @@ from .npm import PACKAGE_JSON, Npm
 from .packages import PYPROJECT, Packages, missing_package
 from .keys import KeyViolation
 from .locks import Lock
-from .partitioned import PartitionError, sort_values
+from .partitioned import PartitionError, normalize_drop_partitions, sort_values
 from .pushing import SchemaViolation, UnreadablePush, save_pushed, validate_push_schema
 from .project import (
     Graph, Node, Project, _hash, _validate_cron, check_stage, clean_description, clean_name, clean_tags, coerce_action_args,
@@ -118,6 +118,10 @@ OK = ("success", "cached")
 # The root files a change on disk reloads the project for, as soon as it is
 # made (Workspace._watch_files); the others are seen at the next reload.
 WATCHED_ROOT_FILES = frozenset({"README.md", "AGENTS.md", "exuvia.json"})
+
+
+def _count(n: int, what: str) -> str:
+    return f"{n:,} {what}{'' if n == 1 else 's'}"
 
 
 def params_key(params: dict[str, Any]) -> str:
@@ -158,6 +162,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if recover_interrupted:
             skip_ids = active_attempts.active_run_ids(self.project.root.name) if active_attempts is not None else None
             self.store.fail_interrupted(exclude_run_ids=skip_ids)
+            self._recover_saved()
         # Encrypts the project's secrets (envvars.py). A malformed
         # EXUVIA_SECRETS_KEY stops the project from loading.
         self.keyring = envvars.Keyring(self.project.state_dir)
@@ -1548,6 +1553,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                             self.bus.publish({"type": "log", "run_id": run_id, "node": name, "text": text})
                         await turns.wait(self.project_id, node.connection, turn, since)
                     if result != RETRY:
+                        saved_rows.forget(self._kept_folder(run_id, name, key, True))
                         return result
                     if not await self._wait_to_retry(run_id, node.retry_delay * 2 ** (attempt - 1)):
                         return self._finish(run_id, name, key, status="failed", error="cancelled")
@@ -2646,6 +2652,24 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if node.partition_by and not full_refresh and self.is_partitioned(prev) and prev.get("partition_by") == node.partition_by:
             have = sort_values(self.store.manifest(name, key, prev.get("version"))[0])
 
+        # What runs of this output that did not finish saved with exuvia.save(). A
+        # full refresh starts without them; its retries start from its own.
+        kept: saved_rows.Kept | None = None
+        kept_folder = self._kept_folder(run_id, name, key, full_refresh)
+        base_version = prev.get("version") if prev is not None and self.is_partitioned(prev) else None
+        state_from = (state_row or {}).get("updated_at")
+        if node.partition_by:
+            kept = await asyncio.to_thread(
+                saved_rows.load, kept_folder, partition_by=node.partition_by, version=base_version, owner=run_restricted_owner
+            )
+        state = {} if full_refresh else (state_row or {}).get("data") or {}
+        if kept is not None:
+            have = sort_values({*have, *kept.partitions})
+            if kept.state is not None and kept.state_from == state_from:
+                state = kept.state
+            else:  # another run has changed the state since: that one holds
+                kept.state = None
+
         # A retry keeps the first attempt's start time, so the run's duration
         # covers every attempt.
         run_batch_id = run_rec.get("batch_id") if run_rec else None
@@ -2719,8 +2743,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             env=envvars.run_env(env_rows),
             partition_by=node.partition_by,
             partitions=have,
+            merge=node.merge,
             # What it kept from its last runs (exuvia.state()); a full refresh starts from nothing.
-            state={} if full_refresh else (state_row or {}).get("data") or {},
+            state=state,
             run_identity=identity_payload,
             timeout=node.timeout,
             cancelled=lambda: run_id in self._cancelled,
@@ -2728,6 +2753,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         )
         if node.partition_by and full_refresh:
             on_log("exuvia: full refresh: what this run returns becomes the whole output\n")
+        if kept is not None:
+            on_log(
+                f"exuvia: starting from {_count(kept.rows, 'row')} saved by a run that did not finish "
+                f"({_count(len(kept.partitions), 'partition')})\n"
+            )
         if active_meta is not None:
             self._register_active_attempt(active_meta)
 
@@ -2750,6 +2780,21 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             with suppress(OSError):
                 p.unlink(missing_ok=True)
 
+        # Whether the rows saved so far are to be kept for the next attempt or run: until they are, or are stored or refused.
+        keep_saved = bool(node.partition_by)
+        if node.partition_by:
+            saved_rows.note(
+                self._staging(run_id), folder=str(kept_folder.relative_to(self.project.state_dir)), full_refresh=full_refresh,
+                partition_by=node.partition_by, unique=node.key or None, merge=node.merge, version=base_version,
+                owner=run_restricted_owner, state_from=state_from, state=kept is not None and kept.state is not None,
+            )
+
+        async def keep_what_was_saved() -> None:
+            nonlocal keep_saved
+            if keep_saved:
+                keep_saved = False
+                await asyncio.to_thread(self._keep_saved, run_id, kept, on_log)
+
         # Executors block (subprocess pipes / HTTP streams); keep them off the loop.
         try:
             try:
@@ -2771,12 +2816,18 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 if active_meta is not None:
                     self._clear_active_attempt(run_id, attempt)
                 capped.close()  # the kept tail, where a traceback lands, before anything exuvia adds
+            if node.partition_by and not res.ok:
+                if _policy_block_reason():
+                    keep_saved = False
+                await keep_what_was_saved()
             if node.partition_by and res.ok:
                 if post_block := _policy_block_reason():
+                    keep_saved = False
                     on_log(f"exuvia: output not saved: {post_block}\n")
                     return self._finish(run_id, name, key, status="failed", error=post_block)
                 staged = res.artifact_path if res.kind == "table" else None
                 try:
+                    staged = await asyncio.to_thread(self._with_saved, run_id, node, kept, staged, res)
                     fields, manifest, _ = await asyncio.to_thread(
                         self._prepare_partitions,
                         run_id,
@@ -2790,6 +2841,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 except Exception as e:  # noqa: BLE001 - rows that can't be committed, or a write that failed
                     error = redact(f"{type(e).__name__}: {e}") or ""
                     on_log(f"exuvia: the output was not stored: {error}\n")
+                    if isinstance(e, (PartitionError, KeyViolation)) and (kept is not None or res.saved):
+                        # The saved rows would be refused again by every later run.
+                        keep_saved = False
+                        await asyncio.to_thread(saved_rows.forget, kept_folder)
+                        on_log("exuvia: the rows saved with exuvia.save() were dropped with it\n")
                     return self._finish(run_id, name, key, status="failed", error=error)
                 if node.search:
                     try:
@@ -2822,13 +2878,18 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     await asyncio.to_thread(
                         self._commit_source_files, run_id, name, key, res.source_files, source_dir=self._staging(run_id)
                     )
+                keep_saved = False
+                await asyncio.to_thread(saved_rows.forget, self._kept_folder(run_id, name, key, False))
                 status = self._finish(run_id, name, key, status="success", **fields)
+                if res.state is None and kept is not None:
+                    res.state = kept.state  # the run left it as the saved rows had it
                 self._save_state(run_id, name, res, full_refresh)
                 await self._publish_after(run_id, name, key)
                 await self._published(run_id, res, params)
                 return status
         finally:
             if node.partition_by:
+                await keep_what_was_saved()
                 shutil.rmtree(self._staging(run_id), ignore_errors=True)
         res.error = redact(res.error)
         if not res.ok:
@@ -2895,6 +2956,58 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         await self._publish_after(run_id, name, key)
         await self._published(run_id, res, params)
         return status
+
+    def _kept_folder(self, run_id: str, name: str, key: str, full_refresh: bool) -> Path:
+        """Where the rows of runs that did not finish wait (saved_rows.py): for
+        the output's next run, or a full refresh's for its own retries."""
+        if full_refresh:
+            return self.project.state_dir / "staging" / f"{run_id}-kept"
+        return saved_rows.folder_of(self.project.state_dir, name, key)
+
+    def _keep_saved(self, run_id: str, before: saved_rows.Kept | None, log: Callable[[str], None]) -> bool:
+        """A run that did not succeed: keep what it saved for the next one. False when that failed. Blocking."""
+        try:
+            kept = saved_rows.keep(self.project.state_dir, self._staging(run_id), before)
+            if kept is None:
+                return True
+        except Exception as e:  # noqa: BLE001 - the run has failed already, and says why
+            log(f"exuvia: the rows the node had saved could not be kept: {type(e).__name__}: {e}\n")
+            return False
+        log(
+            f"exuvia: kept the {_count(kept.rows, 'row')} saved so far ({_count(len(kept.partitions), 'partition')}): "
+            "the next run starts from them\n"
+        )
+        return True
+
+    def _recover_saved(self) -> None:
+        """Rows saved by runs that ended with the process running them: kept for their next run."""
+        for staging in saved_rows.noted(self.project.state_dir):
+            run = self.store.run(staging.name)
+            if run is None or run["status"] in ("queued", "running"):  # another process's
+                continue
+            if saved_rows.is_full_refresh(staging):  # only its own retries would have used them
+                saved_rows.forget(self._kept_folder(staging.name, "", "", True))
+            elif run["status"] == "failed" and not self._keep_saved(
+                staging.name, None, lambda text, rid=staging.name: self.store.append_log(rid, text)
+            ):
+                continue  # tried again when the project is opened next
+            saved_rows.settled(staging)
+
+    def _with_saved(
+        self, run_id: str, node: Node, kept: saved_rows.Kept | None, staged: str | None, res: ExecResult
+    ) -> str | None:
+        """The rows to commit for a run that succeeded: the kept rows it started
+        from, what it saved, then what it returned, the later winning. Blocking."""
+        sources = [*([kept.file] if kept else []), *saved_rows.of_run(self._staging(run_id)).files]
+        if not sources:
+            return staged
+        if staged is not None and res.rows:
+            sources.append(staged)
+        gone = normalize_drop_partitions(res.drop_partitions or []) if kept else []
+        dest = self._staging(run_id) / "all-rows.parquet"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        saved_rows.combine(sources, dest, node.partition_by or "", (node.key or None) if node.merge else None, without=gone)
+        return str(dest)
 
     def _build_search_index(
         self,
@@ -3691,6 +3804,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         from .artifacts import artifact_key, artifact_store, memory_cache
 
         cleared = self.store.clear_restricted_data()
+        saved_rows.forget_private(self.project.state_dir)
         unreferenced: list[str] = cleared.pop("unreferenced_paths", [])
         store = artifact_store()
         pid = self.project_id or self.project.root.name

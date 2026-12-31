@@ -14,6 +14,7 @@ machine behind NAT or a corporate firewall works:
 
     POST /api/runners/claim               long-poll for a run (labels, name)
     POST /api/runners/jobs/{id}/log       log text, and a heartbeat; says when the run was cancelled
+    PUT  /api/runners/jobs/{id}/saved/{name}  rows the node saved as it ran (exuvia.save), re-verified too
     PUT  /api/runners/jobs/{id}/files/{name}  a file the node attached (exuvia.attach_file), re-verified too
     PUT  /api/runners/jobs/{id}/output    the output file, re-verified here by its hash
     POST /api/runners/jobs/{id}/result    how the run ended
@@ -56,6 +57,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import saved_rows
 from .executor import ExecRequest, ExecResult
 from .run_progress import ProgressFn
 from .source_files import STORED_NAME, SourceFileError, sent_file
@@ -220,6 +222,7 @@ class Job:
     claimed_at: float = 0.0
     seen: float = 0.0  # its runner's last heartbeat
     output: tuple[str, str, str] | None = None  # (kind, artifact_id, path)
+    saved: set[str] = field(default_factory=set)  # rows the node saved (exuvia.save), as it sent them
     files: dict[str, str] = field(default_factory=dict)  # attached files it sent: stored name to sha256
     input_files: dict[str, dict[str, Any]] = field(default_factory=dict)  # upstream source files: id -> {path, ...}
     result: ExecResult | None = None
@@ -282,6 +285,7 @@ class Broker:
             "params": req.params,
             "env": used_env(req.env, files),
             "partition_by": req.partition_by,
+            "merge": req.merge,
             "partitions": req.partitions,
             "state": req.state,
             "timeout": req.timeout,
@@ -500,6 +504,27 @@ class Broker:
         with self._lock:
             self._held(job_id, token, runner_key).files[name] = digest
 
+    def saved_dir(self, job_id: str, token: str, runner_key: str, name: str) -> Path:
+        """Validate the claim and return where the upload of saved rows is staged."""
+        if not saved_rows.NAME.fullmatch(name):
+            raise RunnerError(400, "not the name of saved rows")
+        with self._lock:
+            job = self._held(job_id, token, runner_key)
+            job.seen = time.time()
+        folder = job.out_dir / saved_rows.FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def saved(self, job_id: str, token: str, runner_key: str, name: str, sha256: str, src: Path) -> None:
+        """Keep rows the node saved (exuvia.save), sent to ``src``, once their bytes hash to ``sha256``."""
+        folder = self.saved_dir(job_id, token, runner_key, name)
+        with open(src, "rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != sha256:
+                raise RunnerError(422, "the saved rows' bytes don't match their sha256: they were not kept")
+        _replace_file(src, folder / name)
+        with self._lock:
+            self._held(job_id, token, runner_key).saved.add(name)
+
     def input_file(self, job_id: str, token: str, runner_key: str, file_id: str) -> Path:
         """Validate the claim and return the hub path of an upstream source
         file attached to this job (#852)."""
@@ -536,6 +561,12 @@ class Broker:
                     else None
                 ),
             )
+            try:
+                res.saved = saved_rows.checked(result.get("saved"))
+            except ValueError as e:
+                raise RunnerError(400, str(e)) from None
+            if res.ok and not set(res.saved) <= job.saved:
+                raise RunnerError(400, "send the saved rows (PUT .../saved) before saying the run succeeded")
             if res.ok and isinstance(result.get("source_files"), list):
                 res.source_files = result["source_files"]
                 for sf in result["source_files"]:
