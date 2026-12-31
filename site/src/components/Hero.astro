@@ -336,7 +336,7 @@ const apps = [
     pointer-events: none;
   }
   .lede {
-    max-width: 34rem;
+    max-width: min(90%, 34rem); /* as the box under it */
     margin-top: 1.5rem;
     color: #bcc3d3;
     font-size: var(--step-1);
@@ -522,6 +522,9 @@ const apps = [
     }
     .pitch > .start {
       width: 100%;
+    }
+    .lede {
+      max-width: 34rem;
     }
     .license {
       order: 1;
