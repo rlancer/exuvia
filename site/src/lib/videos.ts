@@ -7,7 +7,7 @@
  * (the script in layouts/Base.astro), so a visitor who never presses play
  * loads nothing from YouTube. Without JavaScript the link opens YouTube.
  *
- * Each poster is `src/assets/videos/<name>.jpg`, 1280x720. The four films have
+ * Each poster is `src/assets/videos/<name>.jpg`, 1280x720. The films have
  * their own. A walkthrough's is its subject beside its title (POSTERS, drawn
  * by pages/card/[...name].astro and photographed by `bun tools/capture.mjs
  * cards`): fifteen title cards in a row all look like the same video.
@@ -26,7 +26,7 @@ export type Video = {
   /** What it shows, for the docs Videos page. */
   summary: string;
   /** The docs page it walks through, which plays it near the top (see PAGE_VIDEOS in lib/docs.ts). The docs
-   * Videos page shows it under that page's group; one with none (the overview) goes on top. */
+   * Videos page shows it under that page's group; one with none (the overview, and a film that shows no app) goes on top. */
   docs?: string;
 };
 
@@ -36,6 +36,12 @@ export const VIDEOS = {
     title: "Build and ship data apps with AI",
     length: "1:57",
     summary: "One number in a live app, traced back through its graph to the Python and SQL files behind it. Then an agent adds to it, each run is kept, and it ships.",
+  },
+  "inflation-forecast": {
+    id: "q9RcDAQRSgg",
+    title: "Who's best at forecasting inflation: Wall Street or Kalshi?",
+    length: "1:40",
+    summary: "An analysis, not a walkthrough: nearly 400 bank forecasts of US inflation against the prediction market Kalshi, over twenty reports, and how much of the winner's lead is luck.",
   },
   "getting-started": {
     id: "qojcQ0HxkF8",
