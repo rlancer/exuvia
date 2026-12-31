@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { MARK } from "./mark";
 
 const SLUG = "privacy-laws";
@@ -40,6 +41,7 @@ export function Made() {
   return (
     <section className="made" id="made">
       <h2>How it was made</h2>
+      <Film id="Ffewpr4bDCU" title="Watch: one agent, or a graph?" length="2:02" />
       <p>
         This is deep research as a graph: an exuvia project of six small files. To refresh it, run it again. A run that is stopped halfway keeps
         the states it has finished.
@@ -72,5 +74,26 @@ export function Made() {
         <a href={SOURCE}>Read the source</a>
       </p>
     </section>
+  );
+}
+
+/** The film of the page. Nothing is asked of YouTube until it is played; a workbench has no room for a player, and there the link opens YouTube. */
+function Film({ id, title, length }: { id: string; title: string; length: string }) {
+  const [playing, setPlaying] = useState(false);
+  if (playing)
+    return (
+      <iframe className="film" src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`} title={title} allowFullScreen
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" />
+    );
+  return (
+    <a className={IN_WORKBENCH ? "film-link" : "film"} href={`https://youtu.be/${id}`} target="_blank" rel="noreferrer"
+      onClick={(e) => {
+        if (IN_WORKBENCH || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        setPlaying(true);
+      }}>
+      {!IN_WORKBENCH && <img src={`https://i.ytimg.com/vi/${id}/maxresdefault.jpg`} alt="" loading="lazy" />}
+      <span>▶ {title} <i>{length}</i></span>
+    </a>
   );
 }

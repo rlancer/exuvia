@@ -182,6 +182,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
   },
   "privacy-laws": {
     summary: "Which US states have a consumer privacy law, from when, and whom it covers? Models read the web for all 50, and every answer shows the sentence it rests on.",
+    video: "privacy-laws",
     repoPath: "examples/privacy_laws",
     liveUrl: "/demos/privacy-laws/",
     glow: "31 95 139",

@@ -1,1 +1,41 @@
-{}
+{
+ "hook": {
+  "duration": 10.449
+ },
+ "agent": {
+  "duration": 12.434
+ },
+ "again": {
+  "duration": 7.079
+ },
+ "turn": {
+  "duration": 5.669
+ },
+ "graph": {
+  "duration": 10.945
+ },
+ "quote": {
+  "duration": 7.21
+ },
+ "judge": {
+  "duration": 7.68
+ },
+ "correct": {
+  "duration": 7.34
+ },
+ "stop": {
+  "duration": 5.251
+ },
+ "score": {
+  "duration": 7.445
+ },
+ "limits": {
+  "duration": 7.079
+ },
+ "rule": {
+  "duration": 7.889
+ },
+ "end": {
+  "duration": 8.124
+ }
+}
