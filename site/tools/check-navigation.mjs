@@ -85,6 +85,26 @@ try {
     await starter.locator('.copy[data-state="copied"]:visible').waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), command);
   }
+  // A click on the text copies too, but dragging over it to select leaves the clipboard alone.
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  for (const [path, text] of [["/", ".get-started pre:visible"], ["/get-started/", "#agent-setup pre:visible"]]) {
+    await page.goto(base + path);
+    const pre = page.locator(text).first();
+    await page.evaluate(() => navigator.clipboard.writeText("before"));
+    const box = await pre.locator("code").boundingBox();
+    const y = box.y + 8;
+    await page.mouse.move(box.x + 30, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 120, y, { steps: 4 });
+    await page.mouse.up();
+    assert.ok(await page.evaluate(() => getSelection().toString().length > 0), "the drag selects");
+    await page.waitForTimeout(200);
+    assert.equal(await clipboard(), "before");
+    await page.mouse.click(box.x + 60, y);
+    await page.locator('.copy[data-state="copied"]:visible').waitFor();
+    assert.equal(await clipboard(), (await pre.textContent()).trimEnd());
+  }
+
   // The one page to send a coding agent to has the setup steps, word for word.
   const text = async path => {
     const answer = await page.request.get(base + path);
