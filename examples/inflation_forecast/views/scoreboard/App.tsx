@@ -1,18 +1,13 @@
 import { useState } from "react";
 import { rows, useTable } from "exuvia";
 import { Reports, type Miss } from "./Reports";
+import { Film, IN_WORKBENCH, Site, SOURCE, WORKBENCH } from "./Exuvia";
 import "./styles.css";
 
 type Measure = "core" | "headline";
 interface Rank { measure: Measure; who: string; kind: string; reports: number; miss: number; against_kalshi: number; closer: number; further: number }
 interface Draw { measure: Measure; bank: string; first: number }
 
-const REPO = "https://github.com/rlancer/exuvia/tree/main/examples/inflation_forecast";
-const IN_WORKBENCH = typeof location !== "undefined" && location.protocol === "about:";
-const WORKBENCH =
-  typeof location !== "undefined" && /^\/demos\/inflation-forecast(\/|$)/.test(location.pathname)
-    ? "./workbench/"
-    : "https://exuvia.run/demos/inflation-forecast/workbench/";
 const NAMES: Record<Measure, string> = { core: "Core", headline: "Headline" };
 const signed = (v: number) => (Math.abs(v) < 0.0005 ? "tie" : `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(3)}`);
 
@@ -38,6 +33,7 @@ export default function App() {
 
   return (
     <main>
+      <Site />
       <header>
         <h1>{best.against_kalshi < 0 ? `${best.who} comes first. Is it skill?` : "No bank was closer than Kalshi"}</h1>
         <p>
@@ -95,10 +91,19 @@ export default function App() {
           gave a single decimal or missed too many reports. This is not investment
           advice, and neither Kalshi nor any bank had a part in it.
         </p>
+        <h2 id="made">How it was made</h2>
+        <Film id="tdXf_jkmRy0" title="Watch the film" length="2:10" />
+        <p>
+          It is an exuvia project of ten small Python and SQL files. They read the banks’ forecasts and Kalshi’s public prices, turn the odds into
+          one number (<b>kalshi_number.py</b>), score everyone on the same reports (<b>ranking.sql</b>) and draw the reports again 6,000 times
+          (<b>draws.py</b>). The page is published as static files, with no server.
+        </p>
         <p className="links">
-          {!IN_WORKBENCH && <a href={WORKBENCH}>See the code in the workbench</a>}
-          <a href={REPO}>Source on GitHub</a>
-          <a href="https://youtu.be/tdXf_jkmRy0">Watch the film</a>
+          {!IN_WORKBENCH && <a href={WORKBENCH}>Open the workbench</a>}
+          <a href="https://exuvia.run/docs/data-sources/">Connect your own data</a>
+          <a href="https://exuvia.run/docs/nodes/">Write a step in Python or SQL</a>
+          <a href="https://exuvia.run/docs/deploy-free/">Publish one like it</a>
+          <a href={SOURCE}>Read the source</a>
           <a href="https://kalshi.com">Kalshi</a>
           <a href="https://www.bls.gov/cpi/">The inflation report</a>
         </p>

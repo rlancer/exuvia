@@ -101,6 +101,9 @@ body {
 .planet .site a:hover {
   color: var(--ink);
 }
+.planet .site .leads {
+  display: contents;
+}
 .planet .site .brand {
   display: flex;
   align-items: center;
@@ -767,18 +770,28 @@ body {
     gap: 5px;
     font-size: 17px;
   }
-  .planet .site a:not(.brand):not(.project) {
+  /* A row of their own, as the button has the other end of the first. */
+  .planet .site {
+    position: relative;
+  }
+  .planet .site .leads {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: max-content;
+    margin-top: 4px;
+  }
+  .planet .site .leads a {
+    font-size: 14px;
+  }
+  .planet.exploring .site .leads {
     display: none;
   }
   .planet .site a.project {
-    position: absolute;
-    top: 62px;
-    left: 16px;
     padding: 5px 10px;
-    font-size: 14px;
-  }
-  .planet.exploring .site a:not(.brand) {
-    display: none;
   }
   .planet .deck {
     top: 70px;

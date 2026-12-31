@@ -382,39 +382,41 @@ export default function App() {
       <canvas ref={canvas} aria-label="The Earth, coloured by how much each place has warmed" role="img" />
 
       <header className={away && !explore && chapter !== "made" ? "away" : undefined}>
-        <div className="site">
-          <a className="brand" href="https://exuvia.run/">
-            <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
-              {MARK.map(([d, tone]) => (
-                <path key={d} d={d} fill={tone} stroke={tone} />
-              ))}
-            </svg>
-            <span>exuvia</span>
-          </a>
-          {!IN_WORKBENCH && (
-            <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                <circle cx="3.5" cy="4.5" r="2" />
-                <circle cx="3.5" cy="11.5" r="2" />
-                <circle cx="12.5" cy="8" r="2" />
-                <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+        {IN_WORKBENCH ? <span /> : (
+          <div className="site">
+            <a className="brand" href="https://exuvia.run/">
+              <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
+                {MARK.map(([d, tone]) => (
+                  <path key={d} d={d} fill={tone} stroke={tone} />
+                ))}
               </svg>
-              Workbench
+              <span>exuvia</span>
             </a>
-          )}
-          {climate && !explore && (
-            <a
-              href="#made"
-              onClick={(e) => {
-                e.preventDefault();
-                document.getElementById("made")?.scrollIntoView();
-              }}
-            >
-              How it was made
-            </a>
-          )}
-          <a href="https://exuvia.run/examples/climate-warming/">Build your own</a>
-        </div>
+            <div className="leads">
+              <a className="project" href={WORKBENCH} title="Inspect the Python, SQL and data behind this view">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                  <circle cx="3.5" cy="4.5" r="2" />
+                  <circle cx="3.5" cy="11.5" r="2" />
+                  <circle cx="12.5" cy="8" r="2" />
+                  <path d="M5.4 5.2L10.6 7.3M5.4 10.8L10.6 8.7" />
+                </svg>
+                Workbench
+              </a>
+              {climate && !explore && (
+                <a
+                  href="#made"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    document.getElementById("made")?.scrollIntoView();
+                  }}
+                >
+                  How it was made
+                </a>
+              )}
+              <a href="https://exuvia.run/examples/climate-warming/">Build your own</a>
+            </div>
+          </div>
+        )}
         <nav>
           <button onClick={toggleSound} aria-pressed={loud}>
             {loud ? "Sound on" : "Sound off"}
@@ -551,7 +553,9 @@ export default function App() {
                 </a>
               )}
               <a href="https://github.com/rlancer/exuvia/tree/main/examples/climate_warming">Read the source</a>
+              <a href="https://exuvia.run/docs/data-sources/">Connect your own data</a>
               <a href="https://exuvia.run/docs/deploy-free/">Publish one like it</a>
+              <a href="https://exuvia.run/examples/climate-warming/">Build your own</a>
             </p>
             <p className="quiet">
               Degrees are against 1850–1900 unless the text says otherwise. {climate.lastMonths < 12 ? `${climate.lastYear} covers January to ${MONTH_NAMES[climate.lastMonths - 1]}. ` : ""}Readings were sparse in the nineteenth century, most of all in the far south, and NOAA reconstructs what is missing, so early maps are less certain than late ones. Stations are not spread evenly: North America and Europe have most of them. Relief and city lights: NASA. Coastlines and borders: Natural Earth.
