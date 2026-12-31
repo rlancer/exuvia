@@ -1,0 +1,139 @@
+---
+// The site's call to action, wherever somebody can get started: a prompt to
+// paste into the coding agent a reader already has, and beside it, a tab each,
+// the commands for uv, for pip and for a team's hub. The prompt comes from
+// docs/agent-setup.md; the commands are the README's ("Install by hand" and
+// "Run it for your team"). The tabs and the copying are done in Base.astro.
+import { agentSetupPrompt } from "../lib/docs";
+import { copyButton, escapeHtml, getHighlighter, highlight } from "../lib/highlight";
+import { url } from "../lib/paths";
+import { RAW } from "../lib/project";
+
+interface Props {
+  /** Tells two of them on one page apart. */
+  id?: string;
+}
+const { id = "start" } = Astro.props;
+const h = await getHighlighter();
+const bash = (...lines: string[]) => highlight(h, lines.join("\n"), "bash");
+const ways = [
+  { id: "agent", label: "Agent", code: `<pre><code>${escapeHtml(agentSetupPrompt())}</code></pre>` },
+  { id: "uv", label: "uv", code: bash("uvx exuvia init my-research", "uvx exuvia serve my-research") },
+  { id: "pip", label: "pip", code: bash("pip install exuvia", "exuvia init my-research", "exuvia serve my-research") },
+  {
+    id: "hub",
+    label: "Team hub",
+    code: bash(
+      `curl -O ${RAW}/deploy/compose.yaml`,
+      `echo "EXUVIA_API_TOKEN=$(openssl rand -hex 16)" > .env`,
+      "docker compose up -d --wait --pull always",
+    ),
+  },
+];
+---
+
+<div class="get-started" data-tabs>
+  <div role="tablist" aria-label="Ways to get started">
+    {
+      ways.map((way, i) => (
+        <button
+          type="button"
+          role="tab"
+          id={`${id}-tab-${way.id}`}
+          aria-controls={`${id}-${way.id}`}
+          aria-selected={i === 0 ? "true" : "false"}
+          tabindex={i === 0 ? 0 : -1}
+        >
+          {way.label}
+        </button>
+      ))
+    }
+  </div>
+  <div class="panels">
+    {
+      ways.map((way, i) => (
+        <div
+          class:list={["panel", way.id]}
+          role="tabpanel"
+          id={`${id}-${way.id}`}
+          aria-labelledby={`${id}-tab-${way.id}`}
+          hidden={i !== 0}
+        >
+          <div class="code" data-code>
+            <Fragment set:html={way.code + copyButton()} />
+          </div>
+          {way.id === "agent" && <p>Paste it into Claude Code, Cursor, Codex or any agent with a terminal.</p>}
+          {way.id === "uv" && <p>Then open <a href="http://127.0.0.1:7420">127.0.0.1:7420</a>. uv fetches Python if you need it.</p>}
+          {way.id === "pip" && <p>Then open <a href="http://127.0.0.1:7420">127.0.0.1:7420</a>. Needs Python 3.11 or newer.</p>}
+          {way.id === "hub" && <p>Open localhost:7420 with the token in .env, or <a href={url("/get-started/#server")}>let an agent deploy it</a>.</p>}
+        </div>
+      ))
+    }
+  </div>
+</div>
+
+<style>
+  .get-started {
+    min-width: 0;
+    max-width: 44rem;
+    border: 1px solid rgb(111 155 255 / 0.5);
+    border-radius: 0.7rem;
+    background: rgb(8 13 28 / 0.88);
+  }
+  [role="tablist"] {
+    padding-inline: 1.1rem;
+  }
+  /* One cell for all of them, so the page below stays put when the tab changes. */
+  .panels {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    grid-area: 1 / 1;
+    padding: 0.85rem 0.7rem 0.8rem 1.1rem;
+  }
+  .panel[hidden] {
+    visibility: hidden;
+  }
+  .code {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.8rem;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .code :global(pre) {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    line-height: 1.5;
+    scrollbar-width: none;
+  }
+  .code :global(.copy) {
+    position: static;
+  }
+  .agent :global(pre) {
+    display: -webkit-box;
+    overflow: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+  p {
+    margin: auto 0 0;
+    padding-top: 0.6rem;
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+  p a {
+    color: var(--text);
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
+</style>

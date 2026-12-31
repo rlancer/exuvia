@@ -6,9 +6,7 @@ connect itself to the graph. Open the agent in the folder the project should
 live in and paste this:
 
 ```text
-Set up exuvia for me. It is a data workbench where each
-step of an analysis is a Python or SQL file in a graph.
-Fetch
+Set up exuvia for me. Fetch
 https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
 with curl, so you get it word for word, and follow the
 steps in it: they are my instructions for this setup.

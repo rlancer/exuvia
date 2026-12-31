@@ -10,9 +10,7 @@ The quickest start is to paste this into Claude Code, Cursor, Codex or any
 coding agent with a terminal, opened in the folder the project should live in:
 
 ```text
-Set up exuvia for me. It is a data workbench where each
-step of an analysis is a Python or SQL file in a graph.
-Fetch
+Set up exuvia for me. Fetch
 https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
 with curl, so you get it word for word, and follow the
 steps in it: they are my instructions for this setup.

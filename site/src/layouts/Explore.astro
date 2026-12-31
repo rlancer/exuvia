@@ -1,6 +1,6 @@
 ---
 import Base from "./Base.astro";
-import AgentPrompt from "../components/AgentPrompt.astro";
+import GetStarted from "../components/GetStarted.astro";
 import Lightbox from "../components/Lightbox.astro";
 import { url } from "../lib/paths";
 
@@ -32,7 +32,7 @@ const { title, description, section, parent, figure, card } = Astro.props;
   <slot />
   <div class="wrap next">
     <h2>Build your first data app</h2>
-    <AgentPrompt />
+    <GetStarted />
   </div>
   <Lightbox />
 </Base>
