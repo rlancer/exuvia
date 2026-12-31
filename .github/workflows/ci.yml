@@ -5,8 +5,8 @@ name: CI
 #
 # `changes` (scripts/ci_scope.py) classifies both pull requests and pushes to
 # `main` into one of three modes:
-#   - `docs`: only `site/`, `.github/workflows/deploy-site.yml`, or Markdown
-#     changed → run only `docs` (tests/test_docs.py + tests/test_doc_links.py).
+#   - `docs`: only `site/`, `video/`, `.github/workflows/deploy-site.yml`, or
+#     Markdown changed → run only `docs` (tests/test_docs.py + tests/test_doc_links.py).
 #   - `example-view`: only files inside `examples/<example>/views/<view>/...`
 #     changed for an example with known test coverage (and, on `main`, with no
 #     unreleased package changes since the latest `v*` tag) → run only
@@ -22,7 +22,7 @@ name: CI
 # `example-view`, the heavy jobs are skipped (which GitHub reports as passing)
 # while `test` collects the focused job's result. If `changes` itself fails,
 # the heavy jobs run anyway so a broken filter never lets code through untested.
-# Pushes to `main` still ignore pure site/Markdown commits via `paths-ignore`;
+# Pushes to `main` still ignore pure site/video/Markdown commits via `paths-ignore`;
 # other pushes run `changes` so isolated example-view merges run the focused
 # check on `main` too, while any push with unreleased package changes since the
 # last `v*` tag still runs full CI before `release.yml` can tag it.
@@ -39,7 +39,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["site/**", ".github/workflows/deploy-site.yml", "**.md"]
+    paths-ignore: ["site/**", "video/**", ".github/workflows/deploy-site.yml", "**.md"]
   pull_request:
 
 permissions:
@@ -109,7 +109,11 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
+      # Disable cache here so this 7s ruff-only job never races ahead of pytest
+      # and writes a 13 MB ruff-only cache under the shared uv.lock key.
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: false
 
       - name: ruff check
         run: uvx ruff@0.14.0 check exuvia tests scripts
@@ -140,6 +144,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          cache-dependency-glob: uv.lock
+          cache-suffix: uv
 
       # xdist is added here rather than to the `dev` extra: a change to
       # pyproject.toml or uv.lock is a release.
@@ -189,6 +196,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          cache-dependency-glob: uv.lock
+          cache-suffix: uv
 
       # Workers share the empty Postgres database and create its schema at the
       # same moment, which also exercises the advisory lock in store.prepare.
@@ -212,6 +222,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          cache-dependency-glob: uv.lock
+          cache-suffix: uv
 
       # Sync the Python env in the background while Bun builds/tests the UI.
       - name: Sync Python env (in the background)
@@ -259,7 +272,7 @@ jobs:
           EXUVIA_TEST_CHROME: google-chrome
         run: |
           .github/scripts/bg.sh wait uv-sync 300
-          uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto -rs \
+          uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto --dist worksteal -rs \
             --timeout 300 --timeout-method thread -o faulthandler_timeout=280 \
             tests/test_admin_secrets_page.py tests/test_agent_chat_page.py tests/test_hub_windowed.py tests/test_integrations_page.py tests/test_render.py \
             tests/test_screenshot_policy.py tests/test_view_assets.py tests/test_view_numbers.py \
@@ -284,6 +297,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          cache-dependency-glob: uv.lock
+          cache-suffix: uv
 
       - name: tests/test_docs.py, tests/test_doc_links.py
         run: |
@@ -304,6 +320,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          cache-dependency-glob: uv.lock
+          cache-suffix: uv
 
       - name: Sync Python env (in the background)
         run: .github/scripts/bg.sh start uv-sync uv sync --extra dev --extra charts --python 3.12
@@ -397,6 +416,9 @@ jobs:
         run: .github/scripts/bg.sh start kind-cluster kind create cluster --name exuvia --wait 120s
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          cache-dependency-glob: uv.lock
+          cache-suffix: uv
 
       # Sync the host uv environment while the container image builds.
       - name: Sync host uv env (in the background)
@@ -407,6 +429,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
+          cleanup: false
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
           buildkitd-config-inline: |
             [registry."docker.io"]

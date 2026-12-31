@@ -22,6 +22,14 @@ def test_isolated_alpaca_view_edit_uses_focused_mode() -> None:
     assert scope.tests == ("tests/test_alpaca.py",)
 
 
+def test_isolated_kalshi_view_edit_uses_focused_mode() -> None:
+    scope = ci_scope.classify_paths(["examples/kalshi/views/odds/App.tsx"])
+    assert scope.mode == "example-view"
+    assert scope.examples == ("kalshi",)
+    assert scope.views == ("kalshi/odds",)
+    assert scope.tests == ("tests/test_example_kalshi.py",)
+
+
 def test_multiple_mapped_example_views_deduplicate_tests() -> None:
     scope = ci_scope.classify_paths(
         [
@@ -47,6 +55,7 @@ def test_docs_and_site_only_paths_use_docs_mode() -> None:
     scope = ci_scope.classify_paths(
         [
             "site/src/pages/index.astro",
+            "video/help/kalshi/video.mjs",
             "docs/views.md",
             "README.md",
             ".github/workflows/deploy-site.yml",
@@ -204,11 +213,19 @@ def test_compile_example_views_succeeds_and_catches_errors(tmp_path: Path) -> No
 
 def test_ci_workflow_preserves_required_checks_and_release_package_pathspecs() -> None:
     ci = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    on_cfg = ci[True] if True in ci else ci["on"]
     jobs = ci["jobs"]
 
     # Branch protection requires both of these exact check names.
     assert jobs["test"]["name"] == "Python tests + UI build"
     assert jobs["container"]["name"] == "Executor image + remote run"
+
+    # Push paths-ignore stays aligned with docs-only scope.
+    assert "video/**" in on_cfg["push"]["paths-ignore"]
+
+    # Lint must not share the uv.lock cache key with pytest/ui jobs.
+    lint_uv = next(s for s in jobs["lint"]["steps"] if s.get("uses", "").startswith("astral-sh/setup-uv@"))
+    assert lint_uv["with"]["enable-cache"] is False
 
     # Detect code changes runs on both pull_request and push to main.
     assert "if" not in jobs["changes"]

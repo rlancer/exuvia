@@ -413,11 +413,16 @@ def test_deploy_site_workflow_serialization_cache_and_carry_forward() -> None:
     assert names.index("Build live static view demos") < names.index("Carry forward previous live demo assets")
     assert names.index("Carry forward previous live demo assets") < names.index("Deploy to production")
 
-    # Push runs restore this week's demo cache; schedule/dispatch bypass restore to refresh live data.
+    # Push runs on main read/write this week's demo cache; preview branches restore read-only;
+    # schedule/dispatch bypass restore to refresh live data.
     cache_step = next(s for s in steps if s.get("name") == "Cache demo pipeline outputs")
+    preview_step = next(s for s in steps if s.get("name") == "Restore demo pipeline outputs (preview)")
     refresh_step = next(s for s in steps if s.get("name") == "Save refreshed demo pipeline outputs")
+    assert "refs/heads/main" in cache_step["if"]
     assert "schedule" in cache_step["if"] and "workflow_dispatch" in cache_step["if"]
     assert "restore-keys" in cache_step["with"]
+    assert preview_step["uses"].startswith("actions/cache/restore@")
+    assert "refs/heads/main" in preview_step["if"]
     assert "schedule" in refresh_step["if"] and "workflow_dispatch" in refresh_step["if"]
     assert "restore-keys" not in refresh_step["with"]
     assert "github.run_id" in refresh_step["with"]["key"]

@@ -69,6 +69,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          cache-dependency-glob: uv.lock
+          cache-suffix: uv
 
       - name: Python tests
         shell: bash
@@ -83,7 +86,7 @@ jobs:
               text=True,
           ).splitlines()
           sys.exit(subprocess.call([
-              sys.executable, "-m", "pytest", "-q", "-n", "auto",
+              sys.executable, "-m", "pytest", "-q", "-n", "auto", "--durations=20",
               "--timeout", "300", "--timeout-method", "thread",
               "-o", "faulthandler_timeout=280", *files,
           ]))
@@ -102,6 +105,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          cache-dependency-glob: uv.lock
+          cache-suffix: uv
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -154,7 +160,7 @@ jobs:
               sys.exit(f"Chrome not found at EXUVIA_TEST_CHROME={chrome!r}")
           print(f"Using Chrome: {chrome}")
           '
-          uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto -rs \
+          uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto --dist worksteal -rs --durations=20 \
             --timeout 300 --timeout-method thread -o faulthandler_timeout=280 \
             tests/test_admin_secrets_page.py tests/test_agent_chat_page.py tests/test_hub_windowed.py tests/test_integrations_page.py tests/test_render.py \
             tests/test_screenshot_policy.py tests/test_view_assets.py tests/test_view_numbers.py \
