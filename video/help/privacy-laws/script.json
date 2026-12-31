@@ -1,0 +1,25 @@
+{
+  "title": "Deep research you can check: one agent, or a graph?",
+  "docs": "deep-research",
+  "voice": "The narration, one segment per scene of film/film.ts, in order. film.ts takes its answers from film/data.json and stops when a spoken number no longer matches. The comparison's figures are the README's of examples/privacy_laws.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "one_take": true,
+  "lead": 0.4,
+  "music": "Underscore for a short, thoughtful documentary about checking sources in a law library: warm felt piano, soft clarinet, light pizzicato strings and a quiet steady pulse. 92 BPM, G major, 4/4. One four-chord progression repeated throughout with a small five-note piano motif that returns unchanged. Starts with sparse piano; the pulse joins softly at about 10 seconds; strings from 35 seconds; thins to piano at 95 seconds; warm and settled to the end on one held chord. Calm, even dynamics, leaves space for a narrator. Instrumental. No drums, no risers, no vocals.",
+  "music_at": 0.6,
+  "segments": [
+    {"id": "hook", "est": 9.5, "lead": 0.5, "pad": 0.7, "chapter": "The question", "text": "Nineteen US states have a consumer privacy law in force. When did each one start? Whom does it cover? We had AI look it up, two ways."},
+    {"id": "agent", "est": 13, "pad": 0.7, "chapter": "One agent", "text": "First, one agent, with a web search and all fifty states. Five minutes. Twenty-nine cents. We checked its dates and thresholds against published trackers. Ninety-eight out of ninety-eight."},
+    {"id": "again", "est": 7.5, "pad": 0.8, "text": "So we ran it again. Ninety-seven. That's very good. If you only need the answer once, stop here."},
+    {"id": "turn", "est": 7.5, "pad": 0.7, "chapter": "Where does it say that?", "text": "But say you have to stand behind it. Where does it say that? And what's changed since last month?"},
+    {"id": "graph", "est": 11, "pad": 0.7, "chapter": "The same question, as a graph", "text": "So we built it as a graph, in exuvia. Every box is a small file. One sends out an agent for each state, and each answer has to bring the sentence it came from."},
+    {"id": "quote", "est": 8, "pad": 0.8, "text": "Then code, not a model, looks for that sentence on the page. If it isn't there, the agent has to try again."},
+    {"id": "judge", "est": 9, "pad": 0.9, "chapter": "Try to prove it wrong", "text": "Next, a second model tries to prove each answer wrong. We slipped in a rule that had expired in Oregon. It caught it."},
+    {"id": "correct", "est": 9, "pad": 0.8, "chapter": "Correct it, stop it, run it again", "text": "And if you know better, type it in. Your answer stands in every later run. When an answer changes, it tells you."},
+    {"id": "stop", "est": 6.5, "pad": 0.8, "text": "Stop a run halfway, and it keeps the states it finished. The next run does the rest."},
+    {"id": "score", "est": 9, "pad": 0.9, "chapter": "Was it more accurate?", "text": "So, was it more accurate? No. Ninety-eight out of ninety-eight, again. And it cost about five dollars."},
+    {"id": "limits", "est": 9, "pad": 0.7, "text": "And a sentence on a page isn't proof. The page can be out of date. And the graph only asks what you tell it to ask."},
+    {"id": "rule", "est": 9.5, "pad": 1.0, "chapter": "Which to use", "text": "So here's the rule. Asking once? Use one agent. Asking every month, for people who'll check? Build the graph."},
+    {"id": "end", "est": 10, "pad": 3.2, "chapter": "See the answers", "text": "Every answer is on the page, with its sentence. The link's below. And to build one of your own, go to exuvia dot run."}
+  ]
+}
