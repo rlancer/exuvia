@@ -711,13 +711,10 @@ def test_the_browser_address_forms():
 
 
 @pytest.fixture
-def tls_proxy(chrome, tmp_path, monkeypatch):
-    """A TLS proxy in front of Chrome's DevTools port, with a certificate
-    this process trusts for its address only (not for localhost, as a
-    remote one's is for its own name): ``https://127.0.0.1:<port>``."""
+def tls(tmp_path, monkeypatch):
+    """A server's TLS, with a certificate this process trusts, for 127.0.0.1."""
     import datetime
     import ipaddress
-    import socket
     import ssl
 
     from cryptography import x509
@@ -742,8 +739,41 @@ def tls_proxy(chrome, tmp_path, monkeypatch):
     key_pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                           serialization.NoEncryption()))
     monkeypatch.setenv("SSL_CERT_FILE", str(pem))  # httpx and the WebSocket's TLS trust it
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(pem, key_pem)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem, key_pem)
+    return context
+
+
+def test_a_browser_that_never_answers_over_tls_does_not_hold_the_render(tls, monkeypatch):
+    import socket
+
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", 0.5)
+    listener = socket.create_server(("127.0.0.1", 0))
+    held, ended = [], []
+
+    def ask():
+        try:
+            render._Browser(f"wss://127.0.0.1:{listener.getsockname()[1]}/devtools/browser/x")
+        except TimeoutError:
+            ended.append("timed out")
+
+    threading.Thread(target=lambda: held.append(tls.wrap_socket(listener.accept()[0], server_side=True)),
+                     daemon=True).start()
+    asking = threading.Thread(target=ask, daemon=True)
+    asking.start()
+    asking.join(30)
+    assert ended == ["timed out"]
+    for s in (*held, listener):
+        s.close()
+
+
+@pytest.fixture
+def tls_proxy(chrome, tls):
+    """A TLS proxy in front of Chrome's DevTools port, with a certificate
+    this process trusts for its address only (not for localhost, as a
+    remote one's is for its own name): ``https://127.0.0.1:<port>``."""
+    import socket
+
     upstream = int(chrome.rsplit(":", 1)[1])
     listener = socket.create_server(("127.0.0.1", 0))
     stop = threading.Event()
