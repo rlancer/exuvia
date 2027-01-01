@@ -33,13 +33,14 @@ posted, see "Timeline"), `define_param` /
 values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
 `search_data` (BM25 and exact-phrase document search over any table node that declares `search=...`, with pre-ranking filters and snippets),
 `read_source_file` (what people uploaded to a folder of files: its list, a
-document's text, a spreadsheet's sheets and first rows),
+document's text, a spreadsheet's sheets and first rows; for editors, not viewers),
 `read_data_file` (a CSV, TSV or Parquet file in the project, or JSON under
 `data/`: its columns, the values in each and how often, values that are one
 word spelled differently, and its first rows, so that a node filters on what
 the file says; for editors, not viewers),
 `read_rows` and `edit_rows` (an [editable table](editable-tables.md#agents)'s rows and
-their history; changing them only where the table's code lets agents),
+their history; changing them only where the table's code lets agents; both for
+editors, not viewers),
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env`,
 `describe_integration` (inspecting a hub integration's API descriptor / OpenAPI spec and project connection status without exposing secrets),
 `list_catalogs`, `describe_catalog` and `browse_catalog` (discovering and live-browsing bundled, host and project-local data catalog plugins — public S3, Hugging Face, BigQuery Public Data, Google Sheets, Iceberg REST — with their schemas, tables, column types, sample rows, env readiness and `-- attach:` / `-- store: view` snippets) and
@@ -49,7 +50,7 @@ variables and secrets"), `request_env` (proposing a new value for a plain
 variable, which changes only when you approve it; see [When the agent wants a setting changed](environment.md#when-the-agent-wants-a-setting-changed)), `list_resources`, `request_resource` and
 `withdraw_resource_request` (hub-managed secrets and database connections:
 discovering names, types and access status and requesting or withdrawing
-access as a project editor; see [Project grants for secrets and databases](hub.md#project-grants-for-secrets-and-databases)),
+access as a project editor; for editors, not viewers; see [Project grants for secrets and databases](hub.md#project-grants-for-secrets-and-databases)),
 `docs`, `version` and `report_issue` (see "MCP"). It looks at real column names before writing, runs
 what it writes, reads the traceback when something fails, and fixes it. Every
 tool call shows up in the chat, and nodes it touches flash on the canvas.
@@ -106,16 +107,16 @@ nodes, runs, queries and `docs` as they are, and the others behind two more,
 `read` and `write`, as in the
 [compact list](mcp.md) for MCP clients; the
 chat shows each call as the tool it ran. The parts of the guide that only
-some tasks need (views, documents, the timeline, email, stages, hub
-connections) it reads with `guide` when it gets there. `AGENTS.md` is in every
-request.
+some tasks need (folders, editable tables, views, documents, the timeline,
+email, stages, hub connections) it reads with `guide` when it gets there.
+`AGENTS.md` is in every request.
 
 Pick the model with environment variables; the provider is auto-detected from
-whichever key is set (in this order: Claude, OpenRouter, Portkey):
+whichever key is set (in this order: Claude, OpenRouter, Portkey, OpenAI-compatible):
 
 | Provider | Key | Default model |
 |---|---|---|
-| `anthropic` | `ANTHROPIC_API_KEY` | `claude-opus-5-5` (adaptive thinking, server-side fallback) |
+| `anthropic` | `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) | `claude-opus-5-5` (adaptive thinking, server-side fallback) |
 | `openrouter` | `OPENROUTER_API_KEY` (or `OPEN_ROUTER_KEY`) | `deepseek/deepseek-v4-pro` |
 | `portkey` | `PORTKEY_API_KEY` + `EXUVIA_MODEL` | none (must be set) |
 | `openai` | `OPENAI_API_KEY` + `EXUVIA_BASE_URL` + `EXUVIA_MODEL` | none (must be set) |

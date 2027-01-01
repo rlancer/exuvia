@@ -136,12 +136,12 @@
   and a failure is reported (webhook, downstream skipped) only once the last
   attempt fails. Cancelling the run ends its wait and stops the retries.
 - **Run history** lives in a database: status, trigger (manual / schedule /
-  cascade / backfill / live / agent / mcp / cli / push), timings, logs, schema. Schedule state (last fire
+  cascade / backfill / live / agent / mcp / cli / push / action), timings, logs, schema. Schedule state (last fire
   per node) is persisted too, so restarts neither drop nor double-fire
   schedules. By default that is `.exuvia/exuvia.db` (SQLite) inside the
   project; see "Records: SQLite, Postgres, or your own adapter".
 - **Every version of the code is kept.** Each time a node file, a `lib/` helper,
-  a view file, a document (`README.md`, `docs/`), `exuvia.json`, `AGENTS.md` or `pyproject.toml` changes, by any
+  a view file, a document (`README.md`, `docs/`), `exuvia.json`, `AGENTS.md`, `pyproject.toml` or `package.json` changes, by any
   route (UI, API, agent, an editor, a template), the new text is saved as a
   revision with who saved it (`agent`, `ui` for the workbench, `api` or the
   caller's `X-Exuvia-Origin`, `file`,
@@ -173,8 +173,8 @@ confirmation) makes a node's, a view file's or a document's version current
 again through `POST /api/nodes/{name}/restore`, `POST /api/views/{name}/restore`
 or `POST /api/docs-restore/{path}`, which also brings back a deleted node,
 file, view or document. Other files (`lib/`, `exuvia.json`, `AGENTS.md`,
-`pyproject.toml`) can be read and compared there but not restored from the
-workbench.
+`pyproject.toml`, `package.json`) can be read and compared there but not
+restored from the workbench.
 
 ## Tags: a name for one version of the whole project
 

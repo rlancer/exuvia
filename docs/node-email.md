@@ -135,10 +135,16 @@ says it rendered, its queries are answered and it has drawn them, then takes the
 592 pixels wide at twice the resolution and at most 4000 high, without the
 Tools button: about 2 to 3 seconds a view, after the run, on the thread that
 sends the email, so the run never waits. A chart takes a fraction of a
-second. On a hub the browser gets in with a share link to that one project,
-read-only, that lasts five minutes and is revoked once the picture is taken
-(it shows among the project's links meanwhile, as "picture (headless
-browser)", for an email's picture and the agent's `screenshot_view` alike). A single project
+second. On a hub, when a signed-in person triggers a render (such as the
+agent's `screenshot_view`), the hub gives the browser a short-lived
+`X-Exuvia-Render` render pass bound to that user, project and view — kept in
+memory, never shown as a share link, and revoked as soon as the picture is
+taken. When there is no signed-in user (such as a scheduled email picture or a
+shared API-token caller), the hub falls back to a temporary five-minute
+read-only share link (shown as `"picture (headless browser)"` while in flight
+and revoked immediately after) for views with no app data policy; views
+protected by an app data policy refuse background/unauthenticated renders
+rather than falling back to an anonymous link. A single project
 with any auth (`EXUVIA_AUTH=headers`, `EXUVIA_API_TOKEN` or both) gives
 the browser a pass of its own, never the API token, since the view's own
 code runs in that browser: random, made by the server for one picture and

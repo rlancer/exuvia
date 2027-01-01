@@ -88,7 +88,7 @@ const goals = [
                 <span class="length">{video.length}</span>
               </span>
               <b>{video.title}</b>
-              <span class="where">{video.docs ? titles.get(video.docs) : "Overview"}</span>
+              <span class="where">{video.docs ? titles.get(video.docs) : name === "exuvia-overview" ? "Overview" : "Film"}</span>
             </a>
           </li>
         ))
@@ -99,7 +99,8 @@ const goals = [
   <section class="part agents">
     <h2>Reading these docs as an agent?</h2>
     <p>
-      Every page is also plain Markdown: add <code>.md</code> to its address, as in{" "}
+      Start with <a href={url("/agents.md")}><code>/agents.md</code></a> for setup steps. Every docs page is also plain
+      Markdown: add <code>.md</code> to its address, as in{" "}
       <a href={url("/docs/nodes.md")}><code>/docs/nodes.md</code></a>.{" "}
       <a href={url("/llms.txt")}><code>llms.txt</code></a> indexes them, and{" "}
       <a href={url("/llms-full.txt")}><code>llms-full.txt</code></a> has them all in one file.

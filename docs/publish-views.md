@@ -85,6 +85,13 @@ configuration and what the free tiers leave out are in
   `"publish": {"out": "/path/to/dist"}` in `views/<name>/view.json` to have a
   hub or scheduled run automatically trigger a `--data-only` refresh whenever
   an upstream node finishes.
+- **Build options**: `--chrome minimal|none` controls the floating theme and
+  parameter pill (`minimal` by default; `none` hides it for standalone sites),
+  `--format auto|columnar|arrow` picks the static data encoding,
+  `--duckdb-url URL` overrides the DuckDB-WASM asset base URL,
+  `--precompress` / `--no-precompress` toggles pre-compressed `.gz`/`.br`
+  siblings, and `--json` prints the build summary as JSON. Full JS builds
+  require Node.js 20+ (`--data-only` skips esbuild).
 - **Parameterized views (`useParams`)**: pass `--param key=value` to set the
   default snapshot, repeatable `--param-set k1=v1,k2=v2` to pre-export multiple
   parameter combinations, or `--all-params` to export every historical

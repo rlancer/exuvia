@@ -85,7 +85,9 @@ def findings(states):
 
 - [`exuvia.save()`](partitioned-nodes.md) keeps each state as it is done. A run
   that is stopped goes on where it was, rather than paying for everything twice.
-- `llm.limit()` stops a run that costs more than you meant.
+- `llm.limit()` stops a run that costs more than you meant (use
+  `llm.limit(tokens=...)` on providers such as Anthropic's API that do not
+  report per-call cost; see [A model from a node](agent.md)).
 - `web.Reader` keeps the text of each page the model opened, so the quote is
   checked against what it was shown ([Web research](agent.md)).
 - The example runs a dozen states at once, on threads.

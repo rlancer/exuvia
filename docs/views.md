@@ -24,10 +24,13 @@ How a view works, in short ("Rendering a view" below has the detail):
    of its files is saved, the frame is rebuilt.
 
 The agent writes views with the same kind of tools it has for nodes. Whoever
-wrote it, a view runs in the sandbox and can only read. What it may ask the
-page to do for the person looking (copy its link, open the Share dialog, run
-the nodes it reads) is listed in its `view.json`, and the page does it, after
-a click (see [Who is looking, and what a view can ask for](#who-is-looking-and-what-a-view-can-ask-for)).
+wrote it, a view runs in the sandbox and can only read outputs unless its
+manifest explicitly declares editable tables (`edits`) or actions (`actions`).
+What it may ask the page to do for the person looking (copy its link, open the
+Share dialog, run the nodes it reads, chat with the agent, open approved
+external links, connect an integration, or run a declared project action) is
+listed in its `view.json`, and the page does it, after a click (see
+[Who is looking, and what a view can ask for](#who-is-looking-and-what-a-view-can-ask-for)).
 
 Views are React, rendered inside the workbench. An app written in anything
 else reads the same outputs over HTTP, as Arrow streams or Parquet files (see
@@ -61,9 +64,9 @@ views/vol_board/
   not trigger runs. Work a view needs belongs in a node it reads. The one
   exception is a node its author marked live: opening the view re-runs it
   while the view shows the output it has (see
-  [Live nodes](live-nodes.md)). A view that
-  lists `run` in `actions` can also offer a button with which an editor
-  runs what it reads.
+  [Live nodes](live-nodes.md)). A view that lists `run` in `actions` can also
+  offer a button with which an editor — or a viewer the owner allows — runs
+  what it reads.
 - `runtime` is `react` (the default and, for now, the only one) and `entry`
   is the component file (`App.tsx` by default; `.tsx`, `.ts`, `.jsx` or
   `.js`). `title` defaults to the folder name.
@@ -74,14 +77,18 @@ views/vol_board/
   `[[doc:…]]` names them). A view can *link* to any document, node or view
   without listing it (`<Link to="doc:backtest">`, below).
 - `actions` lists what the view may ask the page to do: `copyLink`,
-  `share` and `run` (see [Who is looking, and what a view can ask for](#who-is-looking-and-what-a-view-can-ask-for)).
+  `share`, `run`, `ask`, `openExternal`, `connect`, and declared project
+  actions `"action:<name>"` (see
+  [Who is looking, and what a view can ask for](#who-is-looking-and-what-a-view-can-ask-for)).
   A view that lists none can ask for none.
 - `canvas` pins the view on the graph's canvas, rendered live: `true` (a
   card 560 by 360 pixels) or `{"width": 800, "height": 400}` (280 to 1600
   wide, 180 to 1200 high). Without it the canvas shows the view as a small
   card under the nodes it reads (see [The canvas](canvas.md)).
 - `card` names the picture among its files that a link to the published view
-  shows (see [The card a link shows](publish-views.md#the-card-a-link-shows)).
+  shows (see [The card a link shows](publish-views.md#the-card-a-link-shows)),
+  and `publish` configures automatic post-run static refresh (see
+  [Static / edge publishing](publish-views.md)).
 - View names follow the node-name rule (snake_case). Files are text with one
   of `.tsx .ts .jsx .js .css .json .html .md .svg`, at most 512 KB each, or
   a picture, font, sound or 3D model (`.png .jpg .jpeg .webp .avif .gif
@@ -202,9 +209,10 @@ project's address: `/?app=vol_board`, or `/p/<project>/?app=vol_board` on a
 hub) opens the view on its own, full screen, with none of the workbench
 around it. One floating **Tools** button in its corner holds what the
 workbench offered around the view: the run parameters, a switch to the
-project's other views, Run for read nodes that are missing or stale (for
-editors), Copy link, Share (on a hub), Download, the colour theme and the way
-back to the workbench. Parameters other than their defaults ride along in the
+project's other views, Refresh (check for newer data now), Run for read nodes
+that are missing or stale (for editors, and viewers the owner lets run),
+Request access (for viewers), Copy link, Share (on a hub), Download, the
+colour theme and the way back to the workbench. Parameters other than their defaults ride along in the
 address as `p.<name>=<value>` (`?app=vol_board&p.as_of=2026-11-06`), so a
 copied link opens the view as it was shown; a value the project refuses is
 left out, with a note under Tools. `#views/<view>` opens a view in the
@@ -285,54 +293,51 @@ export default function App() {
 
 | | |
 |---|---|
-| `useTable(node)`, `table(node)` | a read node's current table output, as an Arrow `Table`; `useTable("fit.coefs")` for one output of a node with several |
-| `useJson(node)`, `json(node)` | a read node's current JSON output (`useJson("fit.metrics")`) |
-| `useQuery(sql)`, `query(sql)` | DuckDB SQL that sees only the read nodes (`<node>` and `<node>__runs`; `<node>.<name>` for several outputs), as an Arrow `Table` |
-| `useParams()`, `getParams()`, `setParams(values)` | the run parameters the view shows; setting them changes which outputs it reads, never runs anything |
-| `onChange(fn)` | called with the nodes whose output was replaced |
-| `rows(table)` | Arrow rows as plain objects: a wide number (BIGINT, UBIGINT, HUGEINT as `sum` gives, DECIMAL) is a number when it is one exactly (an integer within ±2^53, a decimal a double gives back), else a string of its digits (`"18446744073709551615"`), a date column gives `"YYYY-MM-DD"` strings (UTC to `new Date` and Vega: add `T00:00`) and a timestamp ISO strings (`"2024-09-25T13:05:07.123"`, ending in `Z` when the column has a time zone) |
-| `useView()`, `useDark()` | the view's name, title and reads; whether the page is in dark mode |
-| `useRefreshing(node?)` | true while a node the view reads (or `node`) is being re-run, such as a live node refreshing as the view opened; the hooks keep the data they have until the new output lands |
-| `useRun(requestId)`, `runStatus(id)`, `onRun(fn)`, `waitForRun(id)` | follow a `run()` request by its `requestId` through `queued`, `running`, `succeeded`, `failed` or `cancelled`, with batch counts in `progress` (`completed`, `total`, `queued`, `running`, `succeeded`, `failed`, `cancelled`), per-read-node `nodes`, latest application progress per running read node in `nodeProgress` (`{completed, total, unit, phase, attempt, updatedAt}` from `exuvia.progress()`), `error`, and the `params` submitted when `run()` was called |
-| `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. |
-| `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` leads nowhere in the sandbox; `open` rejects when the project has no such thing |
-| `useDoc(name)`, `doc(name)` | a project document's Markdown, `{name, title, text}`, for a document listed in `docs` in the view.json; read when the view opens |
-| `<EditableTable table="theme_notes" />`, `useEditable(table)` | a table people fill in, listed in `edits` in the view.json ([In your own app](editable-tables.md#in-your-own-app)) |
-| `useAgentContext({region, selected})` | tells [the agent](agent.md) what is chosen in the view, so a question about it is answered for that. JSON, up to 4,000 characters |
-| `useAgent()`, `ask(text)`, `<AgentAnswer>` | [a chat with the agent](view-chat.md) in the view's own design |
-| `useSession()`, `session()` | who is looking and where: `user`, `role`, `link`, `project`, `hub`, `surface`, `address` and `actions` (below) |
-| `copyLink()`, `share()`, `run(nodes?, opts?)` | ask the page to copy the view's link, open the Share dialog, or run read nodes; each needs its name in `actions` in the view.json and a click (below) |
+| `useTable(node)`, `table(node)` | read node's table output as an Arrow `Table` (`"fit.coefs"` for one output of a multi-output node) |
+| `useJson(node)`, `json(node)` | read node's JSON output (`useJson("fit.metrics")`) |
+| `useQuery(sql)`, `query(sql)` | DuckDB SQL over read nodes (`<node>`, `<node>__runs`, `<node>.<name>`), returning an Arrow `Table` |
+| `useSearch(node, opts)`, `search(node, opts)` | BM25/phrase search over a read node declaring `search=...`, with filters and snippets |
+| `useParams()`, `getParams()`, `setParams(values)` | run parameters shown; setting them switches outputs, never runs compute |
+| `onChange(fn)` | called with read nodes whose output was replaced |
+| `rows(table)` | Arrow rows as plain objects: wide integers/decimals stay numbers when exact else digit strings; dates `"YYYY-MM-DD"`; timestamps ISO strings (`Z` when zoned) |
+| `useView()`, `useDark()` | `{name, title, reads, edits, docs, actions}`; whether dark mode is active |
+| `useRefreshing(node?)` | true while a read node (or `node`) is re-running; hooks keep previous data until the new output lands |
+| `useRun(id)`, `runStatus(id)`, `onRun(fn)`, `waitForRun(id)` | track a `run()` `requestId` through `queued`/`running`/`succeeded`/`failed`/`cancelled` with `progress`, per-node `nodes`, `nodeProgress` (from `exuvia.progress()`), `error`, and `params` |
+| `download(node \| {sql}, format?, filename?)` | download a read output or query result as `csv` (default), `xlsx`, `parquet` or `json` for current params |
+| `<Link to="doc:backtest">`, `open(to)` | navigate to a project doc, `node:<name>`, or `view:<name>` (plain `<a href>` is blocked in the sandbox) |
+| `useDoc(name)`, `doc(name)` | project document `{name, title, text}` for a doc listed in `docs` |
+| `<EditableTable table="theme_notes" />`, `useEditable(table)` | editable table listed in `edits` ([In your own app](editable-tables.md#in-your-own-app)) |
+| `useAgentContext({region, selected})` | tells [the agent](agent.md) what is selected in the view (JSON, up to 4,000 chars) |
+| `useAgent()`, `ask(text)`, `stopAgent()`, `resetAgent()`, `<AgentAnswer>` | [in-view agent chat](view-chat.md) in the view's own design |
+| `useSession()`, `session()` | `{user, role, link, project, hub, surface, address, actions, chatRequest}` (below) |
+| `copyLink()`, `share()`, `run(nodes?, opts?)`, `openExternal(ref)`, `connect(id)`, `action(name, args?)` | declared host actions; each requires its name in `view.json` `actions` and user activation (below) |
 
-The hooks reload by themselves when an output they read is replaced (a run
-finished, or the parameters changed) and keep the previous data while
-reloading. The page's CSS variables (`--bg`, `--panel`, `--line`, `--text`,
-`--muted`, `--accent`, `--fresh`, `--failed`, `--mono`, `--sans`) are set in
-the frame and follow light and dark mode.
+Hooks reload automatically when read outputs or parameters change, keeping
+previous data while loading. CSS variables (`--bg`, `--panel`, `--panel-2`,
+`--line`, `--text`, `--muted`, `--faint`, `--accent`, `--fresh`, `--stale`,
+`--running`, `--failed`, `--mono`, `--sans`) follow light and dark mode.
 
 ## Who is looking, and what a view can ask for
 
-A view can adapt to the person looking at it, and offer buttons that do
-something with the project, without being able to change anything itself.
-
-`useSession()` (or `session()`) says who is looking and where:
+A view adapts to the viewer and offers declared buttons without changing
+anything directly. `useSession()` (or `session()`) returns:
 
 | | |
 |---|---|
-| `user` | `{id, name}` for someone signed in (`id` their user id, `name` a user name or what comes before the `@` of their email); null when nobody signed in, as with a share link or `exuvia serve` |
-| `role` | `viewer`, `editor` or `owner` (see [Sharing projects](hub.md#sharing-projects)); `owner` on a server without sharing |
-| `link` | a share link let them in |
-| `project` | `{id, name}`: the project's id on a hub (null on `exuvia serve`) and its name |
-| `hub` | the project is on a hub |
-| `surface` | where the view is shown: `workbench` (Views mode), `app` (`?app=`), `canvas` (pinned on the canvas or in the notebook), `timeline` (a post) or `chat` (shown by the agent) |
-| `address` | the view's address as an app, with the parameters it shows |
-| `actions` | `{copyLink, share, run, ask}`: whether each would be done here, now |
+| `user` | `{id, name}` when signed in; `null` on share links or `exuvia serve` |
+| `role` | `viewer`, `editor` or `owner` ([Sharing projects](hub.md#sharing-projects)); `owner` without sharing |
+| `link` | `true` when opened via a share link |
+| `project` | `{id, name}` (`id` is `null` on `exuvia serve`) |
+| `hub` | whether the project is on a hub |
+| `surface` | `workbench`, `app`, `canvas`, `timeline`, or `chat` |
+| `address` | the view's `?app=` URL with current parameters |
+| `actions` | `{copyLink, share, run, ask, openExternal, connect}`: whether each is allowed here |
+| `chatRequest` | `"open"` if a viewer may ask the owner for chat, `"sent"` once asked, or `null` |
 
-It never carries an email address or a token. What a view is told can reach
-node code, since it can set parameters and opening it re-runs live nodes, so
-it gets only what it would show. Hiding a button from a viewer is for the
-person's sake, not a lock: the server decides what each role may do.
+No email or token is exposed. Hiding buttons is for UX only; the server
+enforces every role check.
 
-**Actions.** A view asks the page, and the page does it in its own UI:
+**Actions.** A view asks the host page, which acts in its own UI:
 
 ```tsx
 import { useState } from "react";
@@ -349,17 +354,14 @@ export default function Toolbar() {
     if (res.outcome === "declined") setNote("Cancelled.");
     else if (res.outcome === "already_fresh") setNote("Already up to date.");
     else if (res.outcome === "already_running") setNote("Already running.");
-    else {
-      setNote(null);
-      setRequestId(res.requestId);
-    }
+    else { setNote(null); setRequestId(res.requestId); }
   }
 
   return (
     <div>
       {user && <span>Hi {user.name}</span>}
-      {actions.run && <button onClick={() => trigger(false)}>Run missing/stale</button>}
-      {actions.run && <button onClick={() => trigger(true)}>Refresh upstream</button>}
+      {actions.run && <button onClick={() => trigger(false)}>Run</button>}
+      {actions.run && <button onClick={() => trigger(true)}>Refresh</button>}
       {actions.share && <button onClick={() => share()}>Share</button>}
       {note && <span>{note}</span>}
       {tracked && <span>{tracked.status} ({tracked.progress.completed}/{tracked.progress.total})</span>}
@@ -374,104 +376,66 @@ export default function Toolbar() {
 
 | | |
 |---|---|
-| `copyLink()` | copies `address` to the clipboard; resolves with it |
-| `share()` | opens the project's Share dialog, where the person picks who can open it (the dialog offers this view's app address). On a hub that shares projects, for someone signed in |
-| `run(nodes?, opts?)` | runs `nodes` (each one the view reads) or, with none, the read nodes that are missing or stale, for the parameters the view shows; what they depend on that is out of date runs first. It starts at once, with a short notice. Pass `{refresh: true}` (or `run({nodes?, refresh: true})`) to re-run declared targets and their required upstream sources even when cached outputs are fresh. Resolves with `{outcome, started, requestId, params}`: `outcome` is `"started"`, `"declined"`, `"already_fresh"`, or `"already_running"`; only a project locked with `run_confirm` asks first, so can be `"declined"`; `started` lists the read nodes started (kept for compatibility, empty unless `"started"`); `requestId` identifies the batch when `"started"` (else `null`) and can be followed with `useRun(requestId)`, `runStatus(requestId)`, `onRun(fn)` or `waitForRun(requestId)` through `queued`, `running`, `succeeded`, `failed` and `cancelled` with `progress` and bound `params` (switching parameters mid-run never misattributes completion). For editors, and viewers [the owner lets](hub.md#sharing-projects) (without `refresh`), and not in a timeline post or the agent's chat, which show one moment |
-| `openExternal(ref)` | opens an approved HTTPS citation (`{url, node?, column?}`) in a new tab (`noopener,noreferrer`) after server-side allowlist and output verification and a trusted confirmation dialog showing the destination origin, full URL, and source output. Also available as `<ExternalLink url={...} node={...} column={...} />` |
-| `connect(id)` | opens the hub OAuth 2.0 sign-in popup for an installed integration (`id`) after a trusted confirmation dialog on the host page. Resolves with `{outcome, id, integration}` (`"connected"` or `"declined"`). Pair with `useIntegrations()` / `integrations()` to read safe connection status (`connected`, `expired`, `needsReconnect` — never tokens or emails). For editors on a hub (including locked projects), and not in a timeline post |
-| `action(name, args?)` | runs a declared `@exuvia.action` Python handler under `actions/<name>.py` after showing its `confirm` prompt and arguments in a trusted host confirmation dialog. Declare `"action:<name>"` in `view.json`'s `actions`. Resolves with `{outcome, action, result, refreshed}` (`"ran"` or `"declined"`). Every invocation is recorded in the hub audit log; actions default to `human_only=True` (requiring an interactive browser session and refusing agent tokens, API keys, and share links) and work on locked projects |
+| `copyLink()` | copies `address` to the clipboard and resolves with it |
+| `share()` | opens the hub Share dialog (for signed-in users on hubs with sharing) |
+| `run(nodes?, opts?)` | runs missing/stale read `nodes` (default all) and stale upstreams for current params; `{refresh: true}` re-runs even when fresh. Starts immediately with a short notice (only locked projects with `run_confirm` prompt). Resolves `{outcome, started, requestId, params}` (`"started"`, `"declined"`, `"already_fresh"`, `"already_running"`), trackable via `useRun(requestId)`. For editors, and viewers [the owner lets](hub.md#sharing-projects) (without `refresh`); disabled in timeline posts and chat |
+| `openExternal(ref)` | opens an approved HTTPS citation (`{url, node?, column?}`) in a new tab after server allowlist/output verification and confirmation dialog. Also `<ExternalLink source={{ url, node?, column? }}>…</ExternalLink>` |
+| `connect(id)` | opens hub OAuth 2.0 sign-in for integration `id` after confirmation (`{outcome, id, integration}`). Pair with `useIntegrations()` / `integrations()` for safe status (`connected`, `expired`, `needsReconnect`). Editors on a hub (including locked projects), not timeline posts |
+| `action(name, args?)` | runs `@exuvia.action` handler `actions/<name>.py` after confirmation (`"action:<name>"` in `actions`). Resolves `{outcome, action, result, refreshed}`, recorded in the audit log; defaults to `human_only=True` (interactive browser session only) and works on locked projects |
 
-Three checks stand between a view and an action. The view must list it in
-`actions` in its view.json, so what a view can do is read from its manifest,
-not its code. A person must have just clicked or typed in the view (the
-browser's user activation, with the focus in the view's frame), so a view
-cannot open a dialog or start runs as it loads or on a timer: call actions
-from an event handler. And the page does
-it only for someone allowed to; anything else rejects with the reason. All
-but `copyLink` and `run` open the page's own dialog. `useSession().actions` gives the result of the
-first and last checks ahead of time, so a view shows a button only to
-someone who can use it.
+Three checks guard actions: declaration in `view.json` `actions`, browser user
+activation from a click/key inside the frame, and server-side permission.
+`copyLink`, `run` (unless `run_confirm` is set on a locked project) and `ask`
+act directly without a modal; `share`, `openExternal`, `connect`, `action` and
+`useAgent().request()` open a host dialog. `useSession().actions` reflects the
+manifest and permission checks ahead of time.
 
 ### Approved external citations
 
-Views run without network access and block `<a href>`. To let readers click
-a link and open an outside HTTPS site in a new tab (after confirmation):
+Views have no network access and block `<a href>`. To allow clicked HTTPS links:
 
-1. **Server (`EXUVIA_EXTERNAL_LINK_DOMAINS`).** Closed by default. Set hosts
-   (`example.org`), `*.nih.gov`, or `*` (allows any public HTTPS domain).
-2. **Project (Settings → External links).** Closed by default (`GET`/`PUT
-   /api/project/external-links`, owner only). Must list specific hosts or
-   `*.subdomain` within the server ceiling (`*` is rejected per project).
-3. **View.** Add `"openExternal"` to `view.json` `actions` and render
-   `<ExternalLink source={{ url: row.url, node: "filings", column: "url" }}>Read</ExternalLink>`
-   or call `openExternal({ url, node, column })` on click.
+1. **Server (`EXUVIA_EXTERNAL_LINK_DOMAINS`).** Closed by default; accepts hosts (`example.org`), `*.nih.gov`, or `*`.
+2. **Project (Settings → External links).** Owner-only (`GET`/`PUT /api/project/external-links`); lists specific hosts or `*.subdomain` within the server ceiling (`*` rejected).
+3. **View.** Add `"openExternal"` to `actions` and use `<ExternalLink source={{ url, node, column }}>Read</ExternalLink>` or `openExternal({ url, node, column })`.
 
 Only port-443 `https://` URLs (no credentials, IPs, or `localhost`) are
-allowed. Unless `allow_direct_urls` (**Allow links not in a node output**) is
-on, `POST /api/views/{name}/external-link` verifies the exact URL appears in a
-read output. This only opens clicked tabs—views still cannot `fetch()`, and
-Python node egress is unaffected.
+allowed. Unless `allow_direct_urls` is on, `POST /api/views/{name}/external-link`
+verifies the URL appears in a read output.
 
 ### Versioned source files
 
-Nodes can store raw source documents alongside their outputs using
-`exuvia.attach_file(...)` (or `exuvia.push_file(...)` for push nodes),
-producing an opaque `exf_...` reference tied to that exact run. Views read
-and display them through the SDK:
+Nodes attach raw files with `exuvia.attach_file(...)` (or `exuvia.push_file(...)`),
+yielding `exf_...` ids tied to that run:
 
 - `<DocumentViewer file={ref} location={{ page: 2, highlight: "Revenue" }} />`
-  renders safe server-extracted previews for PDF, DOCX, XLSX, CSV/TSV,
-  PPTX, EML, Outlook `.msg` (including nested attachments), raster images,
-  SVG (as safe text source), Markdown, plain text, and JSON without running
-  scripts, macros, or active HTML. Unsupported or corrupt files fall back
-  to metadata and a **Download original** button that delivers the exact
-  untouched bytes.
-- `registerDocumentRenderer({ name, matches, render })` registers a custom
-  renderer checked before built-in renderers.
-- `useFile(ref)`, `fileMeta(ref)`, `filePreview(ref)`, `fileBytes(ref)`,
-  and `fileDownload(ref)` provide programmatic access.
+  shows safe server-extracted previews (PDF, DOCX, XLSX, CSV/TSV, PPTX, EML,
+  `.msg` with attachments, images, SVG text, Markdown, text, JSON) with a
+  **Download original** fallback for untouched bytes.
+- `registerDocumentRenderer({ name, matches, render })` adds custom renderers.
+- `useFile(ref)`, `fileMeta(ref)`, `filePreview(ref)`, `fileBytes(ref)`, and
+  `fileDownload(ref)` provide programmatic access (`404` missing, `410`
+  expired, `403` unauthorized).
 
-Source file references always resolve to the exact version attached to that
-run: missing files return `404`, expired versions return `410`, and
-unauthorized files return `403` without silently substituting a newer file.
-
-**The protocol** between the frame and the page is `postMessage`, defined in
-one typed module, `ui/src/views/protocol.ts`. Every message carries
-`channel: "exuvia-view/1"`, and each side also checks the sender (the frame's
-origin is `"null"`, so the origin says nothing):
+**The protocol** (`ui/src/views/protocol.ts`) uses `postMessage` with
+`channel: "exuvia-view/1"` and sender checks:
 
 | direction | message | |
 |---|---|---|
-| frame → page | `boot` | the bootstrap is listening |
-| page → frame | `runtime {source}` | the runtime script, evaluated by the bootstrap |
-| frame → page | `ready` | the runtime loaded |
-| page → frame | `load {view, params, dark, refreshing, session}` | the view's files (`{path: source}`), entry, reads, docs and actions, the parameter set, the read nodes being re-run, and who is looking |
-| frame → page | `request {id, method, args}` | one of the calls above: the methods and their arguments are `RequestArgs` in that module |
-| page → frame | `response {id, ok, result \| error}` | Arrow IPC bytes for `table`/`query` (transferred, not copied), the value for `json`, `{params, specs}` for the parameter calls, `{outcome, started, requestId, params}` for `run`, `{outcome, url, origin, verified_from_output}` for `openExternal`, `{outcome, id, integration?}` for `connect` |
-| page → frame | `changed {nodes, params}` | outputs the view reads were replaced; driven by `/api/events` |
-| page → frame | `refreshing {nodes}` | the read nodes being re-run now (empty when none) |
-| page → frame | `runUpdate {run}` | live status, progress, per-read-node states, error, and bound params of a tracked `run()` request |
-| page → frame | `tables {tables}` | these editable tables changed |
-| page → frame | `theme {dark}` | |
-| page → frame | `session {session}` | who is looking, or what the view may ask for, changed |
-| frame → page | `status {phase}` | `compiled`, `rendered`, or `compile`/`runtime` with `error`, `file`, `stack` |
+| frame → page | `boot`, `ready` | bootstrap listening / runtime loaded |
+| page → frame | `runtime {source}` | runtime script evaluated by bootstrap |
+| page → frame | `load {view, params, dark, refreshing, session}` | pre-compiled `ViewBundle` (`{name, title, entry, reads, edits, docs, actions, bundle}`), params, refreshing nodes, session |
+| frame → page | `request {id, method, args}` | SDK call (`table`, `json`, `query`, `search`, `download`, `doc`, `open`, `params`, `setParams`, `copyLink`, `share`, `run`, `openExternal`, `connect`, `integrations`, `action`, file, editable-table, and `ask*` methods) |
+| page → frame | `response {id, ok, result \| error}` | transferred Arrow IPC bytes (`table`/`query`) or JSON result |
+| page → frame | `changed`, `refreshing`, `runUpdate`, `tables`, `agent`, `theme`, `session`, `script` | live updates from `/api/events`, tracked runs, editable tables, in-view chat, theme/session changes, and `interact_view` scripts |
+| frame → page | `status`, `console`, `context`, `input`, `scripted` | render/compile status, forwarded console logs, `useAgentContext`, user activation, and `interact_view` results |
 
-The page refuses `table`/`json` for a node not in `reads` and sends every
-data request to the view-scoped routes below, which refuse it again on the
-server. It answers `doc` only for a document in `docs`, and `open` only for a
-node, view or document the project has. It passes on `copyLink`, `share`,
-`run`, `openExternal` and `connect` only when the view lists them in `actions` and a click asked for them,
-and `run` only for nodes in `reads`.
-It caches table answers by `artifact_id` (an id names its content). When the
-view's files change (its `hash`), the frame is rebuilt.
+The host enforces `reads` (`table`/`json`/`search`), `docs` (`doc`), `edits`
+(editable tables), and `actions` + user activation (`copyLink`, `share`, `run`,
+`ask`, `askRequest`, `openExternal`, `connect`, `action`), caching table
+responses by `artifact_id` and rebuilding the frame when `hash` changes.
 
-**View-scoped data routes.** `GET /api/views/{name}/data/{node}` is
-`/api/nodes/{node}/data` (JSON or Arrow, `?params=`) that answers 403 unless
-the view reads `node`. `POST /api/views/{name}/query` is `/api/query` over a
-DuckDB connection that holds only the views of the nodes in `reads` (and
-their `__runs`) and is then locked: external access is off except for those
-exact output files, extensions cannot load, and the configuration cannot be
-changed back, so the SQL cannot `read_parquet` another node's file, `COPY`
-out, `ATTACH` a file or `INSTALL` anything. `GET
-/api/views/{name}/data/{node}/export` and `POST /api/views/{name}/query/export`
-are the same two routes as downloads (see "Downloads").
+**View-scoped data routes.** `GET /api/views/{name}/data/{node}` (403 unless in
+`reads`), `GET`/`POST /api/views/{name}/query` (locked DuckDB exposing only
+`reads` and their `__runs`, no external access or extensions),
+`POST /api/views/{name}/search/{node}`, and `/export` variants enforce the same
+scope on the server.

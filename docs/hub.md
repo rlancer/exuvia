@@ -30,10 +30,11 @@ multi-tenant host needs: one process (or one container) per tenant, one
 project per workflow. With `EXUVIA_API_TOKEN` set, the home page asks for the
 token, or a browser opens `/?token=<token>` or `/p/<project>/?token=<token>`
 once; either way it gets the cookie. With `EXUVIA_BROWSER_AUTH=open` as well,
-it gets the cookie without asking. With `EXUVIA_AUTH=headers`, the sign-in
-proxy in front of the hub says who each browser is, so the home page and
-every workbench open without a token, and the account menu names the person (see
-"Signed-in users from a proxy" under
+it gets the cookie without asking. With `EXUVIA_AUTH=oidc` or
+`EXUVIA_AUTH=headers`, sign-in identifies each person so the home page and
+every workbench open without a token, and the account menu names the person
+(with **Connect an agent…**, **MCP servers…**, **Data API keys…** and
+**Mirror my code…**; see
 [Schedules, auth and settings](deploying.md#schedules-auth-and-settings)).
 
 ```bash
@@ -43,14 +44,15 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | Route | |
 |---|---|
 | `GET /` | the hub's home page (the web UI): list, create, open and delete projects |
-| `GET /admin` | the admin page (the web UI): an overview, users, the [audit log](#audit-log), every project, storage, API keys, app addresses, hub variables, MCP servers on offer, backup to git, export and import, and the server's settings |
+| `GET /admin` | the admin page (the web UI): overview, users, the [audit log](#audit-log), every project, storage, API keys, app addresses, databases, hub variables, secrets, isolation, integrations, MCP servers, backup to git, export and import, and server settings |
 | `GET /api/admin/settings` | how the server is set up, for the admin page: each setting's value and the environment variable that sets it, read-only; secrets show only as set or not set (admins only) |
 | `GET /api/admin/audit` | the [audit log](#audit-log), newest first (admins only): `?q=` words an entry has, `outcome=ok` or `denied`, `since` and `until` in Unix seconds, `limit` (100, at most 500), `before=` the answer's `next` for older ones |
 | `GET /api/admin/audit/export` | every entry that matches the same `q`, `outcome`, `since` and `until`, as a file (`format=csv` or `jsonl`; admins only) |
 | `GET /api/admin/apps` | every [app address](#apps-at-addresses-of-their-own) on the hub, for the admin page's **App addresses**: the project and view each opens, who made it and when, and `missing` when that view or project is gone (the address then shows nothing). Listed without `EXUVIA_APPS_DOMAIN` too, with `url` null (admins only) |
 | `GET /api/admin/storage` | what the hub keeps on disk, for the admin page's **Storage**: each project's size by kind (node outputs, its own files, its records database, caches), the folders the hub shares between projects (packages, view modules, the hub's database), the hub's largest outputs, and the disk's free space. Measured from the disk, without loading a project (admins only) |
 | `GET /p/{project}/` | that project's workbench (the web UI, talking to `/p/{project}/api`) |
-| `GET /api/projects` | list projects (`{projects, templates, auth}`; `auth`: whether clients need the API token) |
+| `GET /api/projects` | list projects (`{projects, templates, auth, sharing, groups, hub_env, tables, agent_mcp, integrations}`; `auth`: whether clients need the API token; `tables`: editable tables granted to the caller in projects they don't edit) |
+| `GET /api/working` | projects an outside MCP agent is actively working in |
 | `GET /api/tools` | the project tools, as each project's `/guide` lists them (for `exuvia mcp --url <hub>`) |
 | `POST /mcp` | MCP over Streamable HTTP for every project (see "MCP"); `POST /p/{project}/mcp` for that one |
 | `POST /api/projects` | create one (`{id, name, template}`; templates come from `--templates` / `EXUVIA_TEMPLATES_DIR`; without `id`, one is made from the name) |
@@ -58,15 +60,16 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | `PUT /api/projects/{project}/template` | replace its code with a template's (`{template}`): node files and views not in the template are removed (each view folder is replaced whole), the name, run history and stored outputs are kept, and removed files stay restorable from their revisions |
 | `PATCH /api/projects/{project}` | rename one (`{name}`; empty goes back to its id): its display name only, the id stays (see [Renaming a project](#renaming-a-project)); anyone who can edit it |
 | `DELETE /api/projects/{project}` | remove one |
-| `ANY /p/{project}/api/...` | that project's API (everything in the table below) |
+| `ANY /p/{project}/api/...` | that project's API (see [HTTP API](http-api.md)) |
 | `POST /api/schedule/tick` | evaluate every project's schedules; returns what started and the next due time. A project that fails to load or tick is skipped and named under `errors` (id → reason); the others still tick |
 | `GET /api/hub/state` | whether anything is running, and a counter that changes when state does |
-| `POST /api/runners/claim`, `POST /api/runners/jobs/{id}/log`, `PUT /api/runners/jobs/{id}/output`, `PUT /api/runners/jobs/{id}/files/{name}`, `POST /api/runners/jobs/{id}/result` | what `exuvia runner` calls (also on `exuvia serve`): claim a run of a `runs_on` node in a project the token's person can edit, send its log (and a heartbeat; 410 once it was cancelled), its output (kept only if it hashes to its `artifact_id`), the files it attached (checked the same way) and how it ended (see "Runners") |
+| `POST /api/runners/claim`, `POST /api/runners/jobs/{id}/log`, `PUT /api/runners/jobs/{id}/output`, `PUT /api/runners/jobs/{id}/files/{name}`, `PUT /api/runners/jobs/{id}/saved/{name}`, `GET /api/runners/jobs/{id}/input-files/{file_id}`, `POST /api/runners/jobs/{id}/result` | what `exuvia runner` calls (also on `exuvia serve`): claim a run of a `runs_on` node in a project the token's person can edit, send its log (and a heartbeat; 410 once it was cancelled), stream upstream input files, upload mid-run `exuvia.save` partitions, its output (kept only if it hashes to its `artifact_id`), attached files (checked the same way) and how it ended (see "Runners") |
 | `GET /api/runners` | your runners (every one, for an admin), online or not, and the runs waiting for one in projects you can open |
 | `GET /api/hub/export`, `POST /api/hub/import` | the whole directory as one archive, for hosts with no persistent disk (without outputs already in `EXUVIA_ARTIFACT_STORE`, or records already in a shared `EXUVIA_DB`). With `EXUVIA_AUTH` set it carries the user list too, which an import puts in place of the hub's |
 | `GET /api/users`, `PATCH /api/users/{id}` | the user list, for admins (see "Users and admins"): everyone who has signed in with their identities / change one's `role` or `disabled` |
 | `GET /api/people?q=` | enabled users whose name or email contains `q` (id, name, email), for choosing who to share with; for anyone signed in |
-| `GET /p/{project}/api/access` | what the request may do in the project: `role` (`viewer`, `editor`, `owner`, or null), owner, general access, whether a share link let it in, its pending access request and options asked for (`requested_options`), and what it `may` do of what viewers can be let do (`{run, chat}`) |
+| `GET /api/me/mcp`, `PUT/DELETE /api/me/mcp/{name}`, `GET /api/mcp/presets`, `PUT/DELETE /api/mcp/presets/{name}` | account-wide outside MCP servers for the built-in agent and admin-offered presets (including the bundled Kalshi preset; see [Outside MCP servers](agent.md)) |
+| `GET /p/{project}/api/access` | what the request may do in the project: `role` (`viewer`, `editor`, `owner`, `app_reader`, or null), owner, general access, `group`, `admin` (`on`/`off`), whether a share link let it in, `tables` (editable tables granted to the caller), `app_access`, pending access request and options asked for (`requested_options`), and what it `may` do of what viewers can be let do (`{run, chat}`) |
 | `GET/PATCH /api/projects/{project}/sharing` | who the project is shared with, its general access, owner and what its `viewers` can do besides look (the owner also gets its links, access requests and `option_requests`) / change `general` (`private`, `view`, `edit`), turn `viewers` options on or off (`{"viewers": {"run": true, "chat": false}}`; one left out stays as it is) or hand it to a new `owner` (a user id) |
 | `PUT /api/projects/{project}/sharing/people`, `DELETE .../people/{principal}` | share it with someone (`{user}` or `{email}`, and `role`: `viewer` or `editor`), or change their role / stop sharing with `user:<id>` or `email:<address>`; anyone can take themselves off |
 | `POST /api/projects/{project}/sharing/links`, `DELETE .../links/{id}` | a read-only share link (`{name, expires_in_days}`; the answer carries `url`, `/s/<token>`, once) / revoke one |
@@ -91,9 +94,10 @@ them all.
 
 Each project on a hub is one workflow, and it is shared the way a document
 is. Sharing needs a hub that people get into: one where they sign in
-(`EXUVIA_AUTH=headers`, see "Signed-in users from a proxy"), or one with an
-`EXUVIA_API_TOKEN`, which can share by link only. A hub nobody has to get in
-to has no sharing: everyone can do everything.
+(`EXUVIA_AUTH=oidc` or `EXUVIA_AUTH=headers`, see
+[Schedules, auth and settings](deploying.md#schedules-auth-and-settings)), or
+one with an `EXUVIA_API_TOKEN`, which can share by link only. A hub nobody has
+to get in to has no sharing: everyone can do everything.
 
 - **Owner.** Whoever creates a project owns it. The owner decides who else
   can open it, can hand it to someone else (they stay on as an editor), and
@@ -188,8 +192,10 @@ The same
 rules hold for agents: an agent token works as its person, so the hub's MCP
 endpoint lists only that person's projects, and in a project they can only
 view, the agent gets only the read-only tools (`list_*`, `read_*`,
-`query_data`, `screenshot_view`, `docs`, `version`, `report_issue`), without
-`read_data_file`, `read_source_file` and `list_resources`, which are for editors. Hub export and import cover every project,
+`query_data`, `search_data`, `describe_integration`, `describe_catalog`,
+`browse_catalog`, `screenshot_view`, `docs`, `version`, `report_issue`),
+without `read_data_file`, `read_source_file`, `read_rows` and
+`list_resources`, which are for editors. Hub export and import cover every project,
 so on a hub with sharing they are for admins (and the API token). The export
 carries the sharing settings beside the user list, and an import restores
 them.
@@ -663,12 +669,13 @@ it with `hex()` or `base64Encode()`. An aggregate state, such as
 
 The hub keeps the encrypted values and access records alongside its other
 variables, with the same key rotation and hub export rules. The API uses
-`/api/admin/resources` for listing and creating resources, `/{id}` under
-it for replacing a value or deleting it, `/{id}/limit` for the queries at
-once (`PUT {"max_queries": 8}`, or `null`; also in the body that creates
-one), and `/{id}/grants/{project}`
-for granting (`PUT`) or revoking (`DELETE`). Editors list
-`/api/projects/{project}/resources` and use `PUT` or `DELETE` on
+`/api/admin/resources` for listing and creating resources,
+`GET /api/admin/connection-files` for configured login files, `/{id}` under
+`/api/admin/resources` for replacing a value or deleting it, `/{id}/limit` for
+the queries at once (`PUT {"max_queries": 8}`, or `null`; also in the body that
+creates one), `/{id}/grants/{project}` for granting (`PUT`) or revoking
+(`DELETE`), and `DELETE /{id}/requests/{project}` to dismiss a pending request.
+Editors list `/api/projects/{project}/resources` and use `PUT` or `DELETE` on
 `/{id}/request` under it to request access or withdraw (and over MCP,
 `list_resources`, `request_resource` and `withdraw_resource_request`).
 
@@ -909,9 +916,9 @@ HTTP API.)
 | `GET /api/data/projects` | the projects the key reads, each with its nodes: `kind` (`table`, `multi`, `json`, or null before a run), `rows`, `columns`, `parts`, `partitioned`, `history` (whether `<node>__runs` exists) and the current `run_id` / `artifact_id` / `url` (the output by its hash) |
 | `GET /api/data/projects/{project}` | one of them |
 | `GET /api/data/projects/{project}/nodes/{node}/artifacts/{artifact_id}.parquet` | the node's stored output by its hash (`.json`, `.zip`; `/{artifact_id}/{part}.parquet` for one of several), cached for good; `Range` honoured |
-| `GET /api/data/projects/{project}/nodes/{node}` | a node's output, as `/api/nodes/{name}/data` answers it (`limit`, `offset`, `params`, `part`, `partitions`; JSON or Arrow); 409 for a node that has not run yet (for these `params`) |
-| `POST /api/data/query` | `{sql, limit, projects}`: one SELECT across the key's projects. JSON: the first `limit` rows (500 unless given, 5000 at most), `truncated` when more follow, and the `projects` attached; Arrow: every row unless `limit`. 409 when it names a node with no table to read (not run yet, or a JSON output), 400 for other bad SQL |
-| `GET /api/data/query` | the same as `?sql=...&limit=...&projects=a&projects=b`, which caches keep; with `If-None-Match`, 304 while nothing it read has changed |
+| `GET /api/data/projects/{project}/nodes/{node}` | a node's output, as `/api/nodes/{name}/data` answers it (`limit`, `offset`, `params`, `part`, `partitions`, `geometry`; JSON, Arrow, or `Accept: application/geo+json`); 409 for a node that has not run yet (for these `params`) |
+| `POST /api/data/query` | `{sql, limit, projects, geometry}`: one SELECT across the key's projects (JSON, Arrow, or `Accept: application/geo+json`). JSON: the first `limit` rows (500 unless given, 5000 at most), `truncated` when more follow, and the `projects` attached; Arrow: every row unless `limit`. 409 when it names a node with no table to read (not run yet, or a JSON output), 400 for other bad SQL |
+| `GET /api/data/query` | the same as `?sql=...&limit=...&projects=a&projects=b&geometry=...`, which caches keep; with `If-None-Match`, 304 while nothing it read has changed |
 | `GET /api/data-keys`, `POST /api/data-keys` | your keys (`?all=true`: every key, for an admin) / make one (`{name, projects}`; each a project you can open). `key` is in the answer once: only a hash is kept |
 | `PATCH /api/data-keys/{id}`, `DELETE /api/data-keys/{id}` | rename it or replace its `projects` / revoke it (its maker, or an admin) |
 | `GET /api/data-keys/usage` | every key on the hub with its use, for the admin page's **API keys**: requests today, in 7 days and over `days` (30 unless given, 90 at most), how many were queries and how many failed, by day; and the requests turned away for an unknown or revoked key (admins only) |

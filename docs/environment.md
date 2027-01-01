@@ -23,7 +23,9 @@ def rates():
   the project is shared with or to the agent: the workbench, the API and the
   agent's `list_env` tool give its name only. To change it, type a new value.
   A plain variable (a region, a base URL) shows its value to anyone who can
-  open the project.
+  open the project. Tick **Don't let agents propose changes** on a plain
+  variable to lock it so only a person can change it (`request_env` proposals
+  are refused).
 - **Secrets stay out of run logs.** Wherever a secret's value shows up in
   what a node prints, or in a run's error, it is replaced with `***` before
   the log is saved, streamed or read by the agent. A multi-line secret (a PEM
@@ -48,11 +50,15 @@ def rates():
   the group's name (and *overridden* where the project sets the same name),
   and `GET /api/env` returns them as `inherited`, beside the project's own
   `variables`.
-- **Shared by the whole hub.** A hub's admins can also set variables every
-  project on the hub gets (see
-  [Variables for every project](hub.md#variables-for-every-project)). The
-  Environment dialog lists them under **From the hub**, and `inherited`
-  carries them with `source: "hub"`.
+- **Shared by the whole hub, or granted per project.** A hub's admins can set
+  variables every project on the hub gets (see
+  [Variables for every project](hub.md#variables-for-every-project)), listed
+  under **From the hub** (`inherited` with `source: "hub"`). They can also
+  register named secrets (including multi-line keys loaded from files) and
+  database logins under **Admin → Secrets** and **Admin → Databases** and
+  approve projects one at a time (see
+  [Project grants for secrets and databases](hub.md#project-grants-for-secrets-and-databases));
+  approved grants appear in the Environment dialog too.
 - **Who can change them.** Anyone who can edit the project. Viewers of a
   shared project can read the names and the plain values (`GET /api/env`,
   `list_env`), never a secret.
@@ -180,8 +186,9 @@ The agent calls `request_env` again with the same value to learn the
 answer: `pending`, `approved` (or `set`, when it already has the value) or
 `declined`, which it is told not to ask again unless you tell it to. A
 secret is refused (a value proposed here is shown and kept in the clear;
-`request_secret` is for those). A proposal, like a request, lives in the
-server's memory.
+`request_secret` is for those), and a plain variable locked with **Don't let
+agents propose changes** is refused too. A proposal, like a request, lives in
+the server's memory.
 
 ## From a terminal: `exuvia env`
 

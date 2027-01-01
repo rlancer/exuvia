@@ -22,7 +22,8 @@ const providers = [
           <li>Runs what it writes, reads tracebacks when a run fails, and verifies the output it made.</li>
           <li>Tests the views it builds: reads console errors, takes screenshots, and clicks and types through UI controls.</li>
           <li>Lights up the live canvas as it touches nodes — including over MCP from external coding agents.</li>
-          <li>Nodes themselves call models and tools with <code>exuvia.llm</code> and <code>llm.run_tools</code>.</li>
+          <li>Nodes themselves call models, search the web and check quotes with <code>exuvia.llm</code>, <code>exuvia.web</code>, <code>llm.limit</code> and <code>exuvia.save</code>.</li>
+          <li>Embed a read-only chat inside any view with <code>useAgent()</code>, or connect outside MCP servers once in your account menu across every project.</li>
           <li>Leaves behind plain Python, SQL and React files, with every save attributed and restorable.</li>
         </ul>
 

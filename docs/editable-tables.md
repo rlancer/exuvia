@@ -81,9 +81,10 @@ The state beside the name says where your edits are:
 If someone else changed the row since you opened it, yours isn't saved over
 theirs: both are shown, and you choose.
 
-**Paste rows** takes rows from a spreadsheet or a CSV, with a first line that
-names the columns. It shows what is new, changed and wrong first, and saves
-all of them or none. An empty cell leaves what is there alone.
+**Paste rows** takes rows from a spreadsheet or a CSV — either with a first
+line that names the columns, or without one to map cells in the table's own
+column order. It shows what is new, changed and wrong first, and saves all of
+them or none. An empty cell leaves what is there alone.
 
 **History** has every save, with who made it and each value before and after.
 **Undo** puts a save's rows back; it asks for later changes to the same rows to

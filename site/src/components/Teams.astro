@@ -71,8 +71,9 @@ const run = [
     </p>
     <Compare label="Where each part of an app goes on a hub" columns={["On a hub"]} rows={moves} />
     <p>
-      A view reads and never writes. An app that changes a database, or isn’t Python underneath, stays a service, and can
-      read a hub’s outputs over the Data API.
+      Views read saved outputs; they can also let people fill in declared editable tables or trigger declared actions.
+      An app that writes to an external database, or isn’t Python underneath, stays a service, and can read a hub’s
+      outputs over the Data API.
     </p>
   </div>
 </section>

@@ -237,9 +237,11 @@ ALPACA_TOOLSETS=stock-data,crypto-data,options-data,news,corporate-actions \
 uvx alpaca-mcp-server --transport streamable-http --port 8000
 ```
 
-Then add `http://127.0.0.1:8000/mcp` under **MCP servers** in the agent panel
-([Outside MCP servers](agent.md)). The server asks nobody to sign in, so
-anyone who can reach its address uses your keys: keep it on your machine.
+Then add `http://127.0.0.1:8000/mcp` under **MCP servers** in the account menu
+or the plug icon in the agent panel
+([Outside MCP servers](agent.md)). The server asks nobody
+to sign in, so anyone who can reach its address uses your keys: keep it on
+your machine.
 
 The built-in agent can't sign in to Alpaca's hosted servers
 (`https://api.alpaca.markets/mcp` and the paper one above): Alpaca accepts
@@ -416,7 +418,7 @@ def airport_summary(nyc_taxi_yellow: duckdb.DuckDBPyRelation):
   too and materialize the view when loaded).
 - **Incompatible SQL headers.** Because `-- store: view` does not store the
   full output, it cannot be combined with `-- partition_by:`, `-- key:`,
-  `-- merge:`, `-- publish:`, `-- runs_on:`, or `-- connection:`.
+  `-- merge:`, `-- publish:`, `-- runs_on:`, `-- search:`, or `-- connection:`.
 
 ## Custom catalogs: project JSON, `EXUVIA_CATALOGS` and entry points
 

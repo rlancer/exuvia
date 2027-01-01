@@ -327,12 +327,18 @@ covers providers, local models and project notes.
 - [Nodes](#nodes) has everything the decorator and SQL header accept, plus the
   **Data** tab for running DuckDB SQL across every table in the project and
   saving a query as a node.
+- [Files](#files-work-with-documents-from-your-computer),
+  [Editable tables](#editable-tables-rows-people-fill-in),
+  [Data sources](#data-sources-public-catalogs-oauth-and-live-views) and
+  [Deep research](#deep-research) bring in uploaded PDFs and spreadsheets,
+  human-edited tables, public or OAuth catalogs, and repeatable web research.
 - [Run parameters and replays](#run-parameters-and-replays) runs one graph
   for many dates and keeps an output for each; [Partitioned nodes](#partitioned-nodes-a-history-that-grows-each-run)
   and [State](#state-what-a-node-keeps-between-runs) grow histories incrementally.
 - [Publishing](#publishing-a-nodes-output-in-a-lake-or-warehouse) keeps an
   Iceberg, Postgres or ClickHouse table up to date from a node's changed partitions.
-- [Views](#views) has the view API, the sandbox, and what a view can import;
+- [Views](#views) and [A chat inside a view](#a-chat-inside-a-view) cover the
+  view API, editable tables in apps, embedded view chat and the sandbox;
   [Documents](#documents-the-projects-readme-and-its-plan) and
   [Timeline](#timeline-what-the-analysis-said-run-by-run) keep notes and
   run-by-run findings beside the graph.
@@ -340,8 +346,8 @@ covers providers, local models and project notes.
   and the project's code as a zip.
 - [MCP](#mcp-the-agents-tools-in-your-own-agent) lets Claude Code, Cursor or
   Codex work directly on the graph while the workbench lights up live.
-- [Hub](#hub-many-projects-from-one-process) serves many projects from one
-  process, shares them with people, backs them up to git, and exposes
+- [Deploy free](#deploy-free-a-live-data-app-with-no-server) publishes a live,
+  scheduled public app with GitHub Actions and Cloudflare;
+  [Hub](#hub-many-projects-from-one-process) and [Deploying](#deploying) run a
+  self-hosted team hub with OIDC sign-in, isolated executors, S3 storage and
   read-only data API keys.
-- [Deploying](#deploying) sets up native OIDC sign-in, isolated executors,
-  and outputs in S3 or R2 object storage.

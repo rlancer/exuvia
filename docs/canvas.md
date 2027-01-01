@@ -6,8 +6,8 @@ readable: stages, the views drawn with the nodes they read, and Activity.
 
 A project with nothing in it opens on one question, "What do you want to
 build?": describe it and the agent builds it, or start yourself with a
-Python or SQL step or a data source. The canvas takes over with the first
-node.
+Python or SQL step, a data source, or **Add files** (or drop files directly
+onto the page). The canvas takes over with the first node.
 
 **Stages.** A stage is one step of the graph (ingest, features, models,
 reports), drawn as a labelled region around its nodes with their states
@@ -124,9 +124,10 @@ Ctrl+K (⌘K on a Mac) opens a search box over the workbench from anywhere,
 even while typing in an editor. Type part of a name and press Enter to go
 to a node, a view, a document or a shared helper, or to do what the bars
 and the side panel do: New node, Run stale, Run all, run the node picked,
-Packages, Environment variables, Share, the theme, the notebook or canvas,
-Views, Data, Docs, Timeline, Code history, Settings, Schedule, Storage, Download code, and each
-tab of the side panel. Nodes are found by their description and tags as well, with
+Packages, Environment variables, Data sources, Share, Rename project, Make a
+copy (on a hub), the theme, the notebook or canvas, Views, Data, Docs,
+Timeline, Code history, Settings, Schedule, Storage, Download code, Show/Hide
+the side panel, and each tab of the side panel. Nodes are found by their description and tags as well, with
 their state's dot beside them. With the agent on, the last line sends what
 was typed to the agent as a message. **Search** in the app bar, beside
 Help, opens it too and shows the shortcut (on a narrow window it is the

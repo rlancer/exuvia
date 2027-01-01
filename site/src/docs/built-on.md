@@ -146,9 +146,17 @@ The [U.S. Securities and Exchange Commission](https://www.sec.gov/search-filings
 
 [Kalshi](https://kalshi.com/)’s public market data gives the prediction market’s forecasts. The banks’ are as printed in [MNI](https://www.marketnews.com/)’s previews. The figures as first reported are in the [Cleveland Fed](https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting)’s nowcasting data.
 
+### State privacy laws
+
+State statutes, attorney-general pages and public legal summaries supply the source pages that models search, read and quote-check with `exuvia.web`.
+
+### The Sloppies
+
+[GitHub](https://docs.github.com/en/rest)’s public API supplies the repository metadata and recent commit history behind the catalogue at [slop.exuvia.run](https://slop.exuvia.run/).
+
 ### Demo typefaces
 
-Omnibus-Type’s [Archivo](https://fonts.google.com/specimen/Archivo) labels the globe. The soccer view pairs their [Saira](https://fonts.google.com/specimen/Saira) with Impallari Type’s [Libre Franklin](https://fonts.google.com/specimen/Libre+Franklin). The satellite view uses [Jost](https://indestructibletype.com/Jost.html) by indestructible type*. [Overpass and Overpass Mono](https://overpassfont.org/) label the taxi map. [FontTools](https://fonttools.readthedocs.io/) trims the fonts to the characters each app needs.
+Omnibus-Type’s [Archivo](https://fonts.google.com/specimen/Archivo) labels the globe. The soccer view pairs their [Saira](https://fonts.google.com/specimen/Saira) with Impallari Type’s [Libre Franklin](https://fonts.google.com/specimen/Libre+Franklin). The satellite view uses [Jost](https://indestructibletype.com/Jost.html) by indestructible type*. [Overpass and Overpass Mono](https://overpassfont.org/) label the taxi map. The Sloppies pairs [Bowlby One](https://fonts.google.com/specimen/Bowlby+One) with [Hanken Grotesk](https://fonts.google.com/specimen/Hanken+Grotesk). [FontTools](https://fonttools.readthedocs.io/) trims the fonts to the characters each app needs.
 
 ## Development and releases
 

@@ -135,7 +135,7 @@ const PAGES: PageSpec[] = [
     group: "Connecting data",
     source: { doc: "editable-tables.md" },
     title: "Editable tables",
-    summary: "Small tables people fill in: labels, review status, notes and corrections, declared in a node, edited in the workbench with a history, and read by SQL, Python and views as any output.",
+    summary: "Small tables people fill in: labels, review status, notes and corrections, declared in a node, edited in the workbench or inside an app with undo and history, shareable with non-editors, and read by SQL, Python and views as any output.",
   },
   {
     slug: "data-sources",
@@ -190,7 +190,7 @@ const PAGES: PageSpec[] = [
     slug: "views",
     group: "Building apps",
     source: { doc: "views.md" },
-    summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files, sandboxed and read-only, with links into the project, actions it can ask for, and the agent checking how it renders.",
+    summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files in a sandbox, with editable tables, embedded view chat, links into the project, declared actions, and the agent checking how it renders.",
   },
   {
     slug: "view-chat",
@@ -640,7 +640,7 @@ function videosMarkdown(docHeadings: Map<string, string>): string {
   };
   const line = (name: VideoName, text: string) => `![${VIDEOS[name].title}](video:${name} "${text}")`;
   const parts = [
-    "Two films, then short walkthroughs of exuvia, each a few minutes long and recorded in the real app. " +
+    "Featured films, then short walkthroughs and behind-the-scenes films of exuvia, each a few minutes long and recorded in the real app. " +
       "Each walkthrough also plays on the docs page it is about, linked under it. " +
       `They are on YouTube too, on the [@exuvia_run](${CHANNEL}) channel.`,
     ...videos.filter(([, v]) => !v.docs).map(([name, v]) => line(name, caption(v.summary))),

@@ -200,7 +200,8 @@ credentials is a boundary they don't cross:
   services that list it, so give the bucket's keys (or an IAM Roles Anywhere
   workload certificate and private key) to the hub alone. On EC2, the instance
   profile is the one credential a secret can't fence off; the file's comments
-  and the Swarm section below cover both the hop limit and IAM Roles Anywhere.
+  and [Compose, Swarm and Kubernetes](deploying.md#compose-swarm-and-kubernetes)
+  cover both the hop limit and IAM Roles Anywhere.
 - **On EC2 with nodes in containers**, set the same hop limit of 1, so
   only processes on the host itself, not in a container, reach the
   instance profile.
@@ -216,15 +217,18 @@ credentials is a boundary they don't cross:
 | Any Parquet reader | `GET /api/artifacts/{node}/{artifact_id}.parquet`: the stored file, immutable and cacheable, with `Range` requests for readers that fetch only the footer and the columns they need. A partitioned output's files are listed by `GET /api/nodes/{name}/partitions` (see [Binary data](http-api.md#binary-data-arrow-and-parquet)) |
 
 **Storage**, on the workbench's **Settings** page (`#settings`), sums up what the
-project keeps on disk; **Open storage** (`#storage`) shows it all: `.exuvia/` by what is in it (outputs, the records database,
-packages, caches) beside the project's own files; every node's outputs,
+project keeps on disk; **Open storage** (`#storage`) shows it all: `.exuvia/`
+by what is in it (outputs, uploaded folder files under `.files/<sha256>`, rows
+kept from unfinished runs via `exuvia.save`, the records database, packages,
+caches) beside the project's own files; every node's outputs,
 the current one and those kept from earlier runs, with rows and Parquet
 compression; the Parquet files' rows, row groups and codecs from their
 footers; each partitioned output's files against its compaction limit and
 the chunks compaction or corrections replaced; and how many runs, code
 versions and conversations the records hold. It reads the disk, the
 records and the Parquet footers, never an output's rows.
-`GET /api/storage` is the same as JSON.
+`GET /api/storage` is the same as JSON, and `POST /api/storage/verify` checks
+that every referenced S3 object is present in `EXUVIA_ARTIFACT_STORE`.
 
 **What it is not.** exuvia is the only writer: outputs are made by runs
 and pushes, not by other engines writing into a table, and other tools read

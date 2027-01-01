@@ -70,7 +70,7 @@ A message is `{id, role, text, parts, status, error}`:
 
 - `role` is `user` or `agent`, and `text` its words, as Markdown.
 - `parts` has the words and the figures in order, to draw them yourself:
-  `{type: "text", text}` or `{type: "figure", figure}`. A figure is `{title,
+  `{type: "text", text}` or `{type: "figure", figure}`. A figure is `{id, title,
   chart, columns, rows, sql, truncated, error}`: `chart` is a Vega-Lite spec
   without its data, or null for a table, and `rows` are plain objects.
 - `status` is `working`, `done`, `stopped` or `failed`. A question that could
@@ -79,8 +79,10 @@ A message is `{id, role, text, parts, status, error}`:
   another is being answered.
 
 An answer's text, tables and charts take their colours from the page's theme
-variables. A view with colours of its own sets those on the element around
-it, and passes `colors` for charts of several things:
+variables (`--accent`, `--panel`, `--panel-2`, `--line`, `--text`, `--muted`,
+plus `--mono` for inline code and `--failed` for errors). A view with colours
+of its own sets those on the element around it, and passes `colors` for charts
+of several things:
 
 ```css
 .page { --accent: #e58a5b; --panel: #281d18; --panel-2: #35271f; --line: #46342a; --text: #f4e9dd; --muted: #b9a38f; }

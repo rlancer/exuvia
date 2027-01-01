@@ -60,7 +60,7 @@ const PLUGIN_DOCS: Record<string, string> = {
 const bundledPlugins = plugins
   .filter((p) => !catalogs.some((c) => c.integration_id === p.id))
   .map((p) => bundled(p.id, p.name, "OAuth plugin", p.description, PLUGIN_DOCS[p.id] ?? oauthDocs));
-const bundledServers = mcpPresets.map((m) => bundled(m.name, m.title, "MCP server", m.description, "agent"));
+const bundledServers = mcpPresets.map((m) => bundled(m.name, m.title, "MCP server", m.description, "agent/#outside-mcp-servers"));
 export const catalog: { title: string; entries: Entry[] }[] = [
   {
     title: "Databases and lakes",
@@ -82,6 +82,7 @@ export const catalog: { title: string; entries: Entry[] }[] = [
     title: "APIs and accounts",
     entries: [
       ["Alpaca", "Python connector", "Historical US stock, ETF and crypto bars, with the API keys Alpaca’s CLI and MCP server use.", "data-sources/#alpaca", alpaca],
+      ["Kalshi", "API key", "Public market prices without a key, or your own balance, positions and fills with signed API key requests in Python.", "data-sources/#kalshi", kalshi],
       ...bundledPlugins,
       ...bundledServers,
       ["OAuth 2.0", "Hub configuration", "Configure a provider or install a plugin so editors connect accounts in Data → Connections & OAuth.", oauthDocs, oauth],

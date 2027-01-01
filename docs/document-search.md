@@ -20,8 +20,9 @@ question ──▶ asked ────┘
 ## Before you start
 
 - Put some PDFs in `data/documents/`. (To search documents you drop on the
-  workbench, by their words and with no code, see [Files](files.md).)
-- Add `pypdf` and `openai` to the project's [packages](packages.md).
+  workbench, by their words and with no code, see [Files](files.md).) Both
+  `pypdf` and `openai` already ship with exuvia, so no extra packages are
+  needed for this example.
 - Save a key: `exuvia env set OPENROUTER_API_KEY`. It pays for the embeddings
   and the answers, and the text of your documents is sent to the model
   provider. To keep the text in-house, use a model you host (see
@@ -161,7 +162,7 @@ limit 6
 
 ## Answer from them
 
-`exuvia.llm` calls the [configured model](nodes.md). The numbers in the answer
+`exuvia.llm` calls the [configured model](agent.md). The numbers in the answer
 point at rows of `hits`. `retries` covers the odd call that comes back empty.
 
 ```python
@@ -236,9 +237,12 @@ Everyone who can open the app can ask, and each new question is paid for.
 
 ## Better results
 
-- **Search by words too.** Embeddings miss names, codes and exact phrases. The
-  SEC example keeps a keyword index beside the vectors and merges the two
-  lists.
+- **Search by words too.** Embeddings miss names, codes and exact phrases. Add
+  `search=["text"]` on `@exuvia.node` (or `-- search: text` in SQL) to build a
+  declarative BM25/phrase index automatically, queryable from views with
+  `useSearch` / `search`, from the HTTP API (`POST /api/nodes/{name}/search`),
+  and by the agent with `search_data`. The SEC example also shows a manual
+  keyword index merged with vectors for static bundles.
 - **Cut at headings.** A passage about one thing is found more often than one
   that runs across two. Put the title or heading in the text you embed.
 - **Filter first.** Keep the date, author or type as a column of `passages`,
@@ -280,9 +284,11 @@ on four cores with float32 embeddings of 1,536 numbers.
 ## What to know first
 
 - **Scans have no text.** Run OCR in `documents` before you cut them.
-- **A document you remove** leaves its partition in `passages`
-  ([#851](https://github.com/rlancer/exuvia/issues/851)). The join in `hits`
-  keeps it out of results.
+- **When you remove a document**, call
+  [`exuvia.drop_partitions()`](partitioned-nodes.md)
+  inside `passages` to remove its old partition (or use
+  [`exuvia.changed_files()`](files.md) with a folder node). Even without
+  dropping it, the join in `hits` keeps removed documents out of results.
 - **The viewer shows a page's text**, not its layout, and the text of some PDFs
   reads badly there
   ([#850](https://github.com/rlancer/exuvia/issues/850)). **Download

@@ -10,7 +10,7 @@
  * Each poster is `src/assets/videos/<name>.jpg`, 1280x720. The films have
  * their own. A walkthrough's is its subject beside its title (POSTERS, drawn
  * by pages/card/[...name].astro and photographed by `bun tools/capture.mjs
- * cards`): fifteen title cards in a row all look like the same video.
+ * cards`): sixteen title cards in a row all look like the same video.
  */
 import type { ImageMetadata } from "astro";
 import { getImage } from "astro:assets";

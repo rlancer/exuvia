@@ -85,8 +85,10 @@ Every setting, in Python as an argument of `@exuvia.node` and in SQL as a
 | `key`, `on_duplicate`, `merge` | a key no two rows share, what to do when they do, and updating rows by it | Keys, Partitioned nodes |
 | `runs_on` | run on a desktop runner with this label | Runners |
 | `publish` | after each new output, write it to a table in a lake or warehouse (`"lake:options.ohlc"`) | Publishing |
-| `push` | Python only: the output is uploaded, never computed | Push nodes |
-| `editable`, `rows_from`, `apply` | Python only: a table people fill in, in the workbench | [Editable tables](editable-tables.md) |
+| `push`, `schema` | Python only: the output is uploaded, never computed; optional table `schema` check | [Push nodes](push-nodes.md) |
+| `files` | Python only: a folder of uploaded PDFs, spreadsheets and documents (`files=True`) | [Files](files.md) |
+| `editable`, `rows_from`, `apply`, `agents` | Python only: a table people (and optionally agents) fill in, in the workbench or inside a view | [Editable tables](editable-tables.md) |
+| `search` | declarative BM25/phrase full-text search index over text columns | [Document search and RAG](document-search.md), [Views](views.md) |
 | `attach` | SQL only: another database or data catalog to read (`-- attach: name = source`) | [Attach](attach.md), [Data sources](data-sources.md) |
 | `store` | SQL only: `parquet` (default) or `view` to bypass full storage and push filters into attached catalogs | [Data sources](data-sources.md) |
 | `connection` | SQL only, a PostgreSQL, Oracle or ClickHouse query run by the hub (`-- connection: warehouse`) | [Project grants for secrets and databases](hub.md#project-grants-for-secrets-and-databases) |
@@ -170,7 +172,8 @@ Download then saves the rows shown, all of them, not the output.
 
 **Data**, in the project's bar between Views and Docs (`#data`), is the
 database the graph builds and the external data sources it connects to, in
-one place. Down its left are the graph's **Tables** (with their state and row
+one place. Down its left are uploaded **Files** (folders, see
+[Files](files.md)), the graph's **Tables** (with their state and row
 count), **Public data** and **Connections & OAuth** (external catalogs and
 OAuth accounts; `#sources`, see
 [Data sources](data-sources.md)), and
@@ -320,6 +323,16 @@ def extracted_text(documents):
     return pd.DataFrame(rows)
 ```
 
+**Other Python runtime APIs.** Besides files, nodes can save incremental
+partitions mid-run with [`exuvia.save()`](partitioned-nodes.md), keep run-to-run
+state with [`exuvia.state()`](state.md), report progress with
+[`exuvia.progress()`](progress.md), post to the [timeline](timeline.md) with
+`exuvia.post()`, send [emails](node-email.md) with `exuvia.email()`, call
+models and search/check web pages with [`exuvia.llm` and `exuvia.web`](agent.md)
+(see also [Deep research](deep-research.md)), and declare interactive
+server-side view actions with `@exuvia.action`
+([Views](views.md#who-is-looking-and-what-a-view-can-ask-for)).
+
 **Shared helpers** — code several nodes need lives in Python modules under
 `lib/` (`lib/stats.py`, `lib/vol/surface.py`; no `__init__.py` needed), and
 nodes import it with plain import statements:
@@ -334,10 +347,10 @@ def basket_corr(returns):
 A node's code hash covers every `lib/` file it imports, directly or through
 other helpers, so editing a helper marks exactly those nodes stale. Only
 static `import` / `from … import` statements are tracked. Open a helper from
-the workbench's **Files** tab (below) to edit it and see which nodes use it.
-Besides `nodes/`,
-`lib/**/*.py` and view folders (see "Views") are the only places the API and
-the agent can write.
+the workbench's **Code** tab (below) to edit it and see which nodes use it.
+Besides `nodes/`, the API and the agent can write `lib/**/*.py`, view folders
+under `views/`, `README.md` and `docs/**/*.md`, `pyproject.toml`,
+`package.json`, `exuvia.json`, and project catalogs under `catalogs/`.
 
 The workbench's side panel has three tabs: **Agent**, **Code**
 and **History**. (The project's packages, data sources, environment,

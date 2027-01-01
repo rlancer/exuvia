@@ -65,7 +65,7 @@ const points = [
     body: "DuckDB reads every output as a table: in the Data tab, in agent tools, in React views, and through a cross-project Data API in JSON or Arrow.",
   },
   {
-    title: "Publish to Iceberg and Postgres",
+    title: "Publish to Iceberg, Postgres and ClickHouse",
     body: "Add <code>publish=</code> to a node to push only changed partitions into an Iceberg catalog, Postgres or ClickHouse table, with credentials kept out of code.",
   },
   {
@@ -82,7 +82,7 @@ const points = [
       <p>
         Every run leaves its output as Parquet on disk or in your own bucket, linked to the code and inputs that made
         it. Query across projects with DuckDB, serve external apps through scoped Data API keys, or publish changed
-        partitions to Iceberg and Postgres.
+        partitions to Iceberg, Postgres and ClickHouse.
       </p>
     </header>
 
@@ -134,7 +134,7 @@ const points = [
     <p class="aside">
       More on <a href={url("/docs/storage/")}>Storage</a>,{" "}
       <a href={url("/docs/partitioned-nodes/")}>partitioned nodes</a>, <a href={url("/docs/keys/")}>keys</a>,{" "}
-      <a href={url("/docs/publishing/")}>publishing to Iceberg and Postgres</a>, and the{" "}
+      <a href={url("/docs/publishing/")}>publishing to Iceberg, Postgres and ClickHouse</a>, and the{" "}
       <a href={url("/docs/hub/#data-api-read-only-keys-for-your-own-apps")}>Data API</a>.
     </p>
   </div>
