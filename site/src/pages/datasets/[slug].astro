@@ -19,7 +19,7 @@ const needed = (d.catalog.env_vars ?? []).filter(v => v.required);
       <p>Save this as a SQL node. It reads the source live and stores a preview; leave out <code>-- store: view</code> to keep the rows.</p>
       <Fragment set:html={codeFigure(highlighter, d.sql, "sql")} />
       {d.params.length > 0 && <p>Change {d.params.map(([name, value], i) => <>{i > 0 && " and "}<code>{name}</code> (here <code>{value}</code>)</>)} to read another part.</p>}
-      <p>Or open <b>Data sources</b> in the workbench, find <code>{d.title}</code> and choose {d.open ? "Preview" : "Open"}.</p>
+      <p>Or open the <b>Data</b> tab in the workbench, pick <b>{d.catalog.name}</b>, find <code>{d.title}</code> and choose {d.open ? "Preview" : "Open"}.</p>
       {needed.length > 0 && <>
         <h2>Before you start</h2>
         <ul>{needed.map(v => <li><code>{v.name}</code>: {v.description}</li>)}</ul>

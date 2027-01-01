@@ -79,9 +79,9 @@ Then a hub admin opens **Admin → Isolation**, checks that each pool says
   `EXUVIA_EXECUTOR_URL`.
 - **It shows.** Each run records where its last attempt ran, as `boundary`
   on `GET /api/runs/{id}`: `pool:<name>`, `executor` (the shared one),
-  `server` (the hub's machine), `runner:<label>`, or `database` for a query
-  the hub ran itself. A node's **Runs** tab names the pool, and the run's log
-  starts with it.
+  `server` (the hub's machine), `runner:<label>`, `database` for a query
+  the hub ran itself, or `none` when no execution ran. A node's **Runs** tab
+  names the pool, and the run's log starts with it.
 - **Restores keep it.** A hub export carries the requirements. Restoring one
   only adds them: it never takes a project's away. A hub that does not
   define the pool refuses the project's runs.
@@ -94,6 +94,7 @@ Then a hub admin opens **Admin → Isolation**, checks that each pool says
 | [Packages](packages.md): installing them, and building the ones without a wheel | the pool, before the run that needs them |
 | Adding a package, which works out its versions | the hub, from wheels alone: a package that would have to be built is refused there. Write it in `pyproject.toml` and the pool builds it |
 | Queries of [hub database connections](hub.md#project-grants-for-secrets-and-databases) | the hub's reader process, which runs no project code. The login never reaches a pool |
+| Uploaded [folder files](files.md) and [editable table](editable-tables.md) saves | stored and published on the hub with no user code running; upstream folder files stream on demand to the project's pool during a run |
 | Compiling and publishing [views](views.md) | the hub, which bundles their source without running it; it runs in the reader's browser |
 | Queries on stored outputs (the Data tab, views, the data API) | the hub, on the project's own outputs |
 

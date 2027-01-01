@@ -8,16 +8,18 @@ own. The client gets exactly the tools the built-in agent has (listed under
 tags, parameters, packages, secrets, `docs`, `version` and `report_issue`)
 and a `guide` tool. `guide` returns how exuvia works with this project's
 parameters, packages and `AGENTS.md`: all of it, or one part with `topic`
-(`nodes`, `sql`, `views`, `params`, `env`, `hub`, `catalogs`, `timeline`,
-`email`, `documents`, `history`, `stages`, `exuvia`), and with `tool` one
-tool's exact input schema. The server's own instructions, which a client
-reads as it connects, are a few lines: what exuvia is, those topics, and as
-much of `AGENTS.md` as fits in the 4,096 characters that clients keep.
-Each tool carries MCP's `readOnlyHint`: true for those that only read (`guide`,
-`list_*`, `read_*`, `query_data`, `screenshot_view`, `docs`, `version`,
-`report_issue`, and the hub's `list_projects`, `list_people`, `list_groups`,
-`get_group` and `get_project_sharing`), false for the rest, so a client can
-let the reads through without asking you.
+(`nodes`, `sql`, `folders`, `tables`, `views`, `params`, `env`, `hub`,
+`catalogs`, `timeline`, `email`, `documents`, `history`, `stages`, `exuvia`),
+and with `tool` one tool's exact input schema. The server's own instructions,
+which a client reads as it connects, are a few lines: what exuvia is, those
+topics, and as much of `AGENTS.md` as fits in the 4,096 characters that
+clients keep. Each tool carries MCP's `readOnlyHint`: true for those that only
+read (`guide`, `list_*`, `read_*`, `query_data`, `search_data`,
+`describe_integration`, `describe_catalog`, `browse_catalog`,
+`screenshot_view`, `docs`, `version`, `report_issue`, and the hub's
+`list_projects`, `list_people`, `list_groups`, `get_group` and
+`get_project_sharing`), false for the rest, so a client can let the reads
+through without asking you.
 
 ```bash
 exuvia mcp my-project                                # open the project in this process
@@ -145,9 +147,10 @@ and `set_group_member` for [groups](hub.md#groups-shared-access-and-secrets);
 `set_project_member` and `set_project_access` for [sharing a
 project](hub.md#sharing-projects), with `list_people` to find someone's user id.
 A role of `none` takes someone off. The hub's `/mcp` endpoint has them, and
-so does `exuvia mcp --url` given the hub's address. A hub's
-home page writes this setup out (**Connect agent**), with a person's own
-agent token already in it on a hub where people sign in. For an agent that should
+so does `exuvia mcp --url` given the hub's address. On a hub where people sign
+in, the account menu's **Connect an agent…** writes this setup out with your
+own agent token already in it (on a hub without sign-in, **Connect agent** is
+in the home page's top bar). For an agent that should
 see only one project, give `<hub>/p/<project>` instead.
 
 **Confirming the project.** An agent connected to a whole hub picks the

@@ -211,7 +211,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       view: "this_year_in_slop",
       facts: [
         ["Data", "GitHub's public API"],
-        ["Size", "134,860 repositories with 50 stars or more, since 2025"],
+        ["Size", "135,254 repositories with 50 stars or more, since 2025"],
         ["Refresh", "When the catalogue is collected again"],
         ["Download", "About 1.3 MiB"],
         ["Hosting", "Static files, no server"],

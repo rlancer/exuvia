@@ -1,7 +1,11 @@
 # Records: SQLite, Postgres, or your own adapter
 
-Run history, schedules, agent sessions and code revisions are small rows; node
-outputs are files (above). The rows go wherever `EXUVIA_DB` points:
+Run history, schedules, agent sessions, code revisions, environment variables,
+node state, timeline posts, source file metadata, and editable-table rows and
+history are small rows; node outputs are files ([Storage](storage.md)). On a
+hub, hub-wide tables (users, sharing, groups, editable-table grants, data API
+keys and the audit log) live in `.exuvia/hub.db` or the shared `EXUVIA_DB`.
+The rows go wherever `EXUVIA_DB` points:
 
 | `EXUVIA_DB` | |
 |---|---|
@@ -20,7 +24,7 @@ starts a fresh history. One process at a time serves a given project.
 The SQL is one dialect SQLite and Postgres both accept (`?` placeholders,
 `on conflict` upserts, window functions). Another backend, such as an HTTP
 SQL service like Cloudflare D1, is a class implementing `exuvia.db.Database`:
-`query`, `transaction`, `columns`, `close`.
+`query`, `transaction`, `columns`, `backup_to`, `close` (plus `dialect` and `file`).
 
 **Upgrades.** A database written by an older exuvia is upgraded in place
 when it opens, by ordered migration steps that each run once. The

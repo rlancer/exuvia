@@ -36,7 +36,9 @@ group by 1
   defines `CONNECTOR`, an `exuvia.attach.Connector` whose `attach(con,
   alias)` attaches it. `-- attach: lake = lobster` is the Lobster lake
   (`exuvia.connectors.lobster`, configured by its `LOBSTER_ICEBERG_*`
-  variables); `lib.<module>` is one of the project's:
+  variables), third-party packages can register named connectors via
+  `exuvia.connectors` entry points, and `lib.<module>` is one of the
+  project's:
 
 ```python
 # lib/minio_lake.py

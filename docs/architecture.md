@@ -31,12 +31,14 @@ Executor protocol (bearer `EXUVIA_EXECUTOR_TOKEN`):
 
 | Route | |
 |---|---|
-| `HEAD/PUT /v1/bundles/{hash}` | is this project version cached / upload it (zip, verified against the hash) |
+| `HEAD/GET/PUT /v1/bundles/{hash}` | check, fetch, or upload a cached project version (zip, verified against the hash) |
 | `PUT /v1/runs/{id}/inputs/{dep}` | upload an upstream artifact |
+| `PUT /v1/runs/{id}/input-files/{file_id}`, `POST .../failed` | stream an on-demand upstream folder/source file to the executor, or report it unavailable |
 | `POST /v1/chunks/missing`, `PUT /v1/chunks/{hash}` | which files of a partitioned input it lacks / upload one (verified against the hash, kept across runs) |
-| `POST /v1/runs/{id}` | run; NDJSON response: `{"type":"log"}` lines then one `{"type":"result"}` |
+| `POST /v1/runs/{id}` | run; NDJSON response: `{"type":"log"}`, `{"type":"progress"}` and on-demand `{"type":"file"}` lines, then one `{"type":"result"}` |
 | `GET /v1/runs/{id}/output` | download the artifact (control plane re-verifies its hash) |
 | `GET /v1/runs/{id}/files/{name}` | download a file the node [attached](nodes.md) (verified the same way) |
+| `GET /v1/runs/{id}/saved/{name}` | download rows or state saved mid-run by [`exuvia.save`](partitioned-nodes.md) |
 | `POST /v1/runs/{id}/cancel`, `DELETE /v1/runs/{id}` | cancel / clean up |
 | `GET /healthz` | liveness, and the [worker pool](isolation.md) it is in |
 

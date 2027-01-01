@@ -26,9 +26,9 @@ To search PDFs and other files with a project, see
   saved versions. **+** makes a new one: name it (`plan`,
   `research/notes`, or `README`) and it opens on Edit; the first save
   creates the file. A project with none offers **Write a README**. They
-  are in the side panel's **Files** tab too (the README first, `docs/`
-  after the views), with the same **+**. A viewer of a shared project
-  reads them and can't edit.
+  are in the side panel's **Code** tab too (the README first, before
+  `package.json` and `pyproject.toml`, with `docs/` after the views), with the
+  same **+**. A viewer of a shared project reads them and can't edit.
 - **The README comes first in the Notebook layout**, above the first stage,
   and the hub's home page shows its first paragraph under the name of a
   project without a [description](hub.md#describing-and-tagging-a-project).

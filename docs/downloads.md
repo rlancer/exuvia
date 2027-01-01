@@ -1,11 +1,12 @@
 # Downloads
 
 Anything you can see in the workbench you can save as a file. Every table
-offers four formats: **CSV**, **Excel** (`.xlsx`: typed cells, a frozen
-header row; text that starts with `=` stays text, never a formula),
+offers four formats in the menu: **CSV**, **Excel** (`.xlsx`: typed cells, a
+frozen header row; text that starts with `=` stays text, never a formula),
 **Parquet** (typed columns, for pandas, DuckDB or Spark; written like a
-stored output, with zstd: see "Storage") and **JSON** (an array of rows). A
-JSON output downloads as `.json`.
+stored output, with zstd: see "Storage") and **JSON** (an array of rows); the
+HTTP export API also supports `geojson` (`.geojson`) for tables with a
+geometry column. A JSON output downloads as `.json`.
 
 - **A node's output**, every row, not just what the table shows: the
   download button in the node's header and under its Data tab. For a node
@@ -19,11 +20,13 @@ JSON output downloads as `.json`.
 - **Code, as a .zip:** the whole project (**Download code** in the project's
   menu, the chevron beside its name, or the button beside the Code tab's filter), one node with the `lib/`
   helpers it imports (the node's header), or one view (the view's header).
-  The archive holds the nodes, helpers, views and documents (`docs/`) with `exuvia.json`,
-  `pyproject.toml`, `uv.lock`, `package.json`, `AGENTS.md` and `README.md` when present;
-  never `.env`, run history or outputs. The whole project's also holds
-  `exuvia-export.json`, which makes it an export another hub can make a
-  project from (see "To another hub: export and import").
+  The archive holds the nodes, helpers, views, project actions (`actions/`) and
+  documents (`docs/`) with `exuvia.json`, `pyproject.toml`, `uv.lock`,
+  `package.json`, `AGENTS.md`, `README.md`, `.gitignore` and
+  `.python-version` when present; never `.env`, run history or outputs. The
+  whole project's also holds `exuvia-export.json`, which makes it an export
+  another hub can make a project from (see "To another hub: export and
+  import").
 
 The same routes serve scripts:
 

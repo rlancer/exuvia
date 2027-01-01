@@ -65,19 +65,25 @@ const items: { cat: Category; title: string; href: string; body: string }[] = [
   },
   {
     cat: "pipelines",
+    title: "Folders of files",
+    href: "/docs/files/",
+    body: "Drop PDFs, spreadsheets and documents into the workbench: kept once per project with their versions, read as tables or searched by page, and reprocessed only when files change.",
+  },
+  {
+    cat: "pipelines",
     title: "Document search and RAG",
     href: "/docs/document-search/",
-    body: "Embed your PDFs and reports, search them by meaning in SQL, and answer questions with the page each answer came from. The index is Parquet, like every other table.",
+    body: "Search PDFs and reports by meaning in SQL or with built-in BM25 full-text indexes, and answer questions with the page each answer came from. The index is Parquet, like every other table.",
   },
   {
     cat: "pipelines",
     title: "Data catalogs and live views",
     href: "/docs/data-sources/",
-    body: "Browse Public S3, Hugging Face, BigQuery and Iceberg REST catalogs live in <strong>Data</strong>, then add <code>-- store: view</code> to push filters straight to the source without copying gigabytes.",
+    body: "Browse Public S3, Hugging Face, BigQuery, Google Sheets, Iceberg REST and ClickHouse catalogs live in <strong>Data</strong>, then add <code>-- store: view</code> to push filters straight to the source without copying gigabytes.",
   },
   {
     cat: "pipelines",
-    title: "Publish to Iceberg and Postgres",
+    title: "Publish to Iceberg, Postgres and ClickHouse",
     href: "/docs/publishing/",
     body: "Add <code>publish=</code> to a node to keep an Iceberg, Postgres or ClickHouse table current: each run sends only changed partitions, with credentials kept out of node code.",
   },
@@ -110,6 +116,18 @@ const items: { cat: Category; title: string; href: string; body: string }[] = [
     title: "Views as standalone apps",
     href: "/docs/hub/#apps-at-addresses-of-their-own",
     body: "Serve any React view full-screen without the workbench chrome, at a hostname of its own such as <code>board.apps.example.com</code>.",
+  },
+  {
+    cat: "apps",
+    title: "Editable tables",
+    href: "/docs/editable-tables/",
+    body: "Declare tables people fill in — labels, review status, notes and corrections — in the workbench or right inside a view, with undo, history, non-editor grants and optional agent edits.",
+  },
+  {
+    cat: "apps",
+    title: "A chat inside your view",
+    href: "/docs/view-chat/",
+    body: "Put a read-only agent chat directly inside a React view with <code>useAgent()</code> and <code>&lt;AgentAnswer&gt;</code>, styled in the view's own design and colours.",
   },
   {
     cat: "apps",
@@ -149,9 +167,9 @@ const items: { cat: Category; title: string; href: string; body: string }[] = [
   },
   {
     cat: "ai",
-    title: "Models inside nodes",
-    href: "/docs/nodes/",
-    body: "Call models from Python nodes with <code>exuvia.llm</code> and <code>llm.run_tools</code>, pick a model per call, or point at a host's keyless gateway.",
+    title: "Models and web research inside nodes",
+    href: "/docs/deep-research/",
+    body: "Call models from Python nodes with <code>exuvia.llm</code>, <code>llm.run_tools</code> and <code>llm.limit</code>, search and quote-check web pages with <code>exuvia.web</code>, and keep finished partitions with <code>exuvia.save</code>.",
   },
   {
     cat: "ai",
@@ -169,7 +187,7 @@ const items: { cat: Category; title: string; href: string; body: string }[] = [
     cat: "ops",
     title: "Multi-project Hub and sharing",
     href: "/docs/hub/",
-    body: "Serve every project under one directory with shared secret groups, viewers, editors, read-only links, access requests and project forks.",
+    body: "Serve every project under one directory with shared secret groups, viewers, editors, owner controls for viewer actions and chat, non-editor editable-table grants, read-only links and project forks.",
   },
   {
     cat: "ops",

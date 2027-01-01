@@ -5,7 +5,7 @@
 // show the way to connect it. What exuvia can't do is in
 // the docs page it belongs to.
 import {
-  siApachehive, siAuth0, siDatadog, siElastic, siGithub, siGitlab, siJfrog, siKeycloak, siKubernetes, siMinio,
+  siApachehive, siAuth0, siClickhouse, siDatadog, siElastic, siGithub, siGitlab, siJfrog, siKeycloak, siKubernetes, siMinio,
   siOkta, siPostgresql, siTrino, siVault,
 } from "simple-icons";
 import Explore from "../layouts/Explore.astro";
@@ -109,7 +109,7 @@ const secrets = [
 const agents = [
   ["The model you allow", "Claude, OpenRouter, or any model behind a Portkey gateway, one you host included.", "/docs/agent/"],
   ["It asks first", "A new package or a changed variable waits for a person. The agent never sees a secret’s value.", "/docs/environment/#when-the-agent-wants-a-setting-changed"],
-  ["MCP servers you pick", "An admin lists the servers people may connect to the built-in agent.", "/docs/mcp/"],
+  ["Outside MCP servers", "An admin can offer one-click presets in Admin → MCP servers, or turn outside MCP servers off with EXUVIA_AGENT_MCP=off.", "/docs/agent/#outside-mcp-servers"],
 ];
 
 const operate = [
@@ -136,7 +136,7 @@ const stack: { title: string; tools: [string, Icon?][]; body: string; path: stri
   },
   {
     title: "Data",
-    tools: [["PostgreSQL", siPostgresql], ["Oracle", oracle], ["Trino", siTrino], ["Hive", siApachehive], ["SQL Server"]],
+    tools: [["PostgreSQL", siPostgresql], ["Oracle", oracle], ["ClickHouse", siClickhouse], ["Trino", siTrino], ["Hive", siApachehive], ["SQL Server"]],
     body: "Query databases where they are. Services behind Kerberos work from Python with your service account’s keytab.",
     path: "/connectors/",
   },
@@ -256,7 +256,8 @@ const stack: { title: string; tools: [string, Icon?][]; body: string; path: stri
         <h2>Who can open what</h2>
         <p>
           A project can be private, shared with people and groups as viewers or editors, or open to everyone signed in.
-          Anyone else can ask, and the owner decides.
+          Anyone else can ask, and the owner decides. Owners can also let viewers run what views offer or chat with the
+          agent, and give specific editable tables to people who do not have access to the project.
         </p>
         <p>
           Being an admin doesn’t open other people’s projects by itself. An admin turns on admin access for one project

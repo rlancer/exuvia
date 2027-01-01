@@ -151,8 +151,9 @@ address information` never reached the index: run the check from inside the
 running hub, as in
 [Package installs on an isolated network](deploying.md#package-installs-on-an-isolated-network).
 
-**Packages for every project.** A project's install is its own: projects
-that list the same packages each install them. What every project on a
+**Packages for every project.** A project's list is its own: projects that
+resolve to different packages each get their own install (projects on a hub
+whose lists resolve to the same set share one, above). What every project on a
 server should have without waiting for an install (your team's internal
 libraries, a standard stack, packages that need system libraries) belongs
 in the image, listed in a `pyproject.toml` of its own and installed with
@@ -190,12 +191,13 @@ web fonts, an API) will not work there.
 
 - **Adding one.** The Packages dialog's **npm, for views** tab lists the
   packages, adds them (`recharts`, `date-fns@^4`, `@tanstack/react-table`)
-  and removes them. Each is checked on the CDN first; one added without a
-  version is pinned to its newest release, so the view shows the same thing
-  tomorrow. A view that imports a package the list does not have fails with
-  an error that offers to add it. Editing `package.json` by hand works too.
-  The packages every view has can't be added: views always get the
-  runtime's copy.
+  and removes them; clicking `package.json` in the side panel's **Code** tab
+  opens that tab directly (or shows its text for viewers). Each is checked on
+  the CDN first; one added without a version is pinned to its newest release,
+  so the view shows the same thing tomorrow. A view that imports a package the
+  list does not have fails with an error that offers to add it. Editing
+  `package.json` by hand works too. The packages every view has can't be added:
+  views always get the runtime's copy.
 - **The agent** adds them itself with `add_view_packages`: they run only in
   the sandbox, so they need no approval. `EXUVIA_AGENT_PACKAGES=off` turns
   that off as well. `list_packages` lists them under `view_packages`.

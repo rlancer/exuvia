@@ -93,12 +93,15 @@ const notes = [
       take screenshots of them and click through their controls — all inside the same sandbox.
     </p>
     <p>
-      <b>Standalone apps, or your own stack.</b> Open any view full-screen at a hostname of its own with OIDC sign-in
-      and sharing, or query the same outputs over the read-only Data API in JSON, Arrow or Parquet.
+      <b>Interactive where you allow it.</b> Put declared editable tables right inside the view with
+      <code>&lt;EditableTable&gt;</code> or <code>useEditable</code>, embed a read-only chat with
+      <code>useAgent()</code>, or let editors and permitted viewers run what the view reads.
     </p>
     <p class="links">
       <a href={url("/demos/climate-warming/")}>Live static app demo</a>
       <a href={url("/docs/views/")}>How views work</a>
+      <a href={url("/docs/editable-tables/")}>Editable tables</a>
+      <a href={url("/docs/view-chat/")}>A chat inside a view</a>
       <a href={url("/docs/publish-views/")}>Static / edge publishing</a>
       <a href={url("/docs/hub/#apps-at-addresses-of-their-own")}>Views as standalone apps</a>
       <a href={url("/docs/http-api/#binary-data-arrow-and-parquet")}>Reading outputs over HTTP</a>

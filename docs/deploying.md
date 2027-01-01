@@ -942,9 +942,10 @@ says why once. What is sent:
 - **Failed runs**, to `failure_email` or `EXUVIA_FAILURE_EMAIL` (above).
 - **What a node sends** with `exuvia.email` (see
   [Email: reports and alerts from a node](node-email.md)).
-- **Shared with you**, on a hub: someone shares a project or adds you to a
-  group, changes your role on it, or approves your access request. A person
-  named by an email who has never signed in gets it at that address.
+- **Shared with you**, on a hub: someone shares a project, adds you to a
+  group, changes your role, approves your access or viewer-option request, or
+  gives you editable tables to fill in. A person named by email who has never
+  signed in gets it at that address.
 - **You own it now**: a project or group is handed to you.
 - **Access requested**: to the project's owner, or to the hub's admins when
   it has none (their link goes to the project on the admin page). Asking
@@ -1209,7 +1210,7 @@ It is shown once (exuvia keeps only a hash), and the same dialog lists each
 person's tokens, with when each was last used, and revokes them. A request
 made with a token cannot make or revoke tokens, so a leaked one cannot mint
 more. Scripts use the routes behind it: `GET`/`POST /api/me/tokens` and
-`DELETE /api/me/tokens/{id}`, signed in through the proxy. If the agents
+`DELETE /api/me/tokens/{id}`, signed in via OIDC or the proxy. If the agents
 reach exuvia through the sign-in proxy, the proxy has to pass their requests
 through to exuvia untouched, since exuvia checks the token itself: at least
 the MCP endpoints, `/mcp` and `/p/<project>/mcp` (oauth2-proxy:
@@ -1547,11 +1548,15 @@ instead: set `<NAME>_FILE` to its path, such as
 `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` for a Docker or Swarm
 secret, or a file in a Kubernetes secret volume. Surrounding whitespace is
 dropped. This works for `EXUVIA_API_TOKEN`, `EXUVIA_EXECUTOR_TOKEN`,
-`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SMTP_URL`, `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD`, `EXUVIA_SECRETS_KEY`, `EXUVIA_OIDC_CLIENT_SECRET`, `EXUVIA_RUN_IDENTITY_KEY`, `ANTHROPIC_API_KEY`,
-`ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`, `PORTKEY_API_KEY`, `OPENAI_API_KEY`, the
-`AWS_*` keys, and the package index credentials `UV_INDEX_<NAME>_USERNAME`
-and `UV_INDEX_<NAME>_PASSWORD` (see "Packages"). Setting both forms to different values, or naming a missing or
-empty file, stops exuvia with an error.
+`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SMTP_URL`, `EXUVIA_SMTP_USERNAME`,
+`EXUVIA_SMTP_PASSWORD`, `EXUVIA_SECRETS_KEY`, `EXUVIA_OIDC_CLIENT_SECRET`,
+`EXUVIA_BACKUP_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+`OPENROUTER_API_KEY`, `PORTKEY_API_KEY`, `OPENAI_API_KEY`,
+`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN`, and
+`UV_INDEX_<NAME>_USERNAME`/`_PASSWORD` (see "Packages"). Setting both forms to
+different values, or naming a missing or empty file, stops exuvia with an error.
+(`EXUVIA_RUN_IDENTITY_KEY_FILE` is also read from a file; when both are set,
+`EXUVIA_RUN_IDENTITY_KEY` wins.)
 
 ## Settings
 
@@ -1612,6 +1617,10 @@ empty file, stops exuvia with an error.
 | `EXUVIA_SOURCE_REUSE_SESSIONS` | off | set `1` to opt into per-project, credential-keyed PostgreSQL session reuse across source runs (resets with `ROLLBACK` and `DISCARD ALL`, discards on any error, timeout, cancel, revocation or rotation; see [Project grants for secrets and databases](hub.md#project-grants-for-secrets-and-databases)) |
 | `EXUVIA_RUN_TIMEOUT` | 1800 | seconds before a node run is killed |
 | `EXUVIA_DUCKDB_MEMORY_LIMIT` | DuckDB default | per-connection DuckDB `memory_limit` (e.g. `2GB`) for node runs, `key=`/`partition_by` commits, and hub queries; runs and commits spill to a temporary directory past this |
+| `EXUVIA_DUCKDB_SPATIAL` | `on` | `off` disables automatic DuckDB `spatial` extension loading in read-only query sandboxes (see [HTTP API](http-api.md#binary-data-arrow-and-parquet)) |
+| `EXUVIA_DUCKDB_EXTENSION_DIR` / `EXUVIA_DUCKDB_EXT_LOCK_DIR` | DuckDB default | directory for cached DuckDB extensions / lock directory when installing extensions across concurrent workers |
+| `EXUVIA_VIEW_CACHE_MB` | 64 | MiB of in-memory view query cache (`0` disables) |
+| `EXUVIA_PUBLIC_VIEW_CACHE` | off | `1` sends immutable public `Cache-Control` headers on `GET /api/views/{name}/query` for CDN edge origins (see [Static / edge publishing](publish-views.md)) |
 | `EXUVIA_MAX_LOG_KB` | 1024 | log kept per run attempt: the first ¾ as it streams, the last ¼ when the attempt ends, the middle dropped (`0` = no cap); exuvia's own lines are kept whole |
 | `EXUVIA_RUNNER_WAIT` | 3600 | seconds a run of a `runs_on` node waits for a runner to take it before it fails (see "Runners") |
 | `EXUVIA_RUNNER_SILENCE` | 120 | seconds without a heartbeat after which a run a runner took fails |
@@ -1629,8 +1638,10 @@ empty file, stops exuvia with an error.
 | `EXUVIA_CHUNK_TTL_DAYS` | 7 | days an executor keeps a partitioned input's file that no run has used |
 | `EXUVIA_DESTINATIONS` | — | JSON object of the destinations nodes may `publish` to, by name, for every project on the server; `${NAME}` in it reads the server's `EXUVIA_*` variables (see [Publishing](publishing.md)) |
 | `EXUVIA_COMPACT_AFTER` | 30 | files a partitioned output may have beyond one per year before each year's files are merged into one (see "Storage") |
+| `EXUVIA_BACKUP_REMOTE`, `EXUVIA_BACKUP_TOKEN` (`_FILE`), `EXUVIA_BACKUP_DELAY`, `EXUVIA_BACKUP_WORK`, `EXUVIA_BACKUP_MANAGE_URL` | off / `300` / `.exuvia/backup` | automatic hub code backup to git (see [Admin → Backup to git](execution-model.md#or-the-hub-backs-itself-up-admin--backup-to-git)) |
+| `EXUVIA_MIRRORS`, `EXUVIA_MIRROR_REMOTE`, `EXUVIA_MIRROR_MANAGE_URL` | `on` / — | per-user code mirrors from the account menu (see [The history in git](execution-model.md#the-history-in-git-exuvia-mirror-for-code-backups)) |
 | `EXUVIA_PROVIDER` | auto | `anthropic`, `openrouter`, `portkey`, or `openai` (any OpenAI-compatible server) |
-| `EXUVIA_MODEL` | per provider | agent model (see below) |
+| `EXUVIA_MODEL` | per provider | agent model (see [The agent](agent.md)) |
 | `EXUVIA_EFFORT` | `medium` | Claude effort level |
 | `EXUVIA_BASE_URL` | OpenRouter | base URL for the `openai` provider (Ollama, vLLM, LiteLLM, …) |
 | `EXUVIA_NODE_LLM_BASE_URL` | off | an OpenAI-compatible base URL that nodes' `llm.complete` and `llm.run_tools` call without a key, when a node has no key of its own: a gateway that adds the key itself. Passed to node processes as it is (see "A model from a node") |
@@ -1655,6 +1666,9 @@ empty file, stops exuvia with an error.
 | `EXUVIA_S3_ADDRESSING` | `path` | `virtual` puts the bucket in the host name |
 | `EXUVIA_S3_SIGNING` | `hub` | `proxy`: `EXUVIA_S3_ENDPOINT` is a signing proxy that holds the bucket's credentials, and the hub sends its requests unsigned (see [Storage](storage.md)) |
 | `EXUVIA_STORAGE_SHOW_URIS` | `project` | who sees copyable S3 prefixes and object URIs on a project's Storage page: `project` (signed-in project members, never share links), `admin` (hub admins/operator only), or `off` |
+| `EXUVIA_URL` | — | default `--url` for CLI commands (`exuvia push`, `exuvia tool`, `exuvia setup`) |
+| `EXUVIA_CREDENTIAL_STORE` / `EXUVIA_CREDENTIAL_DIR` | auto | CLI credential backend (`wincred`, `keychain`, `secret-tool`, or `file`) and directory for `file` storage |
+| `EXUVIA_RUNNER_HOME` | `~/.exuvia-runner` | state directory for desktop `exuvia runner` approvals |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, `AWS_PROFILE`, web identity, the container endpoint, instance metadata | — | bucket credentials, found by botocore's standard chain and refreshed while the hub runs (see [Storage](storage.md)); requests are SigV4-signed |
 
 ## Outputs in an existing bucket
