@@ -403,3 +403,18 @@ def test_a_run_whose_saved_rows_cannot_be_had_fails(remote_ws, tmp_path, monkeyp
     monkeypatch.setattr(saved_rows, "checked", lambda sent: real(names))
     done = run(remote_ws, ["base"])["base"]
     assert done["status"] == "failed" and ("no run could have saved" in done["error"] or "404" in done["error"])
+
+
+def test_a_nodes_memory_limit_holds_on_the_executor(remote_ws, tmp_path):
+    write(tmp_path, "nodes/big.py", """
+        import exuvia
+
+        @exuvia.node(memory_mb=300, timeout=100)
+        def big():
+            import time
+            b = bytearray(600 * 1024 * 1024)
+            b[::4096] = b"x" * len(b[::4096])
+            time.sleep(600)
+    """)
+    res = run(remote_ws, ["big"])["big"]
+    assert (res["status"], res["error"]) == ("failed", "used more than its memory limit of 300 MB (the node's memory_mb)")
