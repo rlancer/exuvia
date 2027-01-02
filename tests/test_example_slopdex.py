@@ -31,7 +31,8 @@ CATALOGUE = {"catalogue", "platform_coverage", "star_history", "catalogue_summar
 # with commits the way the repository's id says.
 GITHUB = '''
 import re
-from datetime import datetime
+from datetime import datetime, timezone
+from lib.year import report_year
 class GitHub:
     usage = {"calls": 1, "points": 1, "points_left": 1}
     def counts(self, searches):
@@ -45,7 +46,7 @@ class GitHub:
         pass
     def query(self, query, **v):
         if "u0: user" in query:
-            year = datetime.now().year
+            year = report_year(datetime.now(timezone.utc).date())  # the year the nodes ask about, which in January is the one before
             return {alias: {"createdAt": f"{year if login == 'new' else 2015}-01-05T00:00:00Z"} for alias, login in re.findall(r'(u\\d+): user\\(login: "(\\w+)"', query)}
         if "page_branch" in query:  # one of the projects is bait
             asked = re.findall(r'(r\\d+): repository\\(owner: "(.*?)", name: "(.*?)"', query)
