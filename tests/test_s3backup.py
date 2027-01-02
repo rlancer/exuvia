@@ -249,7 +249,9 @@ def test_a_backup_leaves_an_export_being_downloaded_alone(tmp_path, bucket):
 def test_an_export_that_fails_leaves_no_file(tmp_path, bucket, monkeypatch):
     with hub_with_a_project(tmp_path) as client:
         hub = client.app.state.hub
-        until(lambda: not hub.s3_backup.running and hub.s3_backup.next_at)
+        # Its first backup is over: the next is a whole interval away. next_at alone is set while the hub is
+        # still empty too, and the first backup's own file would then be counted below.
+        until(lambda: not hub.s3_backup.running and (hub.s3_backup.next_at or 0) > time.time() + 60)
 
         def full(self, *a, **kw):
             raise OSError(28, "No space left on device")

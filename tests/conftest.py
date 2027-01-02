@@ -65,12 +65,13 @@ socketserver.BaseServer.serve_forever = _fast_serve_forever
 
 # On macOS CI runners, socket.getfqdn() (called by http.server.HTTPServer.server_bind
 # and smtplib.SMTP.__init__) stalls ~35s waiting on reverse DNS for loopback/local host.
+# The name needs a dot: without one, smtplib looks the host's own name up too, which stalls as long.
 _getfqdn = socket.getfqdn
 
 
 def _fast_getfqdn(name: str = "") -> str:
     if not name or name in ("0.0.0.0", "127.0.0.1", "localhost", "::", "::1"):
-        return "localhost"
+        return "localhost.localdomain"
     return _getfqdn(name)
 
 
