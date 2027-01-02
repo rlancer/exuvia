@@ -21,6 +21,11 @@ if sys.platform == "win32":
     # A program that asks to leave its job (CREATE_BREAKAWAY_FROM_JOB) is
     # refused to start in one that does not allow it.
     LIMIT_BREAKAWAY_OK = 0x00000800
+    # Windows only counts a job's memory when the job has a limit on it: this
+    # one is out of reach. What a run may use is limits.Watch's to enforce.
+    LIMIT_JOB_MEMORY = 0x00000200
+    NO_MEMORY_LIMIT = ctypes.c_size_t(-1).value // 4
+    ACCOUNTING = 1  # JobObjectBasicAccountingInformation
 
     class _Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
         _fields_ = [
@@ -40,10 +45,25 @@ if sys.platform == "win32":
             ("PeakJobMemoryUsed", ctypes.c_size_t),
         ]
 
+    class _Accounting(ctypes.Structure):  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+        _fields_ = [
+            ("TotalUserTime", wintypes.LARGE_INTEGER),  # in 100 ns
+            ("TotalKernelTime", wintypes.LARGE_INTEGER),
+            ("ThisPeriodTotalUserTime", wintypes.LARGE_INTEGER),
+            ("ThisPeriodTotalKernelTime", wintypes.LARGE_INTEGER),
+            ("TotalPageFaultCount", wintypes.DWORD),
+            ("TotalProcesses", wintypes.DWORD),
+            ("ActiveProcesses", wintypes.DWORD),
+            ("TotalTerminatedProcesses", wintypes.DWORD),
+        ]
+
     _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     _k32.CreateJobObjectW.restype = wintypes.HANDLE
     _k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    _k32.QueryInformationJobObject.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+    ]
     _k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     _k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -58,7 +78,7 @@ if sys.platform == "win32":
             self._handle = _k32.CreateJobObjectW(None, None)
             if not self._handle:
                 raise ctypes.WinError(ctypes.get_last_error())
-            limits = _Limits(LimitFlags=LIMIT_BREAKAWAY_OK)
+            limits = _Limits(LimitFlags=LIMIT_BREAKAWAY_OK | LIMIT_JOB_MEMORY, JobMemoryLimit=NO_MEMORY_LIMIT)
             if not _k32.SetInformationJobObject(self._handle, EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)):
                 raise ctypes.WinError(ctypes.get_last_error())
 
@@ -68,6 +88,13 @@ if sys.platform == "win32":
 
         def kill(self) -> bool:
             return bool(_k32.TerminateJobObject(self._handle, 1))
+
+        def usage(self) -> tuple[int, float] | None:
+            limits, used = _Limits(), _Accounting()
+            for kind, into in ((EXTENDED_LIMITS, limits), (ACCOUNTING, used)):
+                if not _k32.QueryInformationJobObject(self._handle, kind, ctypes.byref(into), ctypes.sizeof(into), None):
+                    return None
+            return int(limits.PeakJobMemoryUsed), (used.TotalUserTime + used.TotalKernelTime) / 1e7
 
         def __del__(self, _close: Any = _k32.CloseHandle) -> None:
             if getattr(self, "_handle", None):
@@ -97,3 +124,10 @@ def kill(proc: "subprocess.Popen[bytes]") -> bool:
     ``proc`` itself has ended. False when it has none."""
     job = getattr(proc, "_exuvia_job", None)
     return job is not None and job.kill()
+
+
+def usage(proc: "subprocess.Popen[bytes]") -> tuple[int, float] | None:
+    """The most bytes of memory the processes in ``proc``'s job have had at
+    once, and the seconds of CPU time they have used. None when it has none."""
+    job = getattr(proc, "_exuvia_job", None)
+    return job.usage() if job is not None else None

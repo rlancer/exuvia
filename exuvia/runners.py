@@ -289,6 +289,8 @@ class Broker:
             "partitions": req.partitions,
             "state": req.state,
             "timeout": req.timeout,
+            "memory_mb": req.memory_mb,
+            "cpu_seconds": req.cpu_seconds,
             "inputs": inputs,
             "input_files": {
                 fid: {k: v for k, v in meta.items() if k != "path"}

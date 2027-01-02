@@ -1616,6 +1616,8 @@ different values, or naming a missing or empty file, stops exuvia with an error.
 | `EXUVIA_SOURCE_WARM_READERS` | 2 | on a hub with database connections: pre-warmed, single-use SQL source reader processes kept ready (`0` disables) |
 | `EXUVIA_SOURCE_REUSE_SESSIONS` | off | set `1` to opt into per-project, credential-keyed PostgreSQL session reuse across source runs (resets with `ROLLBACK` and `DISCARD ALL`, discards on any error, timeout, cancel, revocation or rotation; see [Project grants for secrets and databases](hub.md#project-grants-for-secrets-and-databases)) |
 | `EXUVIA_RUN_TIMEOUT` | 1800 | seconds before a node run is killed |
+| `EXUVIA_RUN_MEMORY_MB` | no limit | MB of memory a run may use, with every process it starts, before it is stopped and fails; a node sets its own with `memory_mb`. DuckDB in the run then spills to disk at 70% of it, or at `EXUVIA_DUCKDB_MEMORY_LIMIT` if that is less. See [Memory and CPU limits](execution-model.md) |
+| `EXUVIA_RUN_CPU_SECONDS` | no limit | seconds of CPU time a run may use, added up over its cores and processes, before it is stopped and fails; a node sets its own with `cpu_seconds` |
 | `EXUVIA_DUCKDB_MEMORY_LIMIT` | DuckDB default | per-connection DuckDB `memory_limit` (e.g. `2GB`) for node runs, `key=`/`partition_by` commits, and hub queries; runs and commits spill to a temporary directory past this |
 | `EXUVIA_DUCKDB_SPATIAL` | `on` | `off` disables automatic DuckDB `spatial` extension loading in read-only query sandboxes (see [HTTP API](http-api.md#binary-data-arrow-and-parquet)) |
 | `EXUVIA_DUCKDB_EXTENSION_DIR` / `EXUVIA_DUCKDB_EXT_LOCK_DIR` | DuckDB default | directory for cached DuckDB extensions / lock directory when installing extensions across concurrent workers |

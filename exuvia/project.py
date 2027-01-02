@@ -151,6 +151,8 @@ class Node:
     retry_delay: float = 30.0  # seconds before the first retry; doubles each time
     overlap: str = "queue"  # a fire while the node runs: "queue" it or "skip" it
     timeout: float | None = None  # seconds an attempt may take; None: EXUVIA_RUN_TIMEOUT
+    memory_mb: float | None = None  # MB of memory a run may use; None: EXUVIA_RUN_MEMORY_MB
+    cpu_seconds: float | None = None  # seconds of CPU time it may use; None: EXUVIA_RUN_CPU_SECONDS
     chart: dict[str, Any] | None = None
     tags: list[str] = field(default_factory=list)
     params: list[str] = field(default_factory=list)  # run parameters this node reads
@@ -1720,6 +1722,8 @@ def _parse_sql(node: Node, text: str) -> None:
             node.search = normalize_search_config(raw_search)
     if node.connection and (node.attach or node.runs_on or node.params or node.store != "parquet"):
         raise ValueError("A hub connection reads one source query. Use attach, store, runs_on or params on a separate node.")
+    if node.connection and (node.memory_mb or node.cpu_seconds):
+        raise ValueError("The hub reads a connection's rows in batches: memory_mb and cpu_seconds are for nodes that compute. Use timeout here.")
     if node.store == "view" and (node.partition_by or node.key or node.merge or node.publish or node.runs_on or node.search):
         raise ValueError("`-- store: view` bypasses full storage and cannot be combined with partition_by, key, merge, publish, runs_on, or search.")
     # Markdown, as a Python node's docstring is: its lines and blank lines kept.
@@ -2713,19 +2717,26 @@ def check_stage(name: Any, spec: Any) -> tuple[dict[str, Any], str | None]:
     return clean, None
 
 
-RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
+RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout", "memory_mb", "cpu_seconds")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
 _SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge", "connection"}
 _SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "publish", "store", "search", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
+# The run options that are a number with a range, or None for the server's own.
+# memory_mb starts at twice what a runner needs before the node has done anything.
+RUN_LIMITS = {
+    "timeout": ("seconds", 1, MAX_TIMEOUT),
+    "memory_mb": ("MB", 128, 16 * 1024 * 1024),
+    "cpu_seconds": ("seconds of CPU time", 1, 100 * 86400),
+}
 OVERLAP_POLICIES = ("queue", "skip")
 
 
 def _set_run_option(node: Node, key: str, value: Any) -> None:
     """Validate one of a node's run options (``retries``, ``retry_delay``,
-    ``overlap``, ``timeout``) and set it. ``value`` is a Python literal or, from a SQL
+    ``overlap``, and RUN_LIMITS) and set it. ``value`` is a Python literal or, from a SQL
     header, its text."""
     if key == "retries":
         try:
@@ -2748,17 +2759,18 @@ def _set_run_option(node: Node, key: str, value: Any) -> None:
         if policy not in OVERLAP_POLICIES:
             raise ValueError(f'`overlap` must be "queue" or "skip", not {value!r}.')
         node.overlap = policy
-    elif key == "timeout":
+    elif key in RUN_LIMITS:
+        unit, least, most = RUN_LIMITS[key]
         if value is None or str(value).strip().lower() == "none":
-            node.timeout = None
+            setattr(node, key, None)
             return
         try:
-            secs = float(str(value).strip()) if not isinstance(value, bool) else 0.0
+            number = float(str(value).strip()) if not isinstance(value, bool) else 0.0
         except ValueError:
-            secs = 0.0
-        if not 1 <= secs <= MAX_TIMEOUT:
-            raise ValueError(f"`timeout` must be a number of seconds from 1 to {MAX_TIMEOUT}, not {value!r}.")
-        node.timeout = secs
+            number = 0.0
+        if not least <= number <= most:
+            raise ValueError(f"`{key}` must be a number of {unit} from {least} to {most}, not {value!r}.")
+        setattr(node, key, number)
 
 
 def _validate_cron(expr: str) -> None:

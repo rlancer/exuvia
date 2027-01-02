@@ -153,7 +153,7 @@ def _names(env: str) -> list[str]:
 
 
 def _runs() -> list[dict[str, Any]]:
-    from . import credfiles, isolation
+    from . import credfiles, isolation, limits
     from .workspace import scheduler_mode
 
     executor = _env("EXUVIA_EXECUTOR_URL")
@@ -173,6 +173,12 @@ def _runs() -> list[dict[str, Any]]:
               _env("EXUVIA_HUB_WARM_RUNNERS") or _env("EXUVIA_MAX_PARALLEL") or "4",
               note="Shared by all the hub's projects. A run with none warm starts one, which takes about a second longer."),
         _item("Run timeout", "EXUVIA_RUN_TIMEOUT", f"{_env('EXUVIA_RUN_TIMEOUT') or '1800'} s"),
+        _item("Memory limit of a run", "EXUVIA_RUN_MEMORY_MB",
+              f"{limits.RUN_MEMORY_MB} MB" if limits.RUN_MEMORY_MB else "none",
+              note="Counts every process the run started. Past it the run is stopped and fails; a node sets its own with memory_mb."),
+        _item("CPU time limit of a run", "EXUVIA_RUN_CPU_SECONDS",
+              f"{limits.RUN_CPU_SECONDS:g} s" if limits.RUN_CPU_SECONDS else "none",
+              note="Added up over every core and process of the run; a node sets its own with cpu_seconds."),
         _item("DuckDB memory limit", "EXUVIA_DUCKDB_MEMORY_LIMIT",
               _env("EXUVIA_DUCKDB_MEMORY_LIMIT") or "DuckDB default",
               note="Per DuckDB connection (node runs, key/partition commits, and queries); runs and commits spill to a temporary directory past this."),

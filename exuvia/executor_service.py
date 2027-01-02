@@ -42,7 +42,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from . import __version__, envvars, saved_rows
 from .envvars import EnvError
 from .executor import POOL_HEADER, CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip, pack_manifest_bundle
-from .project import MAX_TIMEOUT, NODE_NAME
+from .project import NODE_NAME, RUN_LIMITS
 from .source_files import STORED_NAME, upload_max_bytes
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -53,13 +53,15 @@ RUN_TTL_S = 2 * 3600
 FILE_WAIT_S = 600.0  # for a source file to come from the hub
 
 
-def _timeout(value: Any) -> float | None:
-    """A run's ``timeout`` from the control plane: seconds, or None for this
-    executor's own EXUVIA_RUN_TIMEOUT."""
+def _limit(spec: dict[str, Any], name: str) -> float | None:
+    """A run's ``timeout``, ``memory_mb`` or ``cpu_seconds`` from the control
+    plane, or None for this executor's own (EXUVIA_RUN_TIMEOUT, limits.py)."""
+    value = spec.get(name)
+    unit, least, most = RUN_LIMITS[name]
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1 <= value <= MAX_TIMEOUT:
-        raise HTTPException(400, f"bad timeout: seconds from 1 to {MAX_TIMEOUT}")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not least <= value <= most:
+        raise HTTPException(400, f"bad {name}: {unit} from {least} to {most}")
     return float(value)
 
 
@@ -405,7 +407,9 @@ def create_executor_app() -> FastAPI:
             partitions=[str(v) for v in spec.get("partitions") or []],
             state=spec.get("state") if isinstance(spec.get("state"), dict) else {},
             run_identity=run_identity,
-            timeout=_timeout(spec.get("timeout")),
+            timeout=_limit(spec, "timeout"),
+            memory_mb=_limit(spec, "memory_mb"),
+            cpu_seconds=_limit(spec, "cpu_seconds"),
             on_progress=on_progress,
         )
 

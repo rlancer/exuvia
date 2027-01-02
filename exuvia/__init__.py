@@ -59,6 +59,8 @@ def node(
     retry_delay: float = 30,
     overlap: str = "queue",
     timeout: float | None = None,
+    memory_mb: float | None = None,
+    cpu_seconds: float | None = None,
     push: bool = False,
     files: bool = False,
     editable: dict[str, Any] | None = None,
@@ -100,6 +102,13 @@ def node(
             (1800). Set it on a node that reads from something that can
             hang, so a stuck attempt fails fast (and is retried, with
             ``retries``) instead of holding the node's queue.
+        memory_mb: MB of memory a run may use, with every process it starts,
+            before it is stopped and fails (at least 128); by default the
+            server's ``EXUVIA_RUN_MEMORY_MB`` (none). DuckDB spills to disk
+            before it gets there.
+        cpu_seconds: seconds of CPU time a run may use, added up over its
+            cores and processes, before it is stopped and fails; by default
+            the server's ``EXUVIA_RUN_CPU_SECONDS`` (none).
         push: the node's output is uploaded from another machine
             (``exuvia push``, or :func:`exuvia.push` in a script there) and
             never computed by exuvia: for data only that machine has or can
@@ -204,6 +213,8 @@ def node(
             "retries": retries,
             "retry_delay": retry_delay,
             "overlap": overlap,
+            "memory_mb": memory_mb,
+            "cpu_seconds": cpu_seconds,
             "push": push,
             "files": files,
             "editable": editable,
