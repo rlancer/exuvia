@@ -96,6 +96,7 @@ export const ACTIONS: Record<string, string> = {
   "backup.remove": "Disconnect the backup to git",
   "backup.project": "Change the project's backup to git",
   "backup.download": "Download the backup of every project",
+  "s3_backup.download": "Download a backup of the whole hub",
   "mirror.update": "Change their code mirror",
   "mirror.remove": "Disconnect their code mirror",
   "mirror.project": "Change the project's code mirror",

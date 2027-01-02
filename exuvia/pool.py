@@ -43,8 +43,8 @@ OWN_PREFIXES = ("EXUVIA_", "PORTKEY_")
 NODE_SETTINGS = frozenset({NODE_LLM_BASE_URL, NODE_LLM_MODEL})
 INDEX_CREDENTIAL = re.compile(r"^UV_INDEX_[A-Z0-9_]+_(USERNAME|PASSWORD)(_FILE)?$")
 # The keys exuvia itself spends: the agent's model provider (llm.py), and,
-# when outputs go to a bucket (EXUVIA_ARTIFACT_STORE), that bucket's
-# credentials: every variable botocore finds them through, the keys
+# when outputs or the hub's backups go to a bucket (EXUVIA_ARTIFACT_STORE,
+# EXUVIA_BACKUP_S3), that bucket's credentials: every variable botocore finds them through, the keys
 # themselves, the profile and files, web identity and the container endpoint
 # (artifacts.CREDENTIAL_ENV). Node code, which the agent may have written,
 # would otherwise read the server's keys. A node that needs one of its own
@@ -53,12 +53,13 @@ INDEX_CREDENTIAL = re.compile(r"^UV_INDEX_[A-Z0-9_]+_(USERNAME|PASSWORD)(_FILE)?
 # exuvia's but the nodes' own, and they stay.
 PROVIDER_KEYS = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENROUTER_API_KEY", "OPEN_ROUTER_KEY", "OPENAI_API_KEY"})
 STORE_KEYS = CREDENTIAL_ENV
+BUCKET_SETTINGS = ("EXUVIA_ARTIFACT_STORE", "EXUVIA_BACKUP_S3")
 
 
 def server_keys(env: Mapping[str, str]) -> frozenset[str]:
     """The names in ``env`` that hold exuvia's own keys (see PROVIDER_KEYS),
     each with its ``_FILE`` form."""
-    names = PROVIDER_KEYS | (STORE_KEYS if env.get("EXUVIA_ARTIFACT_STORE", "").strip() else frozenset())
+    names = PROVIDER_KEYS | (STORE_KEYS if any(env.get(s, "").strip() for s in BUCKET_SETTINGS) else frozenset())
     return names | {f"{n}_FILE" for n in names}
 
 

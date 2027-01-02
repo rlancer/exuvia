@@ -170,6 +170,7 @@ RULES: tuple[Rule, ...] = (
     Rule("DELETE", "/api/admin/backup", "backup.remove"),
     Rule("PATCH", "/api/admin/backup/projects/{project}", "backup.project", ("included", "folder")),
     Rule("GET", "/api/admin/backup/bundle", "backup.download"),
+    Rule("GET", "/api/admin/s3-backup/{target}", "s3_backup.download"),
     Rule("PUT", "/api/mirror", "mirror.update", ("branch", "enabled")),
     Rule("DELETE", "/api/mirror", "mirror.remove"),
     Rule("PATCH", "/api/mirror/projects/{project}", "mirror.project", ("included", "folder")),

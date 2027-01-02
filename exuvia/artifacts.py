@@ -538,10 +538,11 @@ class S3Store:
                 return res
         raise AssertionError("unreachable")
 
-    def put(self, key: str, path: Path) -> None:
+    def put(self, key: str, path: Path, *, storage_class: str | None = None) -> None:
         """Upload a file as ``key``: one PutObject, streamed from disk. The
         signature covers the body's SHA-256, so the file is read twice (to
-        hash it, then to send it) and never held whole."""
+        hash it, then to send it) and never held whole. ``storage_class``:
+        the object's, when not the bucket's default."""
         url = self._url(key)
         digest, size = hashlib.sha256(), 0
         with open(path, "rb") as f:
@@ -549,7 +550,9 @@ class S3Store:
                 digest.update(chunk)
                 size += len(chunk)
         for attempt in range(2):
-            headers, used = self._signed("PUT", url, digest.hexdigest())
+            headers, used = self._signed(
+                "PUT", url, digest.hexdigest(), {"x-amz-storage-class": storage_class} if storage_class else None
+            )
             # A known length, not chunked: PutObject needs Content-Length.
             headers["Content-Length"] = str(size)
             with open(path, "rb") as f:
@@ -924,6 +927,12 @@ class S3Store:
 
     def keys(self, under: str) -> Iterator[str]:
         """Every key below ``under`` (relative to this store's prefix)."""
+        for key, _, _ in self.objects(under):
+            yield key
+
+    def objects(self, under: str) -> Iterator[tuple[str, int | None, str | None]]:
+        """Every key below ``under`` (relative to this store's prefix) with
+        its size in bytes and its storage class (None: the listing says none)."""
         base = self._bucket_url() + ("/" if self.virtual_host else "")
         token: str | None = None
         while True:
@@ -938,7 +947,7 @@ class S3Store:
             for item in root.iter(f"{ns}Contents"):
                 k = item.findtext(f"{ns}Key") or ""
                 if k.startswith(self.prefix):
-                    yield k[len(self.prefix):]
+                    yield k[len(self.prefix):], _length(item.findtext(f"{ns}Size")), item.findtext(f"{ns}StorageClass") or None
             if (root.findtext(f"{ns}IsTruncated") or "").lower() != "true":
                 return
             token = root.findtext(f"{ns}NextContinuationToken")
@@ -954,11 +963,11 @@ class S3Store:
 
 
 # -- configuration --------------------------------------------------------------
-def parse_store_url(url: str) -> tuple[str, str]:
-    """``s3://bucket/prefix`` → (bucket, prefix)."""
+def parse_store_url(url: str, setting: str = "EXUVIA_ARTIFACT_STORE") -> tuple[str, str]:
+    """``s3://bucket/prefix`` → (bucket, prefix). ``setting``: what the error names."""
     u = urlsplit(url)
     if u.scheme != "s3" or not u.netloc:
-        raise ValueError(f"EXUVIA_ARTIFACT_STORE must look like s3://bucket/prefix, got {url!r}")
+        raise ValueError(f"{setting} must look like s3://bucket/prefix, got {url!r}")
     return u.netloc, u.path.strip("/")
 
 
@@ -1000,9 +1009,13 @@ def _region() -> str:
 
 def _from_env() -> S3Store | None:
     url = os.environ.get("EXUVIA_ARTIFACT_STORE", "").strip()
-    if not url:
-        return None
-    bucket, prefix = parse_store_url(url)
+    return open_store(url) if url else None
+
+
+def open_store(url: str, setting: str = "EXUVIA_ARTIFACT_STORE") -> S3Store:
+    """A store at ``url`` (the value of ``setting``), reached as the
+    ``EXUVIA_S3_*`` settings say, with the credentials botocore finds."""
+    bucket, prefix = parse_store_url(url, setting)
     endpoint = os.environ.get("EXUVIA_S3_ENDPOINT", "").strip() or None
     signing = os.environ.get("EXUVIA_S3_SIGNING", "").strip().lower() or "hub"
     if signing not in SIGNING_MODES:

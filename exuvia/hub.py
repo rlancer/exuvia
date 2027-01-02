@@ -144,6 +144,8 @@ class Hub:
         # Every project's code backed up to a git repository (backup.py; set
         # by create_hub_app).
         self.backup: Any = None
+        # Scheduled exports to a bucket (s3backup.py; EXUVIA_BACKUP_S3, None: off).
+        self.s3_backup: Any = None
         # Each person's own mirror of the projects they pick (mirrors.py; set
         # by create_hub_app unless EXUVIA_MIRRORS=off).
         self.mirrors: Any = None
@@ -1253,6 +1255,8 @@ class Hub:
     async def close(self) -> None:
         if self.backup is not None:
             await self.backup.close()
+        if self.s3_backup is not None:
+            await self.s3_backup.close()
         if self.mirrors is not None:
             await self.mirrors.close()
         if self._scanning is not None:
@@ -1367,20 +1371,38 @@ class Hub:
             # A host that stops an idle hub wakes it for a pending backup
             # (backup.py), and keeps it up while one runs.
             "backup_due_at": self.backup.due_at() if self.backup is not None else None,
-            "backing_up": bool(self.backup is not None and self.backup.running),
+            "backing_up": any(b is not None and b.running for b in (self.backup, self.s3_backup)),
             # The same for people's own mirrors (mirrors.py).
             "mirror_due_at": self.mirrors.due_at() if self.mirrors is not None else None,
             "mirroring": bool(self.mirrors is not None and self.mirrors.running),
         }
 
     def export(self) -> Path:
-        """Write every project to a .tar.gz and return its path. Run databases
-        are copied through SQLite's backup API, so this is safe mid-run.
-        Outputs already in a remote artifact store (see artifacts.py) are
-        left out: the restored project downloads them when it reads them."""
+        """``dump()``, for a download: the file is the hub's, which deletes
+        it at the next export."""
+        out = self.dump()
+        if self._export_path and self._export_path != out:
+            self._export_path.unlink(missing_ok=True)
+        self._export_path = out
+        return out
+
+    def dump(self) -> Path:
+        """Write every project to a .tar.gz and return its path; the caller
+        deletes it. Run databases are copied through SQLite's backup API, so
+        this is safe mid-run. Outputs already in a remote artifact store (see
+        artifacts.py) are left out: the restored project downloads them when
+        it reads them."""
         fd, name = tempfile.mkstemp(prefix="exuvia-hub-", suffix=".tar.gz")
         os.close(fd)
         out = Path(name)
+        try:
+            self._dump_to(out)
+        except BaseException:
+            out.unlink(missing_ok=True)  # a full disk is not filled further by the part written
+            raise
+        return out
+
+    def _dump_to(self, out: Path) -> None:
         remote = artifact_store() is not None
         # With EXUVIA_SECRETS_KEY the export carries encrypted secrets only;
         # without it, each project's own key goes along so a restore keeps them.
@@ -1408,7 +1430,10 @@ class Hub:
                     stored = stored_paths_at(copy) if copy is not None else set()
                 # nodes/ marks a project folder for restore(); it is added on its
                 # own because a project with no nodes has no file inside it.
-                tar.add(base / "nodes", arcname=f"{pid}/nodes", recursive=False)
+                try:
+                    tar.add(base / "nodes", arcname=f"{pid}/nodes", recursive=False)
+                except FileNotFoundError:
+                    continue  # deleted since it was listed
                 for path in sorted(_files_in(base)):
                     rel = path.relative_to(base)
                     if not path.is_file() or SKIP_DIRS & set(rel.parts):
@@ -1434,7 +1459,8 @@ class Hub:
                         continue  # half-written artifacts
                     if posix in stored:
                         continue  # durable in the remote artifact store
-                    tar.add(path, arcname=f"{pid}/{posix}")
+                    with contextlib.suppress(FileNotFoundError):  # removed since it was listed, as an old output is
+                        tar.add(path, arcname=f"{pid}/{posix}")
                 if copy is not None:
                     tar.add(copy, arcname=f"{pid}/{DB_REL}")
             # The user list, the projects' sharing, the groups, the data keys and the
@@ -1450,10 +1476,6 @@ class Hub:
             hub_key = self.root / HUB_SECRETS_KEY
             if not own_key_stays and hub_key.is_file():
                 tar.add(hub_key, arcname=HUB_SECRETS_KEY)
-        if self._export_path and self._export_path != out:
-            self._export_path.unlink(missing_ok=True)
-        self._export_path = out
-        return out
 
     async def restore(self, blob: bytes) -> list[str]:
         """Replace the projects found in an export archive."""

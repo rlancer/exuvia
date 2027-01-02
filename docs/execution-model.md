@@ -70,8 +70,8 @@
   not handed the API or executor token, the database URL or the failure webhook.
   Nor do the keys exuvia spends itself: the agent's model keys
   (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`,
-  `OPEN_ROUTER_KEY`, `OPENAI_API_KEY`) and, when outputs go to a bucket
-  (`EXUVIA_ARTIFACT_STORE`), every variable that leads to its credentials:
+  `OPEN_ROUTER_KEY`, `OPENAI_API_KEY`) and, when outputs or the hub's backups go
+  to a bucket (`EXUVIA_ARTIFACT_STORE`, `EXUVIA_BACKUP_S3`), every variable that leads to its credentials:
   the `AWS_*` keys, the profile and its files, web identity and the
   container endpoint, each with its `_FILE` form (the full list is in
   [Storage](storage.md), "Kept from node code").
@@ -335,7 +335,8 @@ the admin page, and from then on:
   `backup_due_at` and `backing_up`, for a host that stops idle hubs to wake
   this one for a backup and keep it up while one runs.
 
-What is backed up is the saved code: a file changed on disk while its
+What is backed up is the saved code (for the run history, people and outputs
+too, see [Backups in a bucket](deploying.md#backups-in-a-bucket)): a file changed on disk while its
 project was closed is saved, and backed up, when the project next opens.
 The settings and each project's last backup live beside the hub's groups
 (`.exuvia/hub.db` or `EXUVIA_DB`) and don't travel in hub exports. The local
