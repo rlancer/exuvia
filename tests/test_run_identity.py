@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import socket
 import sys
 import tarfile
@@ -186,6 +187,9 @@ def test_retries_redaction_isolation_and_no_key_leakage(monkeypatch, tmp_path):
     monkeypatch.setenv("EXUVIA_RUN_IDENTITY_TTL", "60")
     monkeypatch.delenv("EXUVIA_RUN_IDENTITY_KEY", raising=False)
     monkeypatch.delenv("EXUVIA_RUN_IDENTITY_KEY_FILE", raising=False)
+    # A key of the developer's own is not the hub's: the node below looks for any.
+    for name in [k for k, v in os.environ.items() if "PRIVATE KEY" in v]:
+        monkeypatch.delenv(name)
 
     app = create_hub_app(tmp_path / "hub")
     admin_h = _user_headers("admin")

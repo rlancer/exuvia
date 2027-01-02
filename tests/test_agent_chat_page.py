@@ -60,5 +60,5 @@ def test_a_question_asked_from_further_up_the_chat_is_followed(chrome, tmp_path,
         wait_for(page, pill)
         ask(page, "two")
         wait_for(page, f"{chat}.innerText.includes('End of answer 2.') && {from_end} < 5")
-        assert not page.eval(pill)  # nothing below is new
+        wait_for(page, f"!({pill})")  # nothing below is new; the button goes a moment after the scroll that hides it
         page.close()
