@@ -301,9 +301,7 @@ on that custom domain, and on www.exuvia.run. Its old address,
 exuvia.lobster.mp, redirects there (the `exuvia-redirect` Worker,
 `site/redirect/`). The Sloppies (`examples/slopdex`) are at
 https://slop.exuvia.run/, the `exuvia-slop` Worker (`site/slop/`), and
-`/demos/slopdex/` forwards there. https://auth.exuvia.run/ is the sign-in
-client hubs can share, the `exuvia-auth` Worker (`site/auth/`, whose README
-has its rules). `.github/workflows/deploy-site.yml` builds the site on
+`/demos/slopdex/` forwards there. `.github/workflows/deploy-site.yml` builds the site on
 every push that touches `site/`, `docs/` or `README.md`: `main` deploys them to
 production, other branches upload a preview version whose workers.dev URL is
 in the job summary. By hand, with `wrangler login` done: `mise run
