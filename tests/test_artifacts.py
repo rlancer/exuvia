@@ -31,6 +31,7 @@ class FakeS3:
     def __init__(self, bucket: str = "outputs"):
         self.bucket = bucket
         self.objects: dict[str, bytes] = {}
+        self.classes: dict[str, str] = {}  # the storage classes asked for
         self.calls: list[str] = []
         self.fail_puts = False
         # Misbehaviours a download must catch: answer every range from this
@@ -52,7 +53,8 @@ class FakeS3:
         if request.method == "GET" and not key:
             query = parse_qs(url.query)
             prefix = query.get("prefix", [""])[0]
-            items = "".join(f"<Contents><Key>{k}</Key></Contents>" for k in sorted(self.objects) if k.startswith(prefix))
+            items = "".join(f"<Contents><Key>{k}</Key><Size>{len(self.objects[k])}</Size>"
+                            f"<StorageClass>{self.classes.get(k, 'STANDARD')}</StorageClass></Contents>" for k in sorted(self.objects) if k.startswith(prefix))
             body = (
                 '<?xml version="1.0" encoding="UTF-8"?>'
                 '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
@@ -63,10 +65,15 @@ class FakeS3:
             if self.fail_puts:
                 return httpx.Response(503, content=b"slow down")
             self.objects[key] = request.read()
+            if "x-amz-storage-class" in request.headers:
+                assert "x-amz-storage-class" in request.headers["authorization"]  # signed, as S3 wants it
+                self.classes[key] = request.headers["x-amz-storage-class"]
             return httpx.Response(200)
         if request.method in ("GET", "HEAD"):
             if key not in self.objects:
                 return httpx.Response(404)
+            if request.method == "GET" and self.classes.get(key) in ("GLACIER", "DEEP_ARCHIVE"):
+                return httpx.Response(403, content=b"<Error><Code>InvalidObjectState</Code></Error>")
             obj = self.objects[key]
             if request.method == "HEAD":
                 return httpx.Response(200, headers={"Content-Length": str(len(obj))})

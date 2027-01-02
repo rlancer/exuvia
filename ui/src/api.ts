@@ -2818,6 +2818,38 @@ export interface BackupStatus {
 }
 
 
+/** One of the hub's backups in its bucket. */
+export type S3BackupFile = {
+  name: string;
+  /** When it was made (epoch seconds). */
+  at: number;
+  bytes: number | null;
+  /** Its storage class, as the bucket names it (STANDARD, GLACIER_IR, …). */
+  class: string | null;
+};
+
+/** The hub's scheduled backups to a bucket (`GET /api/admin/s3-backup`), when it has one (EXUVIA_BACKUP_S3). */
+export interface S3BackupStatus {
+  configured: true;
+  where: string;
+  every_hours: number;
+  /** Days of which the first backup is kept (0: every backup is kept). */
+  keep_days: number;
+  /** The storage class of the backups kept for days; null: the bucket's default. */
+  storage_class: string | null;
+  running: boolean;
+  next_at: number | null;
+  /** Backups failed in a row, and why the last one did. */
+  failures: number;
+  last_error: string | null;
+  /** Why old backups could not be deleted; the backup itself was made. */
+  prune_error: string | null;
+  /** Why the bucket could not be listed: `backups` is empty then. */
+  list_error: string | null;
+  /** Newest first. */
+  backups: S3BackupFile[];
+}
+
 /** One project in a person's own code mirror (`GET /api/mirror`). */
 export type MirrorProject = BackupProject & {
   /** Their role on it: `owner` or `editor`; null when they can no longer edit it. */
@@ -2916,6 +2948,12 @@ export const adminApi = {
   state: () => json<{ version: number; busy: boolean }>(sendTo("GET", "/api/hub/state")),
   /** Where the browser downloads an export of every project (`GET`, admins only). */
   exportUrl: "/api/hub/export",
+  /** The hub's backups in a bucket, and how the last one went. */
+  s3Backup: () => json<S3BackupStatus | { configured: false }>(sendTo("GET", "/api/admin/s3-backup")),
+  /** Start a backup to the bucket now; `s3Backup` says how it went. */
+  runS3Backup: () => json<{ ok: boolean }>(sendTo("POST", "/api/admin/s3-backup/run", {})),
+  /** Where the browser downloads one of them. */
+  s3BackupUrl: (name: string) => `/api/admin/s3-backup/${encodeURIComponent(name)}`,
   /** The backup to git: settings, state and every project. */
   backup: () => json<BackupStatus>(sendTo("GET", "/api/admin/backup")),
   /** Change the backup's settings; each left out stays (`token: ""` removes the saved one). */

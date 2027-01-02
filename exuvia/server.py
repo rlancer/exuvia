@@ -36,7 +36,10 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, asked, auth, credfiles, dataapi, delegation, hosting, locks, mail, mcp_http, presence, run_identity, serving, shown
+from . import (
+    _STARTED, __version__, asked, auth, credfiles, dataapi, delegation, hosting, locks, mail, mcp_http, presence, run_identity,
+    s3backup, serving, shown,
+)
 from .activity import ActivityStore
 from .audit import AuditMiddleware, AuditStore
 from .apphosts import AppStore, apps_config
@@ -53,6 +56,7 @@ from .runners import Broker
 from .routes_agent_mcp import _agent_mcp_routes, _open_agent_mcp
 from .routes_apps import APP_SCOPE, _AppHosts, _app_meta, _app_routes
 from .routes_backup import _backup_routes
+from .routes_s3backup import _s3_backup_routes
 from .routes_mirrors import _mirror_routes
 from .routes_auth import _browser_open, _install_common, _operator_or_admin, _token_ok
 from .routes_base import Ctx, _AppContextMiddleware, _StateProxy, _origin, current_state, state_call
@@ -803,6 +807,8 @@ def create_hub_app(
         hub.apps.reserved = apps_cfg.reserved  # the hub's own host's label too
     # Every project's code backed up to a git repository (backup.py).
     hub.backup = Backup(hub, BackupStore(hub.groups.db, scope=hub.groups.scope))
+    # The whole hub exported to a bucket on a schedule (s3backup.py).
+    hub.s3_backup = s3backup.from_env(hub)
     # Each person's own mirror of the projects they pick (mirrors.py).
     if mirrors_enabled():
         hub.mirrors = Mirrors(hub, hub.groups.db, scope=hub.groups.scope)
@@ -882,6 +888,8 @@ def create_hub_app(
     async def lifespan(app: FastAPI):
         hub.start()  # the runners every project shares warm now, not at the first run
         hub.backup.start()
+        if hub.s3_backup is not None:
+            hub.s3_backup.start()
         if hub.mirrors is not None:
             hub.mirrors.start()
         if scheduler_mode() == "internal":
@@ -1115,6 +1123,7 @@ def _cached_hub_routes() -> list[Any]:
     _group_routes(r, hub_proxy, require, role_on)  # type: ignore[arg-type]
     _app_routes(r, hub_proxy, require, lambda: current_state("_apps_cfg"), require_admin)  # type: ignore[arg-type]
     _backup_routes(r, hub_proxy, is_admin, require_admin)  # type: ignore[arg-type]
+    _s3_backup_routes(r, hub_proxy, require_admin)  # type: ignore[arg-type]
     _mirror_routes(r, hub_proxy, require_admin)  # type: ignore[arg-type]
     _HUB_ROUTES_CACHE = list(r.routes)
     return _HUB_ROUTES_CACHE

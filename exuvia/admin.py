@@ -367,6 +367,21 @@ def _backup() -> list[dict[str, Any]]:
     ]
 
 
+def _s3_backup() -> list[dict[str, Any]]:
+    from . import s3backup
+
+    url, days = _env(s3backup.URL_ENV), s3backup.keep_days()
+    return [
+        _item("Bucket", s3backup.URL_ENV, shown_url(url) if url else "off",
+              note="The whole hub, exported there on a schedule. Reached with the EXUVIA_S3_* settings and the AWS credentials botocore finds."),
+        _item("Every", s3backup.HOURS_ENV, f"{s3backup.hours():g} h"),
+        _item("Kept", s3backup.KEEP_ENV, f"the first one of each of {days} days" if days else "for good",
+              note="Every backup of the last 24 hours is kept too."),
+        _item("Storage class", s3backup.CLASS_ENV, s3backup.storage_class() or "the bucket's default",
+              note="Of the backups kept for days. The others, deleted after 24 hours, are in the bucket's default class."),
+    ]
+
+
 def _mirrors() -> list[dict[str, Any]]:
     from .mirrors import MANAGE_URL_ENV, enabled, managed_remote
 
@@ -502,5 +517,6 @@ def settings(auth_method: str, *, run_identity_issuer: Any = _UNSET) -> list[dic
         {"title": "Packages and network", "items": _packages()},
         {"title": "Hosting app", "items": _hosting()},
         {"title": "Backup to git", "items": _backup()},
+        {"title": "Backup to a bucket", "items": _s3_backup()},
         {"title": "Code mirrors", "items": _mirrors()},
     ]

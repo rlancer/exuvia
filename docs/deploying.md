@@ -1639,6 +1639,10 @@ different values, or naming a missing or empty file, stops exuvia with an error.
 | `EXUVIA_DESTINATIONS` | — | JSON object of the destinations nodes may `publish` to, by name, for every project on the server; `${NAME}` in it reads the server's `EXUVIA_*` variables (see [Publishing](publishing.md)) |
 | `EXUVIA_COMPACT_AFTER` | 30 | files a partitioned output may have beyond one per year before each year's files are merged into one (see "Storage") |
 | `EXUVIA_BACKUP_REMOTE`, `EXUVIA_BACKUP_TOKEN` (`_FILE`), `EXUVIA_BACKUP_DELAY`, `EXUVIA_BACKUP_WORK`, `EXUVIA_BACKUP_MANAGE_URL` | off / `300` / `.exuvia/backup` | automatic hub code backup to git (see [Admin → Backup to git](execution-model.md#or-the-hub-backs-itself-up-admin--backup-to-git)) |
+| `EXUVIA_BACKUP_S3` | off | `s3://bucket/prefix`: the hub exports itself there on a schedule (see [Backups in a bucket](#backups-in-a-bucket)) |
+| `EXUVIA_BACKUP_S3_HOURS` | 1 | hours between two of those backups |
+| `EXUVIA_BACKUP_S3_KEEP_DAYS` | 30 | days of which the first backup is kept, besides every one of the last 24 hours (`0`: every backup is kept) |
+| `EXUVIA_BACKUP_S3_CLASS` | the bucket's default | the storage class of the backups kept for days, such as `GLACIER_IR` |
 | `EXUVIA_MIRRORS`, `EXUVIA_MIRROR_REMOTE`, `EXUVIA_MIRROR_MANAGE_URL` | `on` / — | per-user code mirrors from the account menu (see [The history in git](execution-model.md#the-history-in-git-exuvia-mirror-for-code-backups)) |
 | `EXUVIA_PROVIDER` | auto | `anthropic`, `openrouter`, `portkey`, or `openai` (any OpenAI-compatible server) |
 | `EXUVIA_MODEL` | per provider | agent model (see [The agent](agent.md)) |
@@ -1691,3 +1695,89 @@ keep it away from everything else in the bucket:
 
 Credentials can then be limited to the prefix: [Storage](storage.md)
 has an IAM policy that allows exactly the calls exuvia makes there.
+
+## Backups in a bucket
+
+With `EXUVIA_BACKUP_S3=s3://my-backups/hub-prod` a hub exports itself to an
+S3-compatible bucket every hour, as `exuvia-hub-<UTC time>.tar.gz`. Each one
+is what `GET /api/hub/export` downloads: every project with its code, run
+history, schedules and chats, and the user list, sharing and groups. The
+[backup to git](execution-model.md#or-the-hub-backs-itself-up-admin--backup-to-git)
+holds only code.
+
+The bucket is reached as the one for outputs is: the same `EXUVIA_S3_*`
+settings and the same credentials ([Storage](storage.md) says where they are
+found, and has an IAM policy to copy with this bucket and prefix in it). Node
+processes then start without those credentials, as with
+`EXUVIA_ARTIFACT_STORE`. Give each hub a prefix of its own, which is not a
+folder under the prefix of the outputs: deleting a project deletes the folder
+of its name there.
+
+**What is not in it**
+
+- Outputs that are already in `EXUVIA_ARTIFACT_STORE`: the restored hub reads
+  them from there. Without that setting every output is in every backup, which
+  S3 takes only up to 5 GiB, and the hub needs room for one in its temporary
+  folder.
+- Run history, chats and people when `EXUVIA_DB` is a Postgres: back that
+  database up itself.
+
+**Keep the bucket private.** Without `EXUVIA_SECRETS_KEY` each backup carries
+the keys that open the secrets in it. With it, they stay encrypted and the key
+is not in the backup, so keep a copy of it somewhere else: a restored hub
+needs the same one.
+
+**How long they are kept.** Every backup of the last 24 hours, and the first
+one of each of the `EXUVIA_BACKUP_S3_KEEP_DAYS` (30) most recent days that have
+one; `0` keeps them all. Old ones are deleted only after a new one has been
+uploaded, and nothing else in the bucket is touched. Credentials that may not
+delete are fine: the backups are made, and the admin page says that the old
+ones stay.
+
+**A cheaper storage class.** `EXUVIA_BACKUP_S3_CLASS` is for the one backup a
+day that is kept for days. The rest stay in the bucket's default class,
+because a cheaper class bills an object for a minimum time however soon it is
+deleted: a day of hourly backups in Glacier would be billed for 90 days each.
+Set `EXUVIA_BACKUP_S3_KEEP_DAYS` to at least that time; keeping them for less
+costs the same.
+
+| Class | Billed for at least | To restore one |
+|---|---|---|
+| `STANDARD_IA` | 30 days | at once |
+| `GLACIER_IR` | 90 days | at once |
+| `GLACIER` (Flexible Retrieval) | 90 days | `aws s3api restore-object` first, then wait minutes to hours |
+| `DEEP_ARCHIVE` | 180 days | the same, and wait up to two days |
+
+`GLACIER_IR` is the one to start with: it can be read at once when a hub is
+lost. These are AWS's names and terms; other stores have their own (R2 has
+`STANDARD_IA`), and one the store does not know fails the backup with its
+answer.
+
+**When one fails** the hub tries again after 5, 10, 20, 40, then every 60
+minutes. Admin → Export and import shows why, lists every backup in the bucket
+with a download, and has "Back up now". A host that stops idle hubs sees
+`backing_up` in `GET /api/hub/state` while one is made; one that was missed
+while the hub was stopped is made when it starts.
+
+**To restore a hub**, start an empty one with the same settings (the same
+`EXUVIA_SECRETS_KEY` above all). It sees the same bucket, and makes no backup
+while it has no projects. Then, in Admin → Export and import, download a backup
+and import it, or:
+
+```bash
+curl -H "Authorization: Bearer $EXUVIA_API_TOKEN" https://hub.example.com/api/admin/s3-backup
+curl -H "Authorization: Bearer $EXUVIA_API_TOKEN" -o hub.tar.gz \
+  https://hub.example.com/api/admin/s3-backup/exuvia-hub-20270102T150000Z.tar.gz
+curl -H "Authorization: Bearer $EXUVIA_API_TOKEN" --data-binary @hub.tar.gz \
+  https://hub.example.com/api/hub/import
+```
+
+An import replaces the projects of the same name, and the user list and
+sharing. Try one on a spare hub before you need it, without
+`EXUVIA_BACKUP_S3`, so that it adds no backups of its own.
+
+| API (admins) | |
+|---|---|
+| `GET /api/admin/s3-backup` | where they go, how the last one went, when the next is due and every one in the bucket |
+| `POST /api/admin/s3-backup/run` | back up now (`{"wait": true}` answers how it went) |
+| `GET /api/admin/s3-backup/<name>` | download one |

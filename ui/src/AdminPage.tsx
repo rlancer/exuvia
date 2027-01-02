@@ -43,6 +43,7 @@ import { AuditPanel } from "./AdminAudit";
 import { GitBackupPanel } from "./AdminBackup";
 import { IsolationPanel } from "./AdminIsolation";
 import { ApiKeysPanel } from "./AdminKeys";
+import { S3Backups } from "./AdminS3Backup";
 import { AdminIntegrations } from "./Integrations";
 import { AdminDatabases, AdminSecrets } from "./Resources";
 import { HubStoragePanel } from "./AdminStorage";
@@ -775,6 +776,7 @@ function Backup(props: { onRestored: () => void }) {
           <Button variant="primary" label="Download an export" icon={<IconDownload />} href={adminApi.exportUrl} />
         </HStack>
       </VStack>
+      <S3Backups />
       <VStack gap={3}>
         <Heading level={2}>Import</Heading>
         <Text color="secondary">

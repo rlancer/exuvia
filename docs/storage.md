@@ -164,7 +164,8 @@ not there with 403 rather than 404; exuvia reports either as an output it
 could not download. [Outputs in an existing bucket](deploying.md#outputs-in-an-existing-bucket)
 says how to share a bucket safely.
 
-**Kept from node code.** With a bucket configured, a node's process starts
+**Kept from node code.** With a bucket configured (`EXUVIA_ARTIFACT_STORE`, or
+`EXUVIA_BACKUP_S3` for the hub's [backups](deploying.md#backups-in-a-bucket)), a node's process starts
 without any variable that leads to the hub's credentials: the keys
 (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
 `AWS_SECURITY_TOKEN`, `AWS_CREDENTIAL_EXPIRATION`), the profile and its
