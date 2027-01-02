@@ -149,6 +149,15 @@ def test_the_newest_backup_in_the_bucket_says_when_the_next_is_due(tmp_path, buc
         until(lambda: len(bucket.objects) == 2)
 
 
+def test_back_up_now_puts_the_next_one_off(tmp_path, bucket):
+    bucket.objects[f"hub/{name_at(time.time() - 3000)}"] = b"x"  # the next is due in 10 minutes
+    with hub_with_a_project(tmp_path) as hub:
+        until(lambda: (hub.get(URL).json()["next_at"] or 0) > time.time() + 300)
+        assert hub.get(URL).json()["next_at"] == pytest.approx(time.time() + 600, abs=30)
+        assert hub.post(f"{URL}/run", json={"wait": True}).json()["ok"]
+        assert hub.get(URL).json()["next_at"] == pytest.approx(time.time() + 3600, abs=30)
+
+
 def test_old_backups_go_once_a_new_one_is_there_and_nothing_else_does(tmp_path, bucket, monkeypatch):
     monkeypatch.setenv("EXUVIA_BACKUP_S3_KEEP_DAYS", "2")
     days = [f"hub/{name_at(time.time() - d * DAY_S)}" for d in (3, 4, 5)]

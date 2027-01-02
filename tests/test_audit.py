@@ -43,6 +43,7 @@ NOT_AUDITED = {
     "POST /api/schedule/tick": RUN,
     "POST /api/admin/integrations/preview": READ,
     "POST /api/admin/backup/run": "pushes what backup.update set up",
+    "POST /api/admin/s3-backup/run": "exports the hub to the bucket its server is set up with",
     "POST /api/mirror/run": "pushes what mirror.update set up",
     "POST /p/{project}/api/tools/{name}": "an agent's tool: code, runs and requests a person approves",
     "PATCH /p/{project}/api/project": CODE,

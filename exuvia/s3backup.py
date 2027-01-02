@@ -172,6 +172,12 @@ class S3Backup:
             backups = self.backups()
         except Exception as e:  # noqa: BLE001 - the page says why it cannot list them
             error = f"{type(e).__name__}: {e}"[:ERROR_CHARS]
+        next_at = self.next_at
+        if not self.hub.ids():
+            next_at = None  # none is made before there is a project
+        elif next_at is not None and backups and self.last_error is None:
+            # The loop may look before then: "Back up now" puts the next one off.
+            next_at = max(next_at, backups[0]["at"] + self.every_s)
         return {
             "configured": True,
             "where": self.store.describe(),
@@ -179,7 +185,7 @@ class S3Backup:
             "keep_days": self.keep_days,
             "storage_class": self.storage_class,
             "running": self.running,
-            "next_at": self.next_at,
+            "next_at": next_at,
             "failures": self.failures,
             "last_error": self.last_error,
             "prune_error": self.prune_error,
