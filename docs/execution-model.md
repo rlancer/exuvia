@@ -55,6 +55,29 @@
   log is capped (`EXUVIA_MAX_LOG_KB`, default 1024, per attempt): past the
   cap, a marker line says so, the middle is dropped, and the end, where a
   traceback lands, is kept.
+- **Memory and CPU limits.** A run can be held to an amount of memory and of CPU
+  time: for every run with `EXUVIA_RUN_MEMORY_MB` and `EXUVIA_RUN_CPU_SECONDS`
+  (neither is set by default), for one node with `memory_mb=2048` and
+  `cpu_seconds=600` (SQL `-- memory_mb: 2048`, `-- cpu_seconds: 600`), which
+  replace the server's. Both count the node's process and everything it starts.
+  CPU time adds up over cores: four busy cores use 600 seconds in two and a half
+  minutes. A run past a limit is stopped and fails with `used more than its
+  memory limit of 2,048 MB` or `used more than its limit of 600s of CPU time`;
+  `retries` applies as to any failure.
+  - DuckDB spills joins and sorts to disk at 70% of the run's memory limit, so
+    most SQL nodes get slower near it rather than stopped.
+  - On the local executor nodes share the machine or container with the hub. Set
+    `EXUVIA_RUN_MEMORY_MB` so that as many runs as go at once
+    (`EXUVIA_MAX_PARALLEL`) fit beside it: 1500 for 4 runs in an 8 GB container.
+    The run is measured several times a second, so one that allocates very fast
+    can pass its limit for a moment; leave some room.
+  - With no limit set, Linux is still told to stop a node before the hub when
+    memory runs out. Where the whole container is stopped instead (Kubernetes
+    with cgroup v2), only a limit, or an executor of its own, protects the hub.
+  - On a remote executor or a desktop runner the limits of a node apply there,
+    and the settings are those of that machine. Project actions have the
+    server's limits. A SQL source with a `connection` has only its `timeout`:
+    the hub reads it in batches.
 - **Stopping a run.** A queued or running run can be stopped from the
   workbench (Stop), the MCP `cancel_run` tool, `exuvia cancel <run id> --url
   <project>` or `POST /api/runs/{id}/cancel`: a running attempt is killed, a

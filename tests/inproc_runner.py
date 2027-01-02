@@ -40,6 +40,7 @@ REAL_SUBPROCESS_FILES: frozenset[str] = frozenset(
         "test_hub_loading.py",
         "test_isolation.py",
         "test_lazy_streaming.py",
+        "test_limits.py",
         "test_logs.py",
         "test_packages.py",
         "test_remote_executor.py",
@@ -139,7 +140,7 @@ def _should_use_subprocess(ex: LocalExecutor, req: ExecRequest) -> bool:
         return True
     if _current_force_subprocess or _current_test_file in REAL_SUBPROCESS_FILES:
         return True
-    if req.timeout is not None or req.env:
+    if req.timeout is not None or req.memory_mb or req.cpu_seconds or req.env:
         return True
     if any(not m.get("path") for m in req.input_files.values()):  # fetched as the node opens it (FileFetcher)
         return True

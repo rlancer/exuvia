@@ -62,7 +62,7 @@ from typing import Any, Callable, Coroutine, Iterator
 
 from croniter import croniter
 
-from . import auth, delegation, envvars, filestamp, folders, mail, run_identity, saved_rows, tables
+from . import auth, delegation, envvars, filestamp, folders, limits, mail, run_identity, saved_rows, tables
 from .artifacts import artifact_key, artifact_store
 from .agentwork import AgentWork
 from .events import EventBus
@@ -1217,6 +1217,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 creationflags=flags,
                 start_new_session=sys.platform != "win32",
             )
+            watch = limits.Watch(proc, None, None, lambda: kill_proc(proc))
+            watch.start()
             try:
                 out_bytes, _ = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -1224,6 +1226,10 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 with suppress(Exception):
                     proc.communicate(timeout=5)
                 return {"ok": False, "timed_out": True}
+            finally:
+                watch.stop()
+            if watch.over:
+                return {"ok": False, "error": f"The action {watch.error}."}
             if result_path.is_file():
                 try:
                     data = json.loads(result_path.read_text(encoding="utf-8"))
@@ -2759,6 +2765,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             state=state,
             run_identity=identity_payload,
             timeout=node.timeout,
+            memory_mb=node.memory_mb,
+            cpu_seconds=node.cpu_seconds,
             cancelled=lambda: run_id in self._cancelled,
             on_progress=on_progress,
         )

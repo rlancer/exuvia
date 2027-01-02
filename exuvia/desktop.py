@@ -439,6 +439,8 @@ class DesktopRunner:
                 partitions=job.get("partitions") or [],
                 state=job.get("state") if isinstance(job.get("state"), dict) else {},
                 timeout=job.get("timeout"),
+                memory_mb=job.get("memory_mb"),
+                cpu_seconds=job.get("cpu_seconds"),
                 cancelled=beat.gone.is_set,
                 on_progress=beat.progress,
             )

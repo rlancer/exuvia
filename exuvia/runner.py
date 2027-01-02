@@ -1671,6 +1671,17 @@ class _Stacks:
         return "\n".join(out) + "\n"
 
 
+def _first_to_go() -> None:
+    """When the machine or the container is out of memory, have Linux stop
+    this process and what it starts, and not the hub beside it."""
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/self/oom_score_adj", "w", encoding="ascii") as f:
+                f.write("1000")
+        except OSError:
+            pass
+
+
 def _nothing(what: str) -> None:
     pass
 
@@ -1682,6 +1693,7 @@ def main() -> None:
     ``runner --stdin`` reads the spec path from stdin without pre-importing
     ``WARM_IMPORTS``, for on-demand spawns when the pool has no idle worker.
     """
+    _first_to_go()
     stacks: _Stacks | None = None
     doing = _nothing
     try:

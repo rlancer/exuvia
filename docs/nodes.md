@@ -78,6 +78,7 @@ Every setting, in Python as an argument of `@exuvia.node` and in SQL as a
 | `retries`, `retry_delay` | try a failed run again, and how long to wait first | Execution model |
 | `overlap` | a scheduled fire while the last run is going: `queue` (default) or `skip` | Execution model |
 | `timeout` | seconds before a run is stopped (default `EXUVIA_RUN_TIMEOUT`) | Execution model |
+| `memory_mb`, `cpu_seconds` | the memory and CPU time a run may use before it is stopped (default `EXUVIA_RUN_MEMORY_MB`, `EXUVIA_RUN_CPU_SECONDS`: no limit) | Execution model |
 | `live` | re-run when a view that reads it opens (`true`, or the seconds an output stays recent enough not to) | Live nodes |
 | `chart` | a Vega-Lite spec drawn over the output (below) | here |
 | `tags` | labels (SQL: comma-separated) the command menu finds the node by | The command menu |

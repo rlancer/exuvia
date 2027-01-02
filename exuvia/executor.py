@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from . import filestamp, packages, saved_rows
+from . import filestamp, limits, packages, saved_rows
 from .pool import WarmPool, kill
 from .run_progress import ProgressFn, ProgressWatcher
 from .project import VIEW_DIR, is_link
@@ -170,6 +170,10 @@ class ExecRequest:
     run_identity: dict[str, Any] | None = None
     # Seconds the attempt may take (the node's ``timeout``); None: RUN_TIMEOUT_S.
     timeout: float | None = None
+    # MB of memory and seconds of CPU time it may use, with the processes it
+    # starts (the node's ``memory_mb``, ``cpu_seconds``); None: limits.py's.
+    memory_mb: float | None = None
+    cpu_seconds: float | None = None
     # A hash of what the node's code does (its logic_hash), for exuvia.changed_files.
     code: str | None = None
     # Whether the run was cancelled before its process started (the control
@@ -438,7 +442,9 @@ class LocalExecutor:
                 "run_identity": req.run_identity,
                 "code": req.code,
                 "fetch_dir": tmp if (req.input_files and req.fetch_file is not None) else None,
-                "duckdb_memory_limit": os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip() or None,
+                "duckdb_memory_limit": limits.duckdb_memory(
+                    os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", ""), req.memory_mb or limits.RUN_MEMORY_MB
+                ),
                 "out_dir": str(req.out_dir),
                 "result_path": str(result_path),
                 "progress_path": str(progress_path),
@@ -458,6 +464,9 @@ class LocalExecutor:
             fetcher = FileFetcher(Path(tmp), req) if spec["fetch_dir"] else None
             if fetcher is not None:
                 fetcher.start()
+            watch = limits.Watch(proc, req.memory_mb, req.cpu_seconds, lambda: kill(proc))
+            if not watch.start():
+                on_log("exuvia: this run's memory and CPU time can't be measured here, so their limits don't apply\n")
             with contextlib.suppress(OSError):
                 proc.stdin.write(f"{spec_path}\n".encode())
             with contextlib.suppress(OSError):
@@ -476,15 +485,16 @@ class LocalExecutor:
             try:
                 code = proc.wait()
                 late = timed_out.is_set()  # not when only what the node left running is stopped below
+                over = watch.over
                 # On POSIX (especially macOS posix_spawn), a child that was mid-spawn
                 # when the first killpg landed can survive in the same process group
                 # (#945). Once proc has exited it cannot spawn any more, so a second
                 # kill sweeps any straggler before finish() waits on the pipe.
-                if late or output.failed or req.run_id in self._cancelled:
+                if late or over or output.failed or req.run_id in self._cancelled:
                     kill(proc)
                 left = not output.finish()
                 if left:
-                    self._leave(proc, output, timer)
+                    self._leave(proc, output, timer, watch)
                     on_log(
                         "\nexuvia: the runner has ended, but a process the node started is still running, and what it "
                         "prints from now on is not kept: wait for it in the node\n"
@@ -495,6 +505,7 @@ class LocalExecutor:
                     output.thread.join(2)
                 if not left:
                     timer.cancel()
+                    watch.stop()
                 if watcher is not None:
                     watcher.stop()
                 if fetcher is not None:
@@ -509,31 +520,28 @@ class LocalExecutor:
                 error = f"timed out after {req.time_limit:g}s ({why})"
                 on_log(f"\nexuvia: {error}: the attempt was stopped\n")
                 return ExecResult(ok=False, error=error)
+            if over:
+                on_log(f"\nexuvia: {watch.error}: the attempt was stopped\n")
+                if over == "memory":
+                    on_log(_memory_hint(req, limited=True))
+                return ExecResult(ok=False, error=watch.error)
             if not result_path.exists():
                 if code == -9:
-                    if req.kind == "python":
-                        on_log(
-                            "\nexuvia: hint — to avoid out-of-memory kills on large tables, annotate upstream "
-                            "parameters with `duckdb.DuckDBPyRelation` (query via `duckdb.sql(...)`), move pure "
-                            "table transforms to a `.sql` node, or set `EXUVIA_DUCKDB_MEMORY_LIMIT` so DuckDB spills to disk\n"
-                        )
-                    else:
-                        on_log(
-                            "\nexuvia: hint — set `EXUVIA_DUCKDB_MEMORY_LIMIT` (e.g. `2GB`) so DuckDB spills "
-                            "large joins and sorts to disk instead of growing in memory\n"
-                        )
+                    on_log(_memory_hint(req))
                 return ExecResult(ok=False, error=exit_reason(code))
             return ExecResult.from_runner(json.loads(result_path.read_text(encoding="utf-8")))
 
-    def _leave(self, proc: Any, output: _Output, timer: threading.Timer) -> None:
+    def _leave(self, proc: Any, output: _Output, timer: threading.Timer, watch: limits.Watch) -> None:
         """The run is over, what its node started is not: it may go on, up to
-        the time the run had (``timer`` ends it) or until this executor closes."""
+        the time and the memory and CPU time the run had (``timer`` and ``watch``
+        end it), or until this executor closes."""
         with self._lock:
             self._left.add(proc)
 
         def gone() -> None:
             output.thread.join()
             timer.cancel()
+            watch.stop()
             with self._lock:
                 self._left.discard(proc)
 
@@ -550,6 +558,20 @@ class LocalExecutor:
         if proc is not None:
             kill(proc)
         return True
+
+
+def _memory_hint(req: ExecRequest, limited: bool = False) -> str:
+    """How to need less memory, for the log of a run that ran out of it.
+    ``limited``: it reached its own limit, within which DuckDB spills already."""
+    spill = "" if limited else "set `EXUVIA_DUCKDB_MEMORY_LIMIT` (e.g. `2GB`) so DuckDB spills large joins and sorts to disk"
+    if req.kind != "python":
+        spill = spill or "select fewer columns or rows, or raise the limit with `-- memory_mb:`"
+        return f"\nexuvia: hint — {spill}\n"
+    return (
+        "\nexuvia: hint — to avoid running out of memory on large tables, annotate upstream parameters with "
+        "`duckdb.DuckDBPyRelation` (query via `duckdb.sql(...)`), move pure table transforms to a `.sql` node, or "
+        f"{spill or 'raise the limit with `memory_mb=`'}\n"
+    )
 
 
 def exit_reason(code: int) -> str:
@@ -857,6 +879,8 @@ class RemoteExecutor:
                 "state": req.state,
                 "run_identity": req.run_identity,
                 "timeout": req.timeout,
+                "memory_mb": req.memory_mb,
+                "cpu_seconds": req.cpu_seconds,
             }
             result: dict[str, Any] | None = None
             if req.is_cancelled():
