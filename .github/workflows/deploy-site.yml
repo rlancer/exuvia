@@ -3,8 +3,7 @@ name: Deploy exuvia site
 # site/ (landing page + docs portal) → the `exuvia-site` Cloudflare Worker
 # (static assets, site/wrangler.jsonc) on its custom domain,
 # https://exuvia.run/, and site/redirect/ → the `exuvia-redirect` Worker, which
-# sends the old address, https://exuvia.lobster.mp/, there, and site/auth/ →
-# the `exuvia-auth` Worker, the shared sign-in client https://auth.exuvia.run/.
+# sends the old address, https://exuvia.lobster.mp/, there.
 #   main     → production: `wrangler deploy` makes the build live.
 #   branches → `wrangler versions upload`: a version with its own preview URL
 #              on workers.dev (in the job summary) that takes no production
@@ -297,14 +296,13 @@ jobs:
 
       # The Sloppies have an address of their own (slop/wrangler.jsonc). A
       # preview keeps them under /demos/ instead. They go first, so that the
-      # site never forwards to an address that is not there yet. Redirect and
-      # auth are independent Workers, so they deploy in the background alongside
+      # site never forwards to an address that is not there yet. Redirect is
+      # an independent Worker, so it deploys in the background alongside the
       # Sloppies and the main site.
       - name: Deploy the Sloppies
         if: github.ref == 'refs/heads/main'
         run: |
           ../.github/scripts/bg.sh start deploy-redirect bun run wrangler deploy --config redirect/wrangler.jsonc --message "exuvia redirect ${GITHUB_SHA::7}"
-          ../.github/scripts/bg.sh start deploy-auth     bun run wrangler deploy --config auth/wrangler.jsonc --message "exuvia auth ${GITHUB_SHA::7}"
           rm -rf slop/dist
           mv dist/demos/slopdex slop/dist
           printf '%s\n' "/demos/slopdex $SLOP_URL/ 301" "/demos/slopdex/* $SLOP_URL/:splat 301" >> dist/_redirects
@@ -314,13 +312,9 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: bun run wrangler deploy --message "exuvia site ${GITHUB_SHA::7}"
 
-      - name: Wait for redirect and shared sign-in client deploys
+      - name: Wait for the redirect deploy
         if: github.ref == 'refs/heads/main'
-        run: |
-          failed=0
-          ../.github/scripts/bg.sh wait deploy-redirect 180 || failed=1
-          ../.github/scripts/bg.sh wait deploy-auth 180 || failed=1
-          exit "$failed"
+        run: ../.github/scripts/bg.sh wait deploy-redirect 180
 
       # A new custom domain's certificate can take a little while to issue
       # (curl fails the TLS handshake until it does), so retry.
@@ -350,11 +344,8 @@ jobs:
             "$PRODUCTION_URL/demos/privacy-laws/" \
             "$PRODUCTION_URL/demos/slopdex/badge/ai-built.svg" \
             "$SLOP_URL/" \
-            "https://auth.exuvia.run/start" \
-            "https://auth.exuvia.run/oauth/callback" \
-            "https://auth.exuvia.run/oauth/client.json" \
             "https://exuvia.lobster.mp/docs/getting-started/" \
-            | xargs -P 14 -I{} bash -c 'answers_follow "$1"' _ {}
+            | xargs -P 11 -I{} bash -c 'answers_follow "$1"' _ {}
           # Where a demo was built, and where it is served.
           place() {
             if [ "$1" = slopdex ]; then folder=slop/dist address=$SLOP_URL
